@@ -1,60 +1,91 @@
-# Augur Public Runtime v0.2.0
+---
+license: other
+license_name: augur-proprietary-binary-eula
+license_link: LICENSE
+tags:
+  - rust
+  - moe
+  - local-inference
+  - mxfp4
+  - nvfp4
+  - cpu-inference
+  - zero-python
+---
 
-**Closed-source, zero-dependency pure-Rust binary suite for signed pack verification and O(1) streaming MoE local inference.**
+# Augur Public Runtime v0.2.1
+
+**Plug-and-play, zero-Python, pure-Rust local MoE AI runtime suite — run 26B–120B Mixture-of-Experts models on CPU-only hardware in ~6 GB RAM.**
 
 ---
 
-## Included Binaries (`v0.2.0`)
+## Plug-and-Play Quick Start (60 Seconds)
 
-Every release package ships **4 stripped fat-LTO pure-Rust binaries** (with zero Python dependencies, zero third-party Rust crates, and dynamic linkage restricted strictly to system `libc`, `libm`, and `libgcc_s`):
-
-1. **`augur-public-cli`**: Ed25519 (RFC 8032) + SHA-256 signed liquid pack verifier, inspector, and deterministic matrix-vector runner (`--verify-pack`, `--inspect-pack`, `--infer`).
-2. **`augur-gemma4-moe-infer`**: Local O(1) streaming Mixture-of-Experts runtime for Google `Gemma-4-26B-A4B`.
-3. **`augur-gpt-oss-moe`**: Local MXFP4 streaming Mixture-of-Experts runtime for OpenAI `gpt-oss-120b` and `gpt-oss-20b` (`top_k=4`).
-4. **`augur-nemotron-moe`**: Local NVFP4 Hybrid Mamba-2 + Mixture-of-Experts streaming runtime for NVIDIA Nemotron-3 (`Nano-30B`, `Super-120B`, `Ultra-550B`).
-
-All four binaries share fail-closed path checks (`O_NOFOLLOW` symlink resistance, traversal refusal), strict JSON and manifest validation, SHA-256 integrity verification, and read-only execution gate support (`AUG_READONLY_GATE=1`). Local binaries also support scripted tools integration over private local loopback endpoints.
-
----
-
-## Distribution Model (Closed-Source Binary-Only)
-
-This release distributes **compiled binaries only** (zero source code included) governed by [EULA.md](EULA.md) and [LICENSE](LICENSE):
-- Free for local, personal, evaluation, and non-commercial research use.
-- Commercial production deployment, hosted API or SaaS resale, binary redistribution, reverse engineering, and competing runtime distillation require a separate written commercial license from Augmentation AI.
-
-See [NOTICE.md](NOTICE.md) for upstream open-weight model license notices (Google Gemma-4 Apache-2.0, OpenAI `gpt-oss` Apache-2.0, NVIDIA Nemotron-3 `Nano-30B-A3B` / `Super-120B-A12B` `nvidia-open-model-license`, and NVIDIA Nemotron-3 `Ultra-550B-A55B` `nvidia-nemotron-license`). No model weights are bundled.
-
----
-
-## Quick Start (From Extracted Release Package)
-
-### 1. Verify Package Integrity
+Download the runtime and pre-packed Apache-2.0 **Liquid Cubes** (`models/gpt-oss-120b-packed/`) from Hugging Face and launch with one command:
 
 ```bash
+# 1. Download binaries + pre-packed 4,608 Liquid Cubes
+hf download AugmentationAI/augur --local-dir ./augur
+cd ./augur
+
+# 2. Verify binary checksums
 sha256sum --strict -c SHA256SUMS
+
+# 3. Launch the local OpenAI-compatible SSE server (CPU-only, ~6 GB RAM)
+./run-augur.sh
 ```
 
-### 2. Inspect Version, License, and Runtime Self-Checks
+Then query the live streaming endpoint from any client or terminal:
 
 ```bash
-./augur-public-cli --version
-./augur-public-cli --license
-./augur-gemma4-moe-infer health
-./augur-gpt-oss-moe health
-./augur-nemotron-moe selftest
+curl -N http://127.0.0.1:18441/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "openai/gpt-oss-120b",
+    "messages": [{"role": "user", "content": "Explain Mixture-of-Experts in two sentences."}],
+    "max_tokens": 128,
+    "stream": true
+  }'
 ```
 
-### 3. Verify and Run a Signed Pack
+### Pack Your Own Local Checkpoints (Optional)
+
+You can also pack any supported local Hugging Face checkpoint directly into O(1) Liquid Cubes:
 
 ```bash
-PACK_DIR="/path/to/signed-pack"
-PUBKEY_FILE="/path/to/ed25519_pubkey.hex"
+# OpenAI gpt-oss-120b or gpt-oss-20b (Apache-2.0)
+./augur-gpt-oss-moe pack-hf \
+  --hf-dir /path/to/openai-gpt-oss-120b \
+  --out-dir ./models/gpt-oss-120b-packed \
+  --model-id openai/gpt-oss-120b \
+  --license Apache-2.0
 
-./augur-public-cli --verify-pack "$PACK_DIR" --pubkey-file "$PUBKEY_FILE"
-./augur-public-cli --inspect-pack "$PACK_DIR" --pubkey-file "$PUBKEY_FILE"
-./augur-public-cli --infer "$PACK_DIR" --input 0.1,0.2,0.3 --pubkey-file "$PUBKEY_FILE"
+# Multi-weight router fronting both 26B and 120B backends
+./augur-liquid-core serve \
+  --http-bind 127.0.0.1:18439 \
+  --socket /tmp/augur-liquid-core.sock \
+  --gemma4-url http://127.0.0.1:18440 \
+  --gpt-oss-url http://127.0.0.1:18441
 ```
+
+---
+
+## Included Binaries (`v0.2.1`)
+
+Every release package ships **5 stripped fat-LTO pure-Rust binaries** (zero Python dependencies, zero third-party Rust crates, linking strictly to system `libc`, `libm`, and `libgcc_s`):
+
+1. **`augur-gpt-oss-moe`**: OpenAI `gpt-oss-120b` / `gpt-oss-20b` MXFP4 streaming MoE runtime with AVX-512F/AVX2 prepared kernels, O(1) incremental KV-cached decode, built-in atomic `pack-hf`, and live SSE streaming.
+2. **`augur-gemma4-moe-infer`**: Google `Gemma-4-26B-A4B` O(1) streaming MoE runtime with AVX-512 VNNI / ARM `i8mm`, tiled multi-token prefill, zero-copy `Arc` KV prefix cache, persistent `--prefix-snapshot`, and canonical Gemma-4 channel handling.
+3. **`augur-nemotron-moe`**: NVIDIA Nemotron-3 (`Nano-30B`, `Super-120B`, `Ultra-550B`) Hybrid Mamba-2 + MoE NVFP4 streaming runtime with exact SIMD matvec and multi-turn SSE parity.
+4. **`augur-liquid-core`**: Sub-millisecond multi-weight SSE router (`auto` / `gemma-4-26b` / `gpt-oss-120b` / `nemotron-3`) with automatic backend failover and instant disconnect abort.
+5. **`augur-public-cli`**: Ed25519 (RFC 8032) + SHA-256 signed liquid pack verifier, inspector, and deterministic runner (`--verify-pack`, `--inspect-pack`, `--infer`).
+
+---
+
+## Distribution Model & Upstream Model Notices
+
+- **Runtime binaries** are closed-source binary-only (zero source code included) governed by [EULA.md](EULA.md) and [LICENSE](LICENSE): free for local, personal, evaluation, and non-commercial research use; commercial production deployment, SaaS resale, redistribution, and reverse engineering require a written commercial license from Augmentation AI.
+- **Bundled Liquid Cubes (`models/gpt-oss-120b-packed/`)** are converted from upstream OpenAI `gpt-oss-120b` under the **Apache-2.0 License** with full upstream attribution in [NOTICE.md](NOTICE.md). See [NOTICE.md](NOTICE.md) for all upstream open-weight model notices (Google Gemma-4 Apache-2.0, OpenAI `gpt-oss` Apache-2.0, NVIDIA Nemotron-3).
+- Public contact: `admin@augmentationai.com`.
 
 ---
 
