@@ -1,0 +1,6 @@
+[workspace]
+resolver = "2"
+members = ["augur-monolith", "augur-gemma4-moe-infer", "augur-gpt-oss-moe", "augur-nemotron-moe", "augur-memcodec", "augur-moe-mmap", "augur-sleep-rsi", "augur-public-cli"]
+
+[profile.release]
+strip = "symbols"
