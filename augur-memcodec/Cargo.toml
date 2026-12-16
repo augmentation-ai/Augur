@@ -1,0 +1,16 @@
+# Copyright 2026 Augmentation AI
+# SPDX-License-Identifier: Apache-2.0
+# Modified for the public distribution.
+# Copyright 2026 Augmentation AI
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "augur-memcodec"
+version = "0.1.0"
+edition = "2021"
+default-run = "augur-memcodec"
+license = "Apache-2.0"
+
+[[bin]]
+name = "augur-liquid-core"
+path = "src/liquid/main.rs"
+

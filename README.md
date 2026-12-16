@@ -1,64 +1,25 @@
-# Augur Public Runtime v0.2.0
+# Augur
 
-**Closed-source, zero-dependency pure-Rust binary suite for signed pack verification and O(1) streaming MoE local inference.**
+Augur is a collection of Rust tools for running and coordinating local models on Linux. Start with a recent stable Rust toolchain, Cargo, Bash and a system linker.
 
----
-
-## Included Binaries (`v0.2.0`)
-
-Every release package ships **4 stripped fat-LTO pure-Rust binaries** (with zero Python dependencies, zero third-party Rust crates, and dynamic linkage restricted strictly to system `libc`, `libm`, and `libgcc_s`):
-
-1. **`augur-public-cli`**: Ed25519 (RFC 8032) + SHA-256 signed liquid pack verifier, inspector, and deterministic matrix-vector runner (`--verify-pack`, `--inspect-pack`, `--infer`).
-2. **`augur-gemma4-moe-infer`**: Local O(1) streaming Mixture-of-Experts runtime for Google `Gemma-4-26B-A4B`.
-3. **`augur-gpt-oss-moe`**: Local MXFP4 streaming Mixture-of-Experts runtime for OpenAI `gpt-oss-120b` and `gpt-oss-20b` (`top_k=4`).
-4. **`augur-nemotron-moe`**: Local NVFP4 Hybrid Mamba-2 + Mixture-of-Experts streaming runtime for NVIDIA Nemotron-3 (`Nano-30B`, `Super-120B`, `Ultra-550B`).
-
-All four binaries share fail-closed path checks (`O_NOFOLLOW` symlink resistance, traversal refusal), strict JSON and manifest validation, SHA-256 integrity verification, and read-only execution gate support (`AUG_READONLY_GATE=1`). Local binaries also support scripted tools integration over private local loopback endpoints.
-
----
-
-## Distribution Model (Closed-Source Binary-Only)
-
-This release distributes **compiled binaries only** (zero source code included) governed by [EULA.md](EULA.md) and [LICENSE](LICENSE):
-- Free for local, personal, evaluation, and non-commercial research use.
-- Commercial production deployment, hosted API or SaaS resale, binary redistribution, reverse engineering, and competing runtime distillation require a separate written commercial license from Augmentation AI.
-
-See [NOTICE.md](NOTICE.md) for upstream open-weight model license notices (Google Gemma-4 Apache-2.0, OpenAI `gpt-oss` Apache-2.0, NVIDIA Nemotron-3 `Nano-30B-A3B` / `Super-120B-A12B` `nvidia-open-model-license`, and NVIDIA Nemotron-3 `Ultra-550B-A55B` `nvidia-nemotron-license`). No model weights are bundled.
-
----
-
-## Quick Start (From Extracted Release Package)
-
-### 1. Verify Package Integrity
-
-```bash
-sha256sum --strict -c SHA256SUMS
+```sh
+./quickstart.sh
+./quickstart.sh mesh
 ```
 
-### 2. Inspect Version, License, and Runtime Self-Checks
+The first command builds the workspace and runs a health check. The second runs a local capability registry example. Both use a temporary build directory. Use `cargo test --workspace --locked --offline` in a separate development copy to run the test suites.
 
-```bash
-./augur-public-cli --version
-./augur-public-cli --license
-./augur-gemma4-moe-infer health
-./augur-gpt-oss-moe health
-./augur-nemotron-moe selftest
+## Using the workspace
+
+* **Inference**. The pure-Rust mixture-of-experts readers use memory mapping to access selected expert data. With fixed model dimensions and a fixed resident budget, the active expert window can use O(1) slots as the number of stored experts grows. Indexes, resident pages and context caches still consume memory. Inference time depends on the model, routing, storage and hardware. Obtain compatible model files separately.
+* **Living daemon**. The native process serves requests through a Unix socket. Configure a verified local model bundle and a private state directory before starting it. Use a separate, disposable directory for scripted tools. A fixed step budget bounds multi-step work. Review write and execution permissions before enabling it.
+* **Multiple devices**. The mesh registry models contributor and viewer roles for devices connected over an existing VPQN network. Configure transport and access controls separately. The local example demonstrates registration only.
+
+For a configured installation, set the three directory variables below and run the daemon in the foreground.
+
+```sh
+cargo run --offline --locked --release -p augur --bin augur -- daemon start \
+  --state-dir "$STATE" --spine-dir "$BUNDLE" --sandbox-dir "$SANDBOX" --max-steps 12
 ```
 
-### 3. Verify and Run a Signed Pack
-
-```bash
-PACK_DIR="/path/to/signed-pack"
-PUBKEY_FILE="/path/to/ed25519_pubkey.hex"
-
-./augur-public-cli --verify-pack "$PACK_DIR" --pubkey-file "$PUBKEY_FILE"
-./augur-public-cli --inspect-pack "$PACK_DIR" --pubkey-file "$PUBKEY_FILE"
-./augur-public-cli --infer "$PACK_DIR" --input 0.1,0.2,0.3 --pubkey-file "$PUBKEY_FILE"
-```
-
----
-
-## License
-
-Copyright (c) 2026 Augmentation AI. All Rights Reserved.
-See [EULA.md](EULA.md), [LICENSE](LICENSE), [NOTICE.md](NOTICE.md), and [CHANGELOG.md](CHANGELOG.md).
+See [LICENSE](LICENSE), [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md).
