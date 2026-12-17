@@ -821,7 +821,7 @@ fn test_large_201k_tokenizer_fast_json() {
 
 #[test]
 fn test_rodata_hygiene_hashed_markers_and_private_bind_parity() {
-    // All banned routes must fail closed rc=65 with hashed comparison
+    // All disallowed routes must fail closed rc=65 with hashed comparison
     let routes = [
         concat!("open", "router"),
         concat!("crou", "ton"),

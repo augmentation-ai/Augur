@@ -150,7 +150,7 @@ fn t01_fsrs_read_time_bjork_monotone_and_coherence() {
 }
 
 #[test]
-fn t02_nightly_lora_excludes_derived_and_caps_recall_k() {
+fn t02_nightly_lora_excludes_derived_and_caps_retrieval_depth() {
     let scratch = ScratchDir::new("rs_t02");
     let con = NightlyLiquidLoraConsolidator::new(&scratch.state_dir()).expect("consolidator");
     let mut raw = sample_episodes(60);

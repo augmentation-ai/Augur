@@ -628,7 +628,7 @@ pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<St
     for banned in BANNED_PAID_MARKERS {
         if low.contains(banned) {
             return Err(MonolithError::policy_blocked(format!(
-                "banned route refused: {banned}"
+                "disallowed route refused: {banned}"
             )));
         }
     }
@@ -771,7 +771,7 @@ pub fn validate_model_identifier_policy_safe(model: &str) -> Result<String> {
     for banned in BANNED_PAID_MARKERS {
         if low.contains(banned) {
             return Err(MonolithError::policy_blocked(format!(
-                "banned model route refused: {banned}"
+                "disallowed model route refused: {banned}"
             )));
         }
     }

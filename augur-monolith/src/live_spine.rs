@@ -5490,7 +5490,7 @@ pub fn is_technical_or_engineering_query(query: &str) -> bool {
                 | "deployment"
                 | "architecture"
                 | "workspace-board"
-                | "team_board"
+                | "workspace_board"
                 | "augur-monolith"
                 | "distill"
                 | "skill"
@@ -7697,7 +7697,7 @@ fn lessons_to_episodes(
             last_review_ts: Some(now_ts),
             group_id: lesson.workstream.clone(),
             feature_vector: None,
-            origin_kind: "team_board".to_string(),
+            origin_kind: "workspace_board".to_string(),
             ..EpisodeInput::default()
         });
     }

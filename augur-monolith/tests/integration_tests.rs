@@ -2410,7 +2410,7 @@ fn test_raw_lexeme_hashes_chunked_http_and_banned_model_refusal() {
         "disallowed model must never dial local HTTP endpoint!"
     );
 
-    // Turn params.model carrying banned route also fails closed -32065
+    // Turn params.model carrying disallowed route also fails closed -32065
     let mut w_ban2 = Command::new(exe)
         .args(["worker", "--stream-events", "--spine-dir"])
         .arg(&spine)
@@ -3342,7 +3342,7 @@ fn test_resident_daemon_sleep_rsi_hook_config_gated_ro_and_isolated() {
     let root = temp_test_dir("daemon_sleep_rsi");
     let state_dir = root.join("state");
     let spine_dir = root.join("spine");
-    let board_path = root.join("team_board.jsonl");
+    let board_path = root.join("workspace_board.jsonl");
     fs::create_dir_all(&state_dir).unwrap();
     create_test_pass1b_bundle(&spine_dir);
     fs::write(

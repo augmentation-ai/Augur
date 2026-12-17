@@ -1073,7 +1073,7 @@ fn test_fail_closed_tamper_symlinks_and_bad_config() {
     assert_eq!(err.exit_code, 65);
     assert_eq!(err.code, "disallowed_origin_blocked");
 
-    // 2. Banned route in config.json
+    // 2. Disallowed route in config.json
     let bad_route = tmp.path.join("bad_route");
     fs::create_dir_all(&bad_route).unwrap();
     fs::write(
@@ -5657,7 +5657,7 @@ fn test_rodata_hygiene_hashed_origin_route_policy_and_http_bind_msg() {
     use augur_gemma4_moe_infer::model::validate_http_bind_addr;
     use augur_gemma4_moe_infer::security::validate_model_origin_and_routes;
 
-    // 1. All banned routes still fail closed rc=65 via hashed matching (case-insensitive)
+    // 1. All disallowed routes still fail closed rc=65 via hashed matching (case-insensitive)
     for bad_route in [
         concat!("Open", "Router/google-gemma"),
         concat!("Crou", "ton-proxy/v1"),

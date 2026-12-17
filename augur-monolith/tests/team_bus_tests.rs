@@ -29,7 +29,7 @@ fn cli(dir: &Path, gate: &str, args: &[&str], rc: i32) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_augur"))
         .arg("team-bus")
         .args(args)
-        .env("AUGUR_TEAM_BOARD_DIR", dir)
+        .env("AUGUR_WORKSPACE_BOARD_DIR", dir)
         .env("AUGUR_READ_ONLY", gate)
         .output()
         .unwrap();

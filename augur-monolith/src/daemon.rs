@@ -273,7 +273,7 @@ pub fn run_sleep_rsi_daemon_tick(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| clean_state.join("team_board.jsonl")),
+            .unwrap_or_else(|| clean_state.join("workspace_board.jsonl")),
     };
     let bounded_limit = cfg.sleep_rsi_limit.clamp(1, 200);
     let outcome = run_spine_learning_cycle(&SpineCycleConfig {

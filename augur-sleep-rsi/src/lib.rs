@@ -148,7 +148,7 @@ pub fn run_continual_sleep_bridge_cycle(
             schema_version: SCHEMA_MULTIMODAL_QUEUE,
             mode: if go { "committed" } else { "dry_run" },
             queued_count: 0,
-            recall_k_cap: RECALL_K,
+            retrieval_depth_cap: RECALL_K,
             visual_count: 0,
             audio_count: 0,
             queue_sha256: GENESIS_HASH.to_string(),

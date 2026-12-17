@@ -404,7 +404,7 @@ fn command(input: &[String], gated: bool) -> std::result::Result<String, i32> {
     }
     let dir = if let Some(path) = args.get("--state-dir") {
         PathBuf::from(path)
-    } else if let Some(path) = std::env::var_os("AUGUR_TEAM_BOARD_DIR") {
+    } else if let Some(path) = std::env::var_os("AUGUR_WORKSPACE_BOARD_DIR") {
         PathBuf::from(path)
     } else {
         // The native client requires an explicit destination, even for reads.

@@ -58,7 +58,7 @@ fn cmd_health() -> i32 {
         .join(",");
     let st = gpu_trainer_status();
     println!(
-        "{{\"ok\":true,\"schema\":\"{}\",\"runtime\":\"rust-monolith\",\"python_runtime_deps\":0,\"recall_k\":{},\"kv_prefix_sha256\":\"{}\",\"readonly_gated\":{},\"features\":[{}],\"gpu_trainer_backend\":\"{}\",\"gpu_trainer_available\":{},\"cpu_trainer_available\":{},\"gpu_library_detected\":{},\"compiled_modules\":[{}],\"binary_sha256\":\"{}\"}}",
+        "{{\"ok\":true,\"schema\":\"{}\",\"runtime\":\"rust-monolith\",\"python_runtime_deps\":0,\"retrieval_depth\":{},\"kv_prefix_sha256\":\"{}\",\"readonly_gated\":{},\"features\":[{}],\"gpu_trainer_backend\":\"{}\",\"gpu_trainer_available\":{},\"cpu_trainer_available\":{},\"gpu_library_detected\":{},\"compiled_modules\":[{}],\"binary_sha256\":\"{}\"}}",
         SCHEMA_MONOLITH,
         RECALL_K,
         STATIC_KV_SYSTEM_PREFIX_SHA256,
