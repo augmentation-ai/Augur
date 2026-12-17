@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Multi-MoE HotExpertRegistry and Remote Mesh Expert Routing Hook:
 //! - Hot-mount and hot-unmount multiple HMAC-SHA256-signed, SHA-256-verified MoE GGUF banks

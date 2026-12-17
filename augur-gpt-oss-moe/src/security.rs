@@ -1,11 +1,9 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-dependency security primitives: SHA-256, O_NOFOLLOW/symlink guards,
-//! strict JSON parser/emitter, `AUG_READONLY_GATE=1` enforcement, and #30579 origin checks.
+//! strict JSON parser/emitter, `AUGUR_READ_ONLY=1` enforcement, and origin checks.
 
 use crate::{InferError, Result, ALLOWED_GPT_OSS_MODELS};
 use std::collections::BTreeMap;
@@ -26,7 +24,7 @@ pub const MAX_JSONL_FILE_BYTES: usize = 64 * 1024 * 1024;
 const FNV_OFFSET_BASIS: u64 = 0xCBF2_9CE4_8422_2325;
 const FNV_PRIME: u64 = 0x0100_0000_01B3;
 
-// Precomputed FNV-1a-64 (len, hash) pairs for #30579 policy enforcement with zero plaintext .rodata strings.
+// Precomputed FNV-1a-64 (len, hash) pairs for policy enforcement with zero plaintext .rodata strings.
 const BANNED_ORIGIN_SUBSTR_HASHES: &[(usize, u64)] = &[
     (8, 0xeca4_8604_5df7_4e1b),
     (4, 0x2cdc_c907_ba36_6496),
@@ -53,7 +51,7 @@ const BANNED_ROUTE_HASHES: &[(usize, u64)] = &[
 ];
 
 pub fn is_readonly_gated() -> bool {
-    match std::env::var_os("AUG_READONLY_GATE") {
+    match std::env::var_os("AUGUR_READ_ONLY") {
         None => false,
         Some(v) => {
             if v.is_empty() {
@@ -68,7 +66,7 @@ pub fn is_readonly_gated() -> bool {
 pub fn enforce_readonly_gate() -> Result<()> {
     if is_readonly_gated() {
         return Err(InferError::readonly_gated(
-            "AUG_READONLY_GATE is active; refusing write operation",
+            "AUGUR_READ_ONLY is active; refusing write operation",
         ));
     }
     Ok(())
@@ -129,7 +127,7 @@ pub fn validate_model_origin_and_routes(label: &str, value: &str) -> Result<()> 
     Ok(())
 }
 
-/// Strictly enforces the US/Western Apache-2.0 allowlist for `gpt-oss` bundles.
+/// Strictly enforces the model allowlist for `gpt-oss` bundles.
 pub fn validate_gpt_oss_origin(model_id: &str, license: Option<&str>) -> Result<()> {
     let trimmed = model_id.trim();
     if trimmed.is_empty() {

@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use augur_sleep_rsi::consolidator::{
     compute_bounded_coherence, fsrs_retrievability, fsrs_review, srs_need_score,
@@ -39,8 +37,8 @@ struct ClearRoGate {
 
 impl ClearRoGate {
     fn acquire() -> Self {
-        let prev = std::env::var_os("AUG_READONLY_GATE");
-        std::env::remove_var("AUG_READONLY_GATE");
+        let prev = std::env::var_os("AUGUR_READ_ONLY");
+        std::env::remove_var("AUGUR_READ_ONLY");
         Self { prev }
     }
 }
@@ -48,8 +46,8 @@ impl ClearRoGate {
 impl Drop for ClearRoGate {
     fn drop(&mut self) {
         match &self.prev {
-            Some(v) => std::env::set_var("AUG_READONLY_GATE", v),
-            None => std::env::remove_var("AUG_READONLY_GATE"),
+            Some(v) => std::env::set_var("AUGUR_READ_ONLY", v),
+            None => std::env::remove_var("AUGUR_READ_ONLY"),
         }
     }
 }
@@ -336,8 +334,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -396,8 +394,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -430,8 +428,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -455,8 +453,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "gen_a",
             "judge_a",
-            "claude",
-            "claude",
+            "evaluator",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -500,7 +498,7 @@ fn t06_multimodal_replay_bridge_bounds_and_scrub_refusals() {
         & 0o777;
     assert_eq!(qmode, 0o600);
 
-    // Cap at RECALL_K = 50
+    // Cap at RECALL_K
     let many: Vec<MultimodalPercept> = (0..60)
         .map(|i| sample_percept(i, PerceptModality::Visual))
         .collect();
@@ -549,7 +547,7 @@ fn t07_ro_gate_plane1_isolation_symlinks_dry_run_and_integrated_cycle() {
     let sdir = scratch.state_dir();
     let eps = sample_episodes(5);
 
-    std::env::remove_var("AUG_READONLY_GATE");
+    std::env::remove_var("AUGUR_READ_ONLY");
     let con = NightlyLiquidLoraConsolidator::new(&sdir).expect("con");
     let dry = con
         .run_consolidation_cycle(&eps, "dry", 1_797_209_000, None, true, None, Some(0.4), false)
@@ -557,9 +555,9 @@ fn t07_ro_gate_plane1_isolation_symlinks_dry_run_and_integrated_cycle() {
     assert_eq!(dry.mode, "dry_run");
     assert!(!sdir.exists());
 
-    // Strict AUG_READONLY_GATE rc=64 on BOTH "1" and " 0"
+    // Strict AUGUR_READ_ONLY rc=64 on BOTH "1" and " 0"
     for gate_val in ["1", " 0"] {
-        std::env::set_var("AUG_READONLY_GATE", gate_val);
+        std::env::set_var("AUGUR_READ_ONLY", gate_val);
         let err = con
             .run_consolidation_cycle(&eps, "ro", 1_797_209_000, None, true, None, Some(0.4), true)
             .expect_err("ro gate");
@@ -590,9 +588,9 @@ fn t07_ro_gate_plane1_isolation_symlinks_dry_run_and_integrated_cycle() {
         .expect_err("ro int");
         assert_eq!(err2.exit_code(), 64);
     }
-    std::env::remove_var("AUG_READONLY_GATE");
+    std::env::remove_var("AUGUR_READ_ONLY");
 
-    // Plane 1 isolation refuses Local, owner live store, workspace, .., and symlinks (rc=65)
+    // local state isolation refuses Local, owner live store, workspace, .., and symlinks (rc=65)
     let protected_path = std::env::temp_dir().join("live-store");
     let owner_store = std::env::temp_dir().join("shared_store");
     for bad_path in [
@@ -758,8 +756,8 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -789,8 +787,8 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
         &b42_ok,
         "nightly_lora_synthesizer_v1",
         "frozen_rsi_oracle_v1",
-        "gemini",
-        "claude",
+        "candidate",
+        "evaluator",
         true,
         "heldout_rsi_v1",
         0.0,
@@ -845,8 +843,8 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -906,8 +904,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -931,8 +929,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -968,8 +966,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,

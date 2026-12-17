@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-copy memory-mapped SafeTensors reader (single-file or `model.safetensors.index.json` sharded)
 //! supporting `F32`, `F16`, and `BF16`, plus Gemma-4 `model.language_model.*` / `model.*` lookup.

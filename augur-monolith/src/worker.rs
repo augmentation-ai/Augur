@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use std::collections::BTreeSet;
 use std::io::{self, BufRead, Read, Write};
@@ -341,7 +339,7 @@ impl WorkerServer {
             on_line(rpc_error(
                 id_raw,
                 -32064,
-                "refused write/persist while AUG_READONLY_GATE is active (exit 64)",
+                "refused write/persist while AUGUR_READ_ONLY is active (exit 64)",
             ));
             return;
         }

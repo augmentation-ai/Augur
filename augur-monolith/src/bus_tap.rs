@@ -1,14 +1,12 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
-//! Strictly read-only `O_NOFOLLOW` team-board learning tap & deterministic distiller,
-//! plus bounded `AUG_READONLY_GATE`-guarded Plane 1 `distill_corpus.jsonl` appender.
+//! Strictly read-only `O_NOFOLLOW` workspace-board learning tap & deterministic distiller,
+//! plus bounded `AUGUR_READ_ONLY`-guarded local state `distill_corpus.jsonl` appender.
 //! Scrubs ALL cursor, workstream, summary, and corpus strings (secrets, IPv4/loopback,
 //! IPv6 literals, URLs, emails, local paths) BEFORE clean-payload validation so real
-//! live `team-board/board.jsonl` entries never crash the distiller.
+//! live `workspace-board/board.jsonl` entries never crash the distiller.
 
 use crate::security::{
     append_line_nofollow_0600, atomic_write_0600, now_unix_s, read_regular_nofollow,
@@ -51,7 +49,7 @@ impl DistilledLesson {
     }
 }
 
-/// Canonical Plane 1 `distill_corpus.jsonl` record matching the exact live 11-key schema.
+/// Canonical local state `distill_corpus.jsonl` record matching the exact live 11-key schema.
 #[derive(Debug, Clone)]
 pub struct DistillCorpusRecord {
     pub cycle: i64,
@@ -293,7 +291,7 @@ pub fn scrub_bus_text(raw: &str) -> (String, usize, usize) {
 
     let normalized = step4.split_whitespace().collect::<Vec<_>>().join(" ");
     // Ensure short/edge-case tokens matching clean-payload guard (`sk-`, `ghp_`, `auth `, `-----begin `)
-    // cannot survive into validate_clean_payload and fail tap_bus_jsonl_readonly rc=65 (Carbon P1-5).
+    // cannot survive into validate_clean_payload and fail tap_bus_jsonl_readonly rc=65.
     let mut final_clean = normalized;
     let mut extra_redactions = 0usize;
     for tok in ["-----begin ", bearer_prefix().as_str(), "sk-", "ghp_"] {
@@ -654,7 +652,7 @@ fn append_distill_corpus_unlocked(
 }
 
 /// Append a bounded, secret/IP-scrubbed record to `<plane1_state_dir>/distill_corpus.jsonl`
-/// under `SovereignFileLock` (`O_NOFOLLOW`, mode `0600`, blocked fail-closed `rc=64` under `AUG_READONLY_GATE`).
+/// under `SovereignFileLock` (`O_NOFOLLOW`, mode `0600`, blocked fail-closed `rc=64` under `AUGUR_READ_ONLY`).
 pub fn append_distill_corpus(
     plane1_state_dir: &Path,
     record: DistillCorpusRecord,
@@ -666,7 +664,7 @@ pub fn append_distill_corpus(
 
 /// Cursor-aware bus distillation from `board_path` into `<plane1_state_dir>/distill_corpus.jsonl`
 /// and `<plane1_state_dir>/bus_tap_cursor.json`. Never fabricates dummy records and fails closed
-/// on missing/symlink boards or when `AUG_READONLY_GATE` is active (`rc=64`).
+/// on missing/symlink boards or when `AUGUR_READ_ONLY` is active (`rc=64`).
 pub fn distill_board_to_corpus_dir(
     board_path: &Path,
     plane1_state_dir: &Path,

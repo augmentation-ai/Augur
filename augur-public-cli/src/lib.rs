@@ -1,13 +1,11 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 pub mod ed25519;
-pub mod eula;
+pub mod license;
 pub mod pack;
 pub mod security;
 

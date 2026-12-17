@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 pub const PUBLIC_RUNTIME_NAME: &str = "augur-public-cli";
 pub const PUBLIC_RUNTIME_VERSION: &str = env!("CARGO_PKG_VERSION");

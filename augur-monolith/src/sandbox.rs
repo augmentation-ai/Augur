@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Strictly contained scripted tools (`sandbox_list`, `sandbox_read`, `sandbox_write`,
 //! `sandbox_test`, `memory_search`) and structured multi-step agent loop primitives.
@@ -99,7 +97,7 @@ fn check_sandbox_forbidden_fragments(path_str: &str) -> Result<()> {
     if crate::security::restricted_fragment(&low, crate::security::BOARD_DENY) {
         return Err(MonolithError::isolation_blocked("protected board path refused"));
     }
-    for frag in ["team-board", "board.jsonl", "memory-v3"] {
+    for frag in ["-board", "board.jsonl", "memory-v3"] {
         if low.contains(frag) {
             return Err(MonolithError::isolation_blocked(format!(
                 "forbidden shared/store path refused in sandbox: {frag}"
@@ -1208,7 +1206,7 @@ pub fn sandbox_test(
         .env("PATH", &parent_path)
         .env("HOME", &root_real)
         .env("TMPDIR", &root_real)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Runtime-dispatched x86_64 AVX-512F, AVX2+FMA+F16C, and portable scalar dot-product kernels
 //! using `f64` accumulation across ALL tiers so model-width (2880+) dot products agree within `<= 1e-5`.

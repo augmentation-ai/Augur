@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use augur_gpt_oss_moe::model::{
     argmax_f32, expected_expert_pack_bytes, forward_naive_f32_reference, sample_from_logits,
@@ -498,7 +496,8 @@ fn test_private_http_bind_and_hardened_daemon_http_and_unix_socket() {
     let port = probe.local_addr().unwrap().port();
     drop(probe);
     let http_addr = format!("{LOOPBACK_V4}:{port}");
-    let sock_path = std::env::temp_dir().join(format!("ag_oss_{}_{}.sock",
+    let sockets = socket_dir::SocketDir::new();
+    let sock_path = sockets.0.join(format!("ag_oss_{}_{}.sock",
         std::process::id(),
         TMP_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
@@ -638,7 +637,7 @@ fn test_private_http_bind_and_hardened_daemon_http_and_unix_socket() {
         c4.read_to_string(&mut resp4).unwrap();
         assert!(resp4.starts_with("HTTP/1.1 413 "));
 
-        // Unix socket: reject banned model & > 1 MiB line (NEVER executing prefix), then multi-turn health+infer+shutdown.
+        // Unix socket: reject disallowed model & > 1 MiB line (NEVER executing prefix), then multi-turn health+infer+shutdown.
         let mut u_bad = UnixStream::connect(&sock_path).unwrap();
         writeln!(u_bad, r#"{{"op":"infer","model":"deepseek-ai/DeepSeek-R1","prompt":"hello","max_tokens":0}}"#).unwrap();
         let mut br_bad = BufReader::new(u_bad);
@@ -738,7 +737,7 @@ fn test_large_201k_tokenizer_fast_json() {
 
 #[test]
 fn test_rodata_hygiene_hashed_30579_markers_and_private_bind_parity() {
-    // All #30579 banned routes must fail closed rc=65 with hashed comparison
+    // All banned routes must fail closed rc=65 with hashed comparison
     let routes = [
         concat!("open", "router"),
         concat!("crou", "ton"),
@@ -754,7 +753,7 @@ fn test_rodata_hygiene_hashed_30579_markers_and_private_bind_parity() {
         assert_eq!(err.code, "banned_route_refused");
     }
 
-    // All #30579 banned origin markers (including mixed case & yi token boundary) must fail rc=65
+    // All banned origin markers (including mixed case & yi token boundary) must fail rc=65
     let origins = [
         "deepseek-v3",
         "Qwen2.5-72B",
@@ -905,7 +904,7 @@ fn test_pack_model_streaming_shards_origin_tamper_and_delete() {
     std::fs::write(&s1_path, &shard1).unwrap();
     std::fs::write(&s2_path, &shard2).unwrap();
 
-    // 1. Non-destructive pack-hf via CLI (with AUG_READONLY_GATE=0 for temp out_dir write)
+    // 1. Non-destructive pack-hf via CLI (with AUGUR_READ_ONLY=0 for temp out_dir write)
     if augur_gpt_oss_moe::security::is_readonly_gated() {
         assert_eq!(
             pack_hf_dir(&model_dir, &out_dir, false).unwrap_err().exit_code,
@@ -914,7 +913,7 @@ fn test_pack_model_streaming_shards_origin_tamper_and_delete() {
     }
     let bin = env!("CARGO_BIN_EXE_augur-gpt-oss-moe");
     let st1 = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .args([
             "pack-hf",
             "--hf-dir",
@@ -932,10 +931,10 @@ fn test_pack_model_streaming_shards_origin_tamper_and_delete() {
     let gen = engine.generate(&tok, "hello", 3, 2).unwrap();
     assert!(gen.token_ids.len() <= 3);
 
-    // 2. CLI AUG_READONLY_GATE=1 blocks pack-hf with rc=64
+    // 2. CLI AUGUR_READ_ONLY=1 blocks pack-hf with rc=64
     let ro_out = tmp.join("ro_out");
     let ro_status = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "1")
+        .env("AUGUR_READ_ONLY", "1")
         .args([
             "pack-hf",
             "--hf-dir",
@@ -952,7 +951,7 @@ fn test_pack_model_streaming_shards_origin_tamper_and_delete() {
 
     // 3. --delete-verified-shards deletes input shards only after output verification
     let st2 = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .args([
             "pack-hf",
             "--hf-dir",
@@ -980,7 +979,7 @@ fn test_pack_model_streaming_shards_origin_tamper_and_delete() {
     std::fs::write(bad_hf.join("tokenizer.json"), tok_json).unwrap();
     std::fs::write(bad_hf.join("model.safetensors"), &shard1).unwrap();
     let st_bad = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .args([
             "pack-hf",
             "--hf-dir",
@@ -1064,12 +1063,13 @@ fn test_http_sse_streaming_and_client_disconnect_abort() {
     let port = probe.local_addr().unwrap().port();
     drop(probe);
     let bind_addr = format!("{LOOPBACK_V4}:{port}");
-    let sock_path = std::env::temp_dir().join(format!("aug_gptoss_sse_{}.sock", std::process::id()));
+    let sockets = socket_dir::SocketDir::new();
+    let sock_path = sockets.0.join(format!("aug_gptoss_sse_{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&sock_path);
 
     let bin = env!("CARGO_BIN_EXE_augur-gpt-oss-moe");
     let mut child = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .args([
             "serve",
             "--moe-bundle",
@@ -1363,7 +1363,7 @@ fn test_pack_model_stacked_experts_and_tokenizer() {
     let bin = env!("CARGO_BIN_EXE_augur-gpt-oss-moe");
     // Missing --model-id / --license on unmodified HF config.json must fail closed rc=65
     let st_missing = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .args([
             "pack-hf",
             "--hf-dir",
@@ -1378,7 +1378,7 @@ fn test_pack_model_stacked_experts_and_tokenizer() {
     // Success with --model-id and --license
     let out_ok = tmp.join("out_ok");
     let st_ok = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .args([
             "pack-hf",
             "--hf-dir",
@@ -1535,3 +1535,6 @@ fn test_prepared_avx512f_mxfp4_and_o1_kv_decode_parity() {
 
 
 const LOOPBACK_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(127, 0, 0, 1);
+
+#[path = "../../tests/socket_dir.rs"]
+mod socket_dir;

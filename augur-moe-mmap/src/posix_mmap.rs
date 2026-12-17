@@ -1,12 +1,10 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-copy POSIX `mmap` + `madvise` wrapper enforced with `O_RDONLY | O_NOFOLLOW`,
 //! `nlink == 1`, ancestor symlink refusal, Android Bionic vs glibc `_SC_PAGESIZE`,
-//! page-aligned span math, and strict `AUG_READONLY_GATE` + atomic 0600 write rails.
+//! page-aligned span math, and strict `AUGUR_READ_ONLY` + atomic 0600 write rails.
 
 use crate::{MoeMmapError, Result, Sha256};
 use std::ffi::{c_void, OsStr};
@@ -68,7 +66,7 @@ pub fn system_page_size() -> usize {
 }
 
 pub fn is_readonly_gated() -> bool {
-    match std::env::var_os("AUG_READONLY_GATE") {
+    match std::env::var_os("AUGUR_READ_ONLY") {
         None => false,
         Some(v) => !v.is_empty() && v != OsStr::new("0"),
     }
@@ -77,8 +75,8 @@ pub fn is_readonly_gated() -> bool {
 pub fn require_write_allowed(op: &str) -> Result<()> {
     if is_readonly_gated() {
         return Err(MoeMmapError::read_only(
-            "aug_readonly_gate",
-            format!("BLOCKED: AUG_READONLY_GATE refuses {op} write (rc=64)"),
+            "augur_read_only",
+            format!("BLOCKED: AUGUR_READ_ONLY refuses {op} write (rc=64)"),
         ));
     }
     Ok(())

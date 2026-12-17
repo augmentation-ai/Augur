@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Elastic N-node VPQN / KV Bus / AugShell capability card registry,
 //! contributor vs viewer_only role enforcement, and SSRF endpoint verification.
@@ -44,7 +42,7 @@ pub struct MeshRegistry {
 }
 
 impl MeshRegistry {
-    /// Register a peer card enforcing #30187 SSRF rails, secret scrubbing, and strict viewer_only isolation.
+    /// Register a peer card enforcing SSRF rails, secret scrubbing, and strict viewer_only isolation.
     pub fn register_card(
         &mut self,
         node_id: &str,

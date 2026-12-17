@@ -1,11 +1,9 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use augur_public_cli::ed25519::{decode_ed25519_public_key_bytes, verify_ed25519};
-use augur_public_cli::eula::{format_version_banner, APACHE_LICENSE_TEXT, PUBLIC_LICENSE_ID};
+use augur_public_cli::license::{format_version_banner, APACHE_LICENSE_TEXT, PUBLIC_LICENSE_ID};
 use augur_public_cli::pack::{
     infer_pack, verify_and_load_pack, verify_and_load_pack_with_roots, SCHEMA_LIQUID_BASE_GROUPS,
 };
@@ -311,7 +309,7 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
         for _ in 0..2 {
             let cmd_str = format!("umask {mask} && exec \"$@\"");
             let out_res = Command::new("sh")
-                .env_remove("AUG_READONLY_GATE")
+                .env_remove("AUGUR_READ_ONLY")
                 .args([
                     "-c",
                     &cmd_str,
@@ -336,7 +334,7 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
 
     // P2: finite input overflowing to non-finite output (1,1e308) fails closed rc=2 and preserves existing good JSON
     let large_ok_res = Command::new(bin_exe)
-        .env_remove("AUG_READONLY_GATE")
+        .env_remove("AUGUR_READ_ONLY")
         .args([
             "--infer",
             dir.to_str().unwrap(),
@@ -354,7 +352,7 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     assert!(strict_json_parse(std::str::from_utf8(&preserved_good).unwrap()).is_ok());
 
     let overflow_res = Command::new(bin_exe)
-        .env_remove("AUG_READONLY_GATE")
+        .env_remove("AUGUR_READ_ONLY")
         .args([
             "--infer",
             dir.to_str().unwrap(),
@@ -377,11 +375,11 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
         "non-finite inference failure must preserve previous good --out file"
     );
 
-    // P2-1: Non-zero AUG_READONLY_GATE values ("1", "2", "strict", " 0") block --out with rc=64
+    // P2-1: Non-zero AUGUR_READ_ONLY values ("1", "2", "strict", " 0") block --out with rc=64
     let ro_out_path = dir.join("blocked_out.json");
     for bad_gate in ["1", "2", "strict", " 0"] {
         let ro_res = Command::new(bin_exe)
-            .env("AUG_READONLY_GATE", bad_gate)
+            .env("AUGUR_READ_ONLY", bad_gate)
             .args([
                 "--infer",
                 dir.to_str().unwrap(),
@@ -400,7 +398,7 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     // Exact "0" permits --out write
     let allowed_out = dir.join("allowed_zero.json");
     let allow_res = Command::new(bin_exe)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .args([
             "--verify-pack",
             dir.to_str().unwrap(),

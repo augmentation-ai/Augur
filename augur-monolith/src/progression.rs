@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 // Verified receipts are the only source of experience. Heartbeats only refresh the projection.
 use crate::security::{
     append_line_nofollow_0600, assert_isolated_store_path, atomic_write_0600, now_unix_s,

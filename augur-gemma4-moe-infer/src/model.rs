@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Pure-Rust Gemma-4 MoE forward engine (`google/gemma-4-26B-A4B-it`):
 //! router projection + softmax + top-k + per_expert_scale, dual-path shared dense +
@@ -4582,7 +4580,7 @@ pub fn validate_http_bind_addr(raw: &str) -> Result<std::net::SocketAddr> {
     Ok(addr)
 }
 
-/// Binds a private HTTP listener after enforcing `AUG_READONLY_GATE=1` (`rc=64`) and
+/// Binds a private HTTP listener after enforcing `AUGUR_READ_ONLY=1` (`rc=64`) and
 /// `validate_http_bind_addr` (`rc=65`) BEFORE any socket bind syscall.
 pub fn bind_http_listener(raw: &str) -> Result<std::net::TcpListener> {
     enforce_readonly_gate()?;

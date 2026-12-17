@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-dependency cross-platform read-only file mapping RAII wrapper (`mmap`/`madvise` on Unix,
 //! `CreateFileMappingW`/`MapViewOfFile`/`PrefetchVirtualMemory` on Windows).

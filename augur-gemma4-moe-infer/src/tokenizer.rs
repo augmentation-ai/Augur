@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-dependency `tokenizer.json` encoder & decoder for Gemma-4 / BPE / WordLevel vocabularies
 //! with `MAX_VOCAB_ID` bound, `added_tokens[].special` tracking, normalizer/pre_tokenizer/decoder

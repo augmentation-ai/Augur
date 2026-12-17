@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-dependency native Rust MoE GGUF v3 parser, POSIX mmap/madvise expert frustum
 //! streamer (supporting server host & Android Pixel 7 8GB / S25 Ultra 12GB budgets),

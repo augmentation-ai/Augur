@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 #[cfg(unix)]
 use augur_gemma4_moe_infer::liquid::DenseLiquidBundle;
@@ -905,7 +903,7 @@ fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
     let (model_dir, moe_dir, dense_dir) =
         build_synthetic_moe_fixture(&tmp.path, "google/gemma-4-26B-A4B-it", false);
 
-    // 1. #30579 banned origin in config.json
+    // 1. banned origin in config.json
     let bad_hf = tmp.path.join("bad_hf");
     fs::create_dir_all(&bad_hf).unwrap();
     let orig_cfg = fs::read_to_string(model_dir.join("config.json")).unwrap();
@@ -1055,8 +1053,8 @@ fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
 #[test]
 fn test_public_moe3d_e2e_and_cli_readonly_gate() {
     let _guard = env_lock().lock().unwrap_or_else(|p| p.into_inner());
-    let orig_ro = std::env::var_os("AUG_READONLY_GATE");
-    std::env::remove_var("AUG_READONLY_GATE");
+    let orig_ro = std::env::var_os("AUGUR_READ_ONLY");
+    std::env::remove_var("AUGUR_READ_ONLY");
 
     // Use the independently generated tiny expert packs, reference tensors
     // and signed manifest exercised by the corruption tests above.
@@ -1078,14 +1076,14 @@ fn test_public_moe3d_e2e_and_cli_readonly_gate() {
     assert!(diff <= 1e-4, "fixture moe-3d bundle parity diff={diff} > 1e-4");
     assert!(tel.unique_packs_opened.len() <= 8);
 
-    // 2. CLI under AUG_READONLY_GATE=1:
+    // 2. CLI under AUGUR_READ_ONLY=1:
     //    - health succeeds
     //    - read-only inference succeeds (rc=0)
     //    - --write-out refuses fail-closed with rc=64
     let infer_bin = env!("CARGO_BIN_EXE_augur-gemma4-moe-infer");
     let h_out = Command::new(infer_bin)
         .args(["health", "--json"])
-        .env("AUG_READONLY_GATE", "1")
+        .env("AUGUR_READ_ONLY", "1")
         .output()
         .unwrap();
     assert!(h_out.status.success());
@@ -1108,12 +1106,12 @@ fn test_public_moe3d_e2e_and_cli_readonly_gate() {
             "2",
             "--json",
         ])
-        .env("AUG_READONLY_GATE", "1")
+        .env("AUGUR_READ_ONLY", "1")
         .output()
         .unwrap();
     assert!(
         ro_infer.status.success(),
-        "read-only inference under AUG_READONLY_GATE=1 must succeed, stderr={}",
+        "read-only inference under AUGUR_READ_ONLY=1 must succeed, stderr={}",
         String::from_utf8_lossy(&ro_infer.stderr)
     );
     let ro_json = String::from_utf8_lossy(&ro_infer.stdout);
@@ -1131,7 +1129,7 @@ fn test_public_moe3d_e2e_and_cli_readonly_gate() {
             "--write-out",
             blocked_out.to_str().unwrap(),
         ])
-        .env("AUG_READONLY_GATE", "1")
+        .env("AUGUR_READ_ONLY", "1")
         .output()
         .unwrap();
     assert_eq!(ro_write.status.code(), Some(64));
@@ -1149,12 +1147,12 @@ fn test_public_moe3d_e2e_and_cli_readonly_gate() {
             "--write-out",
             blocked_out.to_str().unwrap(),
         ])
-        .env("AUG_READONLY_GATE", "1")
+        .env("AUGUR_READ_ONLY", "1")
         .output()
         .unwrap();
     assert_eq!(ro_early.status.code(), Some(64));
 
-    // 3. CLI write succeeds when AUG_READONLY_GATE is unset
+    // 3. CLI write succeeds when AUGUR_READ_ONLY is unset
     let rw_write = Command::new(infer_bin)
         .args([
             "--hf-dir",
@@ -1169,7 +1167,7 @@ fn test_public_moe3d_e2e_and_cli_readonly_gate() {
             "--write-out",
             blocked_out.to_str().unwrap(),
         ])
-        .env_remove("AUG_READONLY_GATE")
+        .env_remove("AUGUR_READ_ONLY")
         .output()
         .unwrap();
     assert!(rw_write.status.success());
@@ -1179,9 +1177,9 @@ fn test_public_moe3d_e2e_and_cli_readonly_gate() {
     let _: BTreeSet<String> = tel.unique_packs_opened;
 
     if let Some(v) = orig_ro {
-        std::env::set_var("AUG_READONLY_GATE", v);
+        std::env::set_var("AUGUR_READ_ONLY", v);
     } else {
-        std::env::remove_var("AUG_READONLY_GATE");
+        std::env::remove_var("AUGUR_READ_ONLY");
     }
 }
 
@@ -1368,7 +1366,7 @@ fn test_p2_1_sampling_validation_fail_closed_public_and_cli() {
                 flag,
                 val,
             ])
-            .env("AUG_READONLY_GATE", "1")
+            .env("AUGUR_READ_ONLY", "1")
             .output()
             .unwrap();
         assert_eq!(
@@ -1403,11 +1401,12 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
-    let short_dir = ShortSockDir(std::env::temp_dir().join(format!("aug_moe_ds_{}", std::process::id())));
+    let sockets = socket_dir::SocketDir::new();
+    let short_dir = ShortSockDir(sockets.0.join(format!("aug_moe_ds_{}", std::process::id())));
     let _ = fs::remove_dir_all(&short_dir.0);
     fs::create_dir_all(&short_dir.0).unwrap();
 
-    // AUG_READONLY_GATE=1 must fail closed rc=64 before touching socket or lock path
+    // AUGUR_READ_ONLY=1 must fail closed rc=64 before touching socket or lock path
     let infer_bin = env!("CARGO_BIN_EXE_augur-gemma4-moe-infer");
     let ro_sock = short_dir.0.join("ro_never.sock");
     let ro_lock = short_dir.0.join("ro_never.sock.lock");
@@ -1421,7 +1420,7 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
             "--moe-bundle",
             moe_dir.to_str().unwrap(),
         ])
-        .env("AUG_READONLY_GATE", "1")
+        .env("AUGUR_READ_ONLY", "1")
         .output()
         .unwrap();
     assert_eq!(ro_out.status.code(), Some(64));
@@ -1438,12 +1437,12 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
             "--moe-bundle",
             "/nonexistent_ro_moe",
         ])
-        .env("AUG_READONLY_GATE", "1")
+        .env("AUGUR_READ_ONLY", "1")
         .output()
         .unwrap();
     assert_eq!(ro_pre_out.status.code(), Some(64));
 
-    // Hold env_lock across all in-process socket binds so inherited AUG_READONLY_GATE=1 does not race or mask bind tests
+    // Hold env_lock across all in-process socket binds so inherited AUGUR_READ_ONLY=1 does not race or mask bind tests
     struct EnvRoGuard {
         _lock: std::sync::MutexGuard<'static, ()>,
         orig: Option<std::ffi::OsString>,
@@ -1451,21 +1450,21 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
     impl Drop for EnvRoGuard {
         fn drop(&mut self) {
             match &self.orig {
-                Some(v) => unsafe { std::env::set_var("AUG_READONLY_GATE", v); },
-                None => unsafe { std::env::remove_var("AUG_READONLY_GATE"); },
+                Some(v) => unsafe { std::env::set_var("AUGUR_READ_ONLY", v); },
+                None => unsafe { std::env::remove_var("AUGUR_READ_ONLY"); },
             }
         }
     }
     let _ro_env_guard = EnvRoGuard {
         _lock: env_lock().lock().unwrap_or_else(|p| p.into_inner()),
-        orig: std::env::var_os("AUG_READONLY_GATE"),
+        orig: std::env::var_os("AUGUR_READ_ONLY"),
     };
 
-    // Library bind_unix_listener_0600 must also respect AUG_READONLY_GATE=1
-    unsafe { std::env::set_var("AUG_READONLY_GATE", "1"); }
+    // Library bind_unix_listener_0600 must also respect AUGUR_READ_ONLY=1
+    unsafe { std::env::set_var("AUGUR_READ_ONLY", "1"); }
     let lib_ro = bind_unix_listener_0600(&ro_sock);
-    unsafe { std::env::remove_var("AUG_READONLY_GATE"); }
-    let err = lib_ro.err().expect("AUG_READONLY_GATE=1 must block bind_unix_listener_0600");
+    unsafe { std::env::remove_var("AUGUR_READ_ONLY"); }
+    let err = lib_ro.err().expect("AUGUR_READ_ONLY=1 must block bind_unix_listener_0600");
     assert_eq!(err.exit_code, 64);
     assert!(!ro_sock.exists() && !ro_lock.exists());
 
@@ -1725,7 +1724,8 @@ fn test_daemon_cli_serve_startup_once_and_32mb_tokenizer() {
     assert!(tok_json.len() >= 32 * 1024 * 1024, "expected >=32MB tokenizer, got {}", tok_json.len());
     fs::write(model_dir.join("tokenizer.json"), tok_json.as_bytes()).unwrap();
 
-    let sock_dir = std::env::temp_dir().join(format!("aug_moe_cli_{}", std::process::id()));
+    let sockets = socket_dir::SocketDir::new();
+    let sock_dir = sockets.0.join(format!("aug_moe_cli_{}", std::process::id()));
     let _ = fs::remove_dir_all(&sock_dir);
     fs::create_dir_all(&sock_dir).unwrap();
     let sock_path = sock_dir.join("cli.sock");
@@ -1745,7 +1745,7 @@ fn test_daemon_cli_serve_startup_once_and_32mb_tokenizer() {
             "--threads",
             "2",
         ])
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .spawn()
         .unwrap();
 
@@ -2173,7 +2173,7 @@ fn test_verified_expert_pack_cache_0600_bit_exact_and_tamper_eviction() {
             "2",
             "--json",
         ])
-        .env("AUG_READONLY_GATE", "1")
+        .env("AUGUR_READ_ONLY", "1")
         .output()
         .unwrap();
     assert_eq!(cli_out.status.code(), Some(65));
@@ -2443,7 +2443,7 @@ fn test_http_bridge_bind_gates_ro_neither_flag_and_marker_stripping() {
         trim_stop_markers, validate_http_bind_addr, HttpChatMessage,
     };
 
-    // 1. Strict private bind allowlist (with env_lock so inherited AUG_READONLY_GATE=1 never masks rc=65)
+    // 1. Strict private bind allowlist (with env_lock so inherited AUGUR_READ_ONLY=1 never masks rc=65)
     struct EnvRoGuard {
         _lock: std::sync::MutexGuard<'static, ()>,
         orig: Option<std::ffi::OsString>,
@@ -2451,21 +2451,21 @@ fn test_http_bridge_bind_gates_ro_neither_flag_and_marker_stripping() {
     impl Drop for EnvRoGuard {
         fn drop(&mut self) {
             match &self.orig {
-                Some(v) => unsafe { std::env::set_var("AUG_READONLY_GATE", v); },
-                None => unsafe { std::env::remove_var("AUG_READONLY_GATE"); },
+                Some(v) => unsafe { std::env::set_var("AUGUR_READ_ONLY", v); },
+                None => unsafe { std::env::remove_var("AUGUR_READ_ONLY"); },
             }
         }
     }
     {
         let _ro_env_guard = EnvRoGuard {
             _lock: env_lock().lock().unwrap_or_else(|p| p.into_inner()),
-            orig: std::env::var_os("AUG_READONLY_GATE"),
+            orig: std::env::var_os("AUGUR_READ_ONLY"),
         };
-        unsafe { std::env::set_var("AUG_READONLY_GATE", "1"); }
+        unsafe { std::env::set_var("AUGUR_READ_ONLY", "1"); }
         let ro_lib_err = bind_http_listener(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap_err();
         assert_eq!(ro_lib_err.exit_code, 64);
 
-        unsafe { std::env::remove_var("AUG_READONLY_GATE"); }
+        unsafe { std::env::remove_var("AUGUR_READ_ONLY"); }
         assert!(validate_http_bind_addr(format!("{}:8080", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).is_ok());
         assert!(validate_http_bind_addr(format!("[{}]:8080", std::net::Ipv6Addr::from(0x1u128)).as_str()).is_ok());
         assert!(validate_http_bind_addr(format!("{}:8080", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()).is_ok());
@@ -2534,7 +2534,7 @@ fn test_http_bridge_bind_gates_ro_neither_flag_and_marker_stripping() {
     assert_eq!(trim_stop_markers("answer<turn|>extra"), ("answer".to_string(), true));
     assert_eq!(trim_stop_markers("clean reply"), ("clean reply".to_string(), false));
 
-    // 4. CLI gates on serve: AUG_READONLY_GATE=1 -> rc=64, neither flag -> rc=2, public/non-allowlist -> rc=65
+    // 4. CLI gates on serve: AUGUR_READ_ONLY=1 -> rc=64, neither flag -> rc=2, public/non-allowlist -> rc=65
     let td = TempDir::new("http_bridge_cli_gates");
     let (model_dir, moe_dir, _) = build_synthetic_moe_fixture(&td.path, "google/gemma-4-26B-A4B-it", false);
     let infer_bin = env!("CARGO_BIN_EXE_augur-gemma4-moe-infer");
@@ -2549,7 +2549,7 @@ fn test_http_bridge_bind_gates_ro_neither_flag_and_marker_stripping() {
             "--moe-bundle",
             moe_dir.to_str().unwrap(),
         ])
-        .env("AUG_READONLY_GATE", "1")
+        .env("AUGUR_READ_ONLY", "1")
         .output()
         .unwrap();
     assert_eq!(ro_out.status.code(), Some(64));
@@ -2562,7 +2562,7 @@ fn test_http_bridge_bind_gates_ro_neither_flag_and_marker_stripping() {
             "--moe-bundle",
             moe_dir.to_str().unwrap(),
         ])
-        .env_remove("AUG_READONLY_GATE")
+        .env_remove("AUGUR_READ_ONLY")
         .output()
         .unwrap();
     assert_eq!(neither_out.status.code(), Some(2));
@@ -2578,7 +2578,7 @@ fn test_http_bridge_bind_gates_ro_neither_flag_and_marker_stripping() {
                 "--moe-bundle",
                 moe_dir.to_str().unwrap(),
             ])
-            .env_remove("AUG_READONLY_GATE")
+            .env_remove("AUGUR_READ_ONLY")
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(65), "CLI must reject --http-bind {bad_ip} rc=65");
@@ -2706,7 +2706,8 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
         );
     }
 
-    let sock_dir = std::env::temp_dir().join(format!("aug_http_cli_{}", std::process::id()));
+    let sockets = socket_dir::SocketDir::new();
+    let sock_dir = sockets.0.join(format!("aug_http_cli_{}", std::process::id()));
     let _ = fs::remove_dir_all(&sock_dir);
     fs::create_dir_all(&sock_dir).unwrap();
     let sock_path = sock_dir.join("bridge.sock");
@@ -2740,7 +2741,7 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
             "--threads",
             "2",
         ])
-        .env_remove("AUG_READONLY_GATE")
+        .env_remove("AUGUR_READ_ONLY")
         .spawn()
         .unwrap());
 
@@ -2964,7 +2965,7 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
             "--moe-bundle",
             moe_dir.to_str().unwrap(),
         ])
-        .env_remove("AUG_READONLY_GATE")
+        .env_remove("AUGUR_READ_ONLY")
         .spawn()
         .unwrap());
     let mut standalone_ok = false;
@@ -3258,16 +3259,16 @@ fn test_lightning_prefix_kv_cache_bit_exact_and_invalidation() {
     impl Drop for EnvRoGuard {
         fn drop(&mut self) {
             match &self.orig {
-                Some(v) => unsafe { std::env::set_var("AUG_READONLY_GATE", v) },
-                None => unsafe { std::env::remove_var("AUG_READONLY_GATE") },
+                Some(v) => unsafe { std::env::set_var("AUGUR_READ_ONLY", v) },
+                None => unsafe { std::env::remove_var("AUGUR_READ_ONLY") },
             }
         }
     }
     let _ro_guard = EnvRoGuard {
         _lock: env_lock().lock().unwrap_or_else(|p| p.into_inner()),
-        orig: std::env::var_os("AUG_READONLY_GATE"),
+        orig: std::env::var_os("AUGUR_READ_ONLY"),
     };
-    unsafe { std::env::remove_var("AUG_READONLY_GATE") };
+    unsafe { std::env::remove_var("AUGUR_READ_ONLY") };
 
     struct ShortDir(PathBuf);
     impl Drop for ShortDir {
@@ -3276,7 +3277,8 @@ fn test_lightning_prefix_kv_cache_bit_exact_and_invalidation() {
         }
     }
     let sid = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let short_dir = ShortDir(std::env::temp_dir().join(format!("aug_l01_kv_{}_{}",
+    let sockets = socket_dir::SocketDir::new();
+    let short_dir = ShortDir(sockets.0.join(format!("aug_l01_kv_{}_{}",
         std::process::id(),
         sid
     )));
@@ -3742,7 +3744,7 @@ fn test_lightning_expert_cache_mb_lru_budget_tamper_and_cli_fail_closed() {
         );
     }
     let out_serve_bad = Command::new(infer_bin)
-        .env_remove("AUG_READONLY_GATE")
+        .env_remove("AUGUR_READ_ONLY")
         .args([
             "serve",
             "--http-bind",
@@ -3846,7 +3848,7 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
     }
 
     let out_serve_ro = Command::new(infer_bin)
-        .env("AUG_READONLY_GATE", "1")
+        .env("AUGUR_READ_ONLY", "1")
         .args([
             "serve",
             "--http-bind",
@@ -3862,7 +3864,7 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
     assert_eq!(out_serve_ro.status.code(), Some(64));
 
     let out_serve_0000 = Command::new(infer_bin)
-        .env_remove("AUG_READONLY_GATE")
+        .env_remove("AUGUR_READ_ONLY")
         .args([
             "serve",
             "--http-bind",
@@ -4013,16 +4015,16 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
     impl Drop for EnvRoClear {
         fn drop(&mut self) {
             match &self.orig {
-                Some(v) => unsafe { std::env::set_var("AUG_READONLY_GATE", v) },
-                None => unsafe { std::env::remove_var("AUG_READONLY_GATE") },
+                Some(v) => unsafe { std::env::set_var("AUGUR_READ_ONLY", v) },
+                None => unsafe { std::env::remove_var("AUGUR_READ_ONLY") },
             }
         }
     }
     let _ro_clr = EnvRoClear {
         _g: env_lock().lock().unwrap_or_else(|p| p.into_inner()),
-        orig: std::env::var_os("AUG_READONLY_GATE"),
+        orig: std::env::var_os("AUGUR_READ_ONLY"),
     };
-    unsafe { std::env::remove_var("AUG_READONLY_GATE") };
+    unsafe { std::env::remove_var("AUGUR_READ_ONLY") };
 
     let eng_srv = Arc::new(
         Gemma4MoeEngine::load_with_prefetch_options(&model_dir, &moe_dir, Some(&dense_dir), 1, 64, 4)
@@ -4042,7 +4044,8 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
     let http_addr = format!("{LOOPBACK_V4}:{port}");
     static PC_SID: AtomicU64 = AtomicU64::new(0);
     let sid = PC_SID.fetch_add(1, Ordering::Relaxed);
-    let sock_dir = std::env::temp_dir().join(format!("aug_pc01_{}_{}", std::process::id(), sid));
+    let sockets = socket_dir::SocketDir::new();
+    let sock_dir = sockets.0.join(format!("aug_pc01_{}_{}", std::process::id(), sid));
     fs::create_dir_all(&sock_dir).unwrap();
     let sock_path = sock_dir.join("pc.sock");
     let se = Arc::clone(&eng_srv);
@@ -4472,16 +4475,16 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
     impl Drop for EnvRoClear {
         fn drop(&mut self) {
             match &self.orig {
-                Some(v) => unsafe { std::env::set_var("AUG_READONLY_GATE", v) },
-                None => unsafe { std::env::remove_var("AUG_READONLY_GATE") },
+                Some(v) => unsafe { std::env::set_var("AUGUR_READ_ONLY", v) },
+                None => unsafe { std::env::remove_var("AUGUR_READ_ONLY") },
             }
         }
     }
     let _ro_clr = EnvRoClear {
         _g: env_lock().lock().unwrap_or_else(|p| p.into_inner()),
-        orig: std::env::var_os("AUG_READONLY_GATE"),
+        orig: std::env::var_os("AUGUR_READ_ONLY"),
     };
-    unsafe { std::env::remove_var("AUG_READONLY_GATE") };
+    unsafe { std::env::remove_var("AUGUR_READ_ONLY") };
 
     let eng_srv = Arc::new(Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 4, 64).unwrap());
     let tok_srv = Arc::new(
@@ -4506,7 +4509,8 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
     drop(probe);
     let http_addr = format!("{LOOPBACK_V4}:{port}");
     static TB_SID: AtomicU64 = AtomicU64::new(0);
-    let sock_dir = std::env::temp_dir().join(format!("aug_tb01_{}_{}", std::process::id(), TB_SID.fetch_add(1, Ordering::Relaxed)));
+    let sockets = socket_dir::SocketDir::new();
+    let sock_dir = sockets.0.join(format!("aug_tb01_{}_{}", std::process::id(), TB_SID.fetch_add(1, Ordering::Relaxed)));
     fs::create_dir_all(&sock_dir).unwrap();
     let sock_path = sock_dir.join("tb.sock");
     let se = Arc::clone(&eng_srv);
@@ -4652,7 +4656,7 @@ fn test_rodata_hygiene_hashed_30579_origin_route_policy_and_http_bind_msg() {
     use augur_gemma4_moe_infer::model::validate_http_bind_addr;
     use augur_gemma4_moe_infer::security::validate_model_origin_and_routes;
 
-    // 1. All #30579 banned routes still fail closed rc=65 via hashed matching (case-insensitive)
+    // 1. All banned routes still fail closed rc=65 via hashed matching (case-insensitive)
     for bad_route in [
         concat!("Open", "Router/google-gemma"),
         concat!("Crou", "ton-proxy/v1"),
@@ -4665,7 +4669,7 @@ fn test_rodata_hygiene_hashed_30579_origin_route_policy_and_http_bind_msg() {
         assert_eq!(err.code, "banned_route_refused");
     }
 
-    // 2. All #30579 banned origins still fail closed rc=65 (including token-boundary yi / yi-)
+    // 2. All banned origins still fail closed rc=65 (including token-boundary yi / yi-)
     for bad_origin in [
         "DeepSeek-R1-Distill",
         "Qwen/Qwen3-MoE",
@@ -4829,16 +4833,16 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     impl Drop for EnvRoClear {
         fn drop(&mut self) {
             match &self.orig {
-                Some(v) => unsafe { std::env::set_var("AUG_READONLY_GATE", v) },
-                None => unsafe { std::env::remove_var("AUG_READONLY_GATE") },
+                Some(v) => unsafe { std::env::set_var("AUGUR_READ_ONLY", v) },
+                None => unsafe { std::env::remove_var("AUGUR_READ_ONLY") },
             }
         }
     }
     let _ro_clr = EnvRoClear {
         _g: env_lock().lock().unwrap_or_else(|p| p.into_inner()),
-        orig: std::env::var_os("AUG_READONLY_GATE"),
+        orig: std::env::var_os("AUGUR_READ_ONLY"),
     };
-    unsafe { std::env::remove_var("AUG_READONLY_GATE") };
+    unsafe { std::env::remove_var("AUGUR_READ_ONLY") };
 
     let td = TempDir::new("vnni_kv_stream_e2e");
     let (model_dir, moe_dir, dense_dir) =
@@ -4860,7 +4864,8 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     let http_addr = format!("{LOOPBACK_V4}:{port}");
     static VKS_SID: AtomicU64 = AtomicU64::new(0);
     let vsid = VKS_SID.fetch_add(1, Ordering::Relaxed);
-    let sock_dir = std::env::temp_dir().join(format!("aug_vks_{}_{}", std::process::id(), vsid));
+    let sockets = socket_dir::SocketDir::new();
+    let sock_dir = sockets.0.join(format!("aug_vks_{}_{}", std::process::id(), vsid));
     let _ = fs::remove_dir_all(&sock_dir);
     fs::create_dir_all(&sock_dir).unwrap();
     let sock_path = sock_dir.join("srv.sock");
@@ -5192,7 +5197,7 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
         .unwrap();
     assert_eq!(spec_seeded, base_seeded, "seeded sampling with trie must be 100% exact");
 
-    // 5. Astra Seat 2 regression suite:
+    // 5. regression suite:
     // (a) Multi-byte UTF-8 boundary holdback across emoji, Latin accented, and CJK prefixes + partial markers
     {
         use augur_gemma4_moe_infer::model::safe_sse_prefix_end;
@@ -5322,7 +5327,7 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
         }
     }
 
-    // 6. Carbon Seat 1 catches: usize->i64 origin wraparound rc=65 & relative store_dir symlink-PWD refusal rc=65
+    // 6. usize->i64 origin wraparound rc=65 & relative store_dir symlink-PWD refusal rc=65
     {
         let kv_snap = kv_rebased.clone();
         let tel_pages_before = t_reb.kv_pages_stitched;
@@ -5395,16 +5400,16 @@ fn test_cross_platform_shims_http_loopback_and_portable_nlink_guards() {
     impl Drop for EnvRoClear {
         fn drop(&mut self) {
             match &self.orig {
-                Some(v) => unsafe { std::env::set_var("AUG_READONLY_GATE", v) },
-                None => unsafe { std::env::remove_var("AUG_READONLY_GATE") },
+                Some(v) => unsafe { std::env::set_var("AUGUR_READ_ONLY", v) },
+                None => unsafe { std::env::remove_var("AUGUR_READ_ONLY") },
             }
         }
     }
     let _ro_clr = EnvRoClear {
         _g: env_lock().lock().unwrap_or_else(|p| p.into_inner()),
-        orig: std::env::var_os("AUG_READONLY_GATE"),
+        orig: std::env::var_os("AUGUR_READ_ONLY"),
     };
-    unsafe { std::env::remove_var("AUG_READONLY_GATE") };
+    unsafe { std::env::remove_var("AUGUR_READ_ONLY") };
 
     assert_eq!(supports_unix_sockets(), cfg!(unix));
     let nf = o_nofollow_flag_for_platform();
@@ -5549,7 +5554,7 @@ fn snapshot_cli_gate_and_restart() {
             ])
             .arg("--prefix-snapshot")
             .arg(&path)
-            .env("AUG_READONLY_GATE", gate)
+            .env("AUGUR_READ_ONLY", gate)
             .output()
             .unwrap()
     };
@@ -5957,7 +5962,7 @@ fn turbo_disk_cache() {
                 "0",
                 "--json",
             ])
-            .env("AUG_READONLY_GATE", gate);
+            .env("AUGUR_READ_ONLY", gate);
         if cache {
             c.arg("--dense-quant-cache").arg(&dir);
         }
@@ -6119,7 +6124,7 @@ fn shortlist_cli() {
                 "--json",
             ])
             .args(args)
-            .env("AUG_READONLY_GATE", "1")
+            .env("AUGUR_READ_ONLY", "1")
             .output()
             .unwrap()
     };
@@ -6332,3 +6337,6 @@ fn shortlist_http() {
 }
 
 const LOOPBACK_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(127, 0, 0, 1);
+
+#[path = "../../tests/socket_dir.rs"]
+mod socket_dir;

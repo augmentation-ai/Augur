@@ -1,10 +1,8 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
-//! Fail-closed Plane 1 isolation, O_NOFOLLOW + atomic 0600 + flock I/O,
+//! Fail-closed local state isolation, O_NOFOLLOW + atomic 0600 + flock I/O,
 //! pure-Rust FIPS 180-4 SHA-256 + RFC 2104 HMAC-SHA256, and strict JSON codec.
 
 use crate::{Result, SleepRsiError};
@@ -76,7 +74,7 @@ const FORBIDDEN_STORE_FRAGMENTS: &[&str] = &[
 ];
 
 // Cryptographic SHA-256 pins of protected owner live-store directory segments so
-// Plane 1 isolation fails closed without embedding raw owner handles in source.
+// local state isolation fails closed without embedding raw owner handles in source.
 const FORBIDDEN_SEGMENT_SHA256: &[&str] = &[
     "59896a3d5e2de546e513a2714bafeaf58b4d8deaa8c9ecf0a86cc0db63ef9ed2",
     "20c356ce2998c3afcb135ef6d8de07ca01c1b4cf6a05936a063798203e529d34",
@@ -133,7 +131,7 @@ pub fn utc_now_iso() -> String {
 // Read-Only Gate (rc=64)
 // ---------------------------------------------------------------------------
 pub fn is_readonly_gated() -> bool {
-    match std::env::var_os("AUG_READONLY_GATE") {
+    match std::env::var_os("AUGUR_READ_ONLY") {
         None => false,
         Some(v) => !v.is_empty() && v != "0",
     }
@@ -142,15 +140,15 @@ pub fn is_readonly_gated() -> bool {
 pub fn require_write_allowed(op: &str) -> Result<()> {
     if is_readonly_gated() {
         return Err(SleepRsiError::read_only(
-            "aug_readonly_gate",
-            format!("BLOCKED: AUG_READONLY_GATE refuses {op} write (rc=64)"),
+            "augur_read_only",
+            format!("BLOCKED: AUGUR_READ_ONLY refuses {op} write (rc=64)"),
         ));
     }
     Ok(())
 }
 
 // ---------------------------------------------------------------------------
-// Plane 1 Store Isolation & Symlink/Control/Traversal Enforcement (rc=65)
+// local state Store Isolation & Symlink/Control/Traversal Enforcement (rc=65)
 // ---------------------------------------------------------------------------
 fn check_raw_control_and_fragments(raw_bytes: &[u8], label: &str) -> Result<()> {
     if raw_bytes.is_empty() || raw_bytes.iter().any(|&b| b < 32 || b == 127) {
@@ -169,7 +167,7 @@ fn check_raw_control_and_fragments(raw_bytes: &[u8], label: &str) -> Result<()> 
         if lossy.contains(frag) {
             return Err(SleepRsiError::security(
                 "forbidden_store_path",
-                format!("Plane 1 isolation refused {label} containing {frag:?}"),
+                format!("local state isolation refused {label} containing {frag:?}"),
             ));
         }
     }
@@ -180,14 +178,14 @@ fn check_raw_control_and_fragments(raw_bytes: &[u8], label: &str) -> Result<()> 
         if seg == "shared" {
             return Err(SleepRsiError::security(
                 "forbidden_shared_segment",
-                format!("Plane 1 isolation refused shared segment in {label}"),
+                format!("local state isolation refused shared segment in {label}"),
             ));
         }
         let seg_hash = sha256_hex(seg.as_bytes());
         if FORBIDDEN_SEGMENT_SHA256.iter().any(|&h| h == seg_hash) {
             return Err(SleepRsiError::security(
                 "forbidden_owner_store_segment",
-                format!("Plane 1 isolation refused protected owner store segment in {label}"),
+                format!("local state isolation refused protected owner store segment in {label}"),
             ));
         }
     }
@@ -222,7 +220,7 @@ pub fn assert_plane1_bridge_dir(target_dir: &Path) -> Result<PathBuf> {
                     if meta.file_type().is_symlink() {
                         return Err(SleepRsiError::security(
                             "symlink_refused",
-                            format!("Refusing symlink in Plane 1 ancestry: {}", cur.display()),
+                            format!("Refusing symlink in local state ancestry: {}", cur.display()),
                         ));
                     }
                 }
@@ -268,7 +266,7 @@ pub fn ensure_safe_dir_0700(dir_path: &Path, create: bool) -> Result<PathBuf> {
         if !create {
             return Err(SleepRsiError::security(
                 "missing_state_dir",
-                format!("Missing Plane 1 state dir: {}", checked.display()),
+                format!("Missing local state state dir: {}", checked.display()),
             ));
         }
         fs::create_dir_all(&checked).map_err(|e| {

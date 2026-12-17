@@ -450,7 +450,7 @@ fn registry_enforces_30579_allowlist_and_license_and_routes_deterministically() 
     assert_eq!(reg.route("general", 8000).unwrap().pack_id, "gemma-4-e4b");
     assert_eq!(reg.route("general", 20000).unwrap().pack_id, "gemma-4-26b");
 
-    // Non-Western origin, empty repo suffix, and invalid/mismatched licenses refused rc=65
+    // Unlisted origin, empty repo suffix, and invalid/mismatched licenses refused rc=65
     let base_pack = WeightPack {
         pack_id: "p_test".to_string(),
         origin: "openai/gpt-oss-20b".to_string(),
@@ -552,8 +552,8 @@ fn registry_enforces_30579_allowlist_and_license_and_routes_deterministically() 
 #[test]
 fn isolated_store_and_symlink_and_hardlink_guards_fail_closed() {
     for protected in [
-        "team-board/kv",
-        "/fixture/team-board/events.jsonl",
+        "workspace-board/kv",
+        "/fixture/workspace-board/events.jsonl",
         "/fixture/work/board.jsonl",
         "/fixture/memory-v3/store/data.db",
     ] {
@@ -562,7 +562,7 @@ fn isolated_store_and_symlink_and_hardlink_guards_fail_closed() {
         assert_eq!(err.code, "isolated_store_refusal");
     }
     assert_eq!(
-        KvPageStore::open_or_create("team-board/kv").unwrap_err().exit_code,
+        KvPageStore::open_or_create("workspace-board/kv").unwrap_err().exit_code,
         65
     );
 

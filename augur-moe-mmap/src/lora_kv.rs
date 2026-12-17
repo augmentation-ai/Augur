@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Additive Pass-1B / Continual Liquid-LoRA Delta Overlay hook + Zero-Copy KV-Cache
 //! Snapshot Mmap Save/Load Primitive (for instant memory/skill KV-state restoration).

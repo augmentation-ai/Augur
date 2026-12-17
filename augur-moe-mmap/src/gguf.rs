@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Pure-Rust GGUF v3 header, metadata, and tensor directory parser with strict checked
 //! arithmetic, alignment verification, duplicate-name refusal, and non-overlapping span checks.

@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! OCP Microscaling FP4 (`MXFP4`: `E2M1` 4-bit elements + `E8M0` 8-bit shared
 //! exponent per 32-element block) encoding, decoding, and matrix validation.

@@ -1,10 +1,8 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
-//! RsiBenchmarkRatchet: RSI Layer 4 (#25792) strict per-category no-regression gate,
+//! RsiBenchmarkRatchet: RSI Layer 4 strict per-category no-regression gate,
 //! matched-sham control, deterministic BRIEF-42 anti-circularity, bounded coherence,
 //! atomic active-head promotion, and automatic rollback + permanent RED regressions.
 

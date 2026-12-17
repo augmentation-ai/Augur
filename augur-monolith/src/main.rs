@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 mod team_bus;
 
@@ -796,7 +794,7 @@ fn main() {
                 eprintln!("spine-cycle arg error: {err_msg}");
                 64
             } else {
-                let bp = board_path.unwrap_or_else(|| std::env::var_os("AUGUR_BOARD_PATH").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("team-board/board.jsonl")));
+                let bp = board_path.unwrap_or_else(|| std::env::var_os("AUGUR_BOARD_PATH").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("workspace-board/board.jsonl")));
                 let sd = state_dir.unwrap_or_else(|| std::env::temp_dir().join("augur-spine-cycle-state"));
                 match resolve_configured_spine_dir(spine_dir.as_deref()).and_then(|sp| {
                     run_spine_learning_cycle(&SpineCycleConfig {

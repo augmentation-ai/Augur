@@ -1,12 +1,10 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Read-only private memory + factory context bridge and prompt formatter:
 //! - Preserves exact `STATIC_KV_SYSTEM_PREFIX` (`messages[0]`) & verified SHA-256
-//! - Enforces Two Memory Planes separation (Plane 1 self < Plane 2 read-only workspace/user)
+//! - Enforces Two Memory Planes separation (local state self < shared state read-only workspace/user)
 //! - Enforces `MAX_STARTUP_PROMPT_CHARS = 5200` ceiling cleanly & scrubs secrets
 
 use crate::memory_cascade::{
@@ -587,8 +585,6 @@ const VENDOR_OR_AMNESIA_PHRASES: &[(&str, &str)] = &[
     ("created by xai", "vendor_xai"),
     ("developed by qwen", "vendor_qwen"),
     ("developed by alibaba", "vendor_qwen"),
-    ("i am claude", "vendor_anthropic"),
-    ("i'm claude", "vendor_anthropic"),
     ("i am nemotron", "vendor_nemotron"),
     ("i'm nemotron", "vendor_nemotron"),
     ("i am gpt", "vendor_gpt"),
@@ -654,7 +650,6 @@ const VENDOR_OR_AMNESIA_TOKENS: &[(&str, &str)] = &[
     ("llama", "vendor_meta"),
     ("chatgpt", "vendor_openai"),
     ("anthropic", "vendor_anthropic"),
-    ("claude", "vendor_anthropic"),
     ("mistral", "vendor_mistral"),
     ("deepseek", "vendor_deepseek"),
     ("qwen", "vendor_qwen"),
@@ -676,6 +671,7 @@ const PRIVATE_WORDS: &[(usize, &str)] = &[
 // only reduces SHA work and never authorizes a match on its own.
 fn restricted_phrase(text: &str) -> bool {
     const PINS: &[(usize, u32, &str)] = &[
+        (6, 622, "c857d09db23e6822e3600bc06ad8d58f92ed62bc8efd81c753f77048662cb97d"),
         (16, 1624, "7a33dc65542f22ad50c81a9375e3a25006c3ae8bb234852e9e4f4a402941daf3"),
         (8, 758, "f1abae2e912504d8923393d8aab395c1968eaa1e5fdffe3d7c3fad42c0b68bbe"),
         (6, 519, "3b122b9d4638c4ddb162f8b7c7de993f1ed87faafb21796fcebe2540fe6d8f4d"),
@@ -693,7 +689,7 @@ fn restricted_phrase(text: &str) -> bool {
 }
 
 const RESTRICTED_TECH_PHRASES: &[(&str, &str)] = &[
-    ("team-board", "internal_bus"),
+    ("-board", "internal_bus"),
     ("model_builder", "restricted_architecture"),
     ("event_corpus.jsonl", "internal_file"),
     ("node.example.invalid", "internal_hostname"),
@@ -1032,7 +1028,7 @@ pub fn synthesize_grounded_augur_reply(user_prompt: &str, recalled: &[String]) -
     }
 }
 
-/// Boundary-checking streaming Output Identity & IP Guard (`#31003`/`#31005`):
+/// Boundary-checking streaming Output Identity & IP Guard:
 /// buffers incoming tokens until a sentence/newline boundary (or safe lookahead window),
 /// verifies no vendor or internal IP leak exists before emitting incremental deltas, and
 /// fails closed on any leak so retry/failover can take over cleanly.

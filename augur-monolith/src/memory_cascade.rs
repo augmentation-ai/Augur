@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Pure-Rust zero-dependency deterministic Memory Cascade + Supersession + Abstention module:
 //! - Deterministic lexical BM25 -> exact-tag/canonical-key/docset cascade scoring

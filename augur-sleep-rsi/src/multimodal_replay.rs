@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! MultimodalSleepReplayBridge: ingests EXIF-stripped, secret/PII-scrubbed fixed-dim
 //! visual/audio percept records into bounded (<= 50) nightly cross-modal replay queues

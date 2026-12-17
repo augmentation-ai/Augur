@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! MoE Expert Frustum Streamer: pins small shared spine/attention/router tensors in RAM,
 //! routes top-k experts per layer, streams active expert spans via POSIX mmap + MADV_WILLNEED,

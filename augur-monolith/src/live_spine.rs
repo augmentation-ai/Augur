@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Live Spine Wire-up:
 //! - Fail-closed Pass 1B graduated bundle verification matching `model bundle producer`:
@@ -4460,7 +4458,7 @@ fn row_has_telemetry_marker(obj: &BTreeMap<String, JsonValue>, text: &str) -> bo
 
 pub fn is_technical_or_engineering_query(query: &str) -> bool {
     let low = query.to_ascii_lowercase();
-    for phrase in ["team-board", "augur-monolith", "bus tap", "prefix cache", "kv cache"] {
+    for phrase in ["workspace-board", "augur-monolith", "bus tap", "prefix cache", "kv cache"] {
         if low.contains(phrase) {
             return true;
         }
@@ -4483,7 +4481,7 @@ pub fn is_technical_or_engineering_query(query: &str) -> bool {
                 | "deployed"
                 | "deployment"
                 | "architecture"
-                | "team-board"
+                | "workspace-board"
                 | "team_board"
                 | "augur-monolith"
                 | "distill"
@@ -4928,9 +4926,9 @@ pub struct LoadedStateContext {
 fn reject_forbidden_state_path(path: &Path) -> Result<PathBuf> {
     let checked = assert_isolated_store_path(path)?;
     let low = checked.to_string_lossy().to_ascii_lowercase();
-    if crate::security::restricted_fragment(&low, crate::security::BOARD_DENY) || low.contains("team-board") || low.contains("board.jsonl") {
+    if crate::security::restricted_fragment(&low, crate::security::BOARD_DENY) || low.contains("-board") || low.contains("board.jsonl") {
         return Err(MonolithError::isolation_blocked(
-            "direct team-board/board.jsonl access prohibited inside worker state_dir",
+            "direct workspace-board/board.jsonl access prohibited inside worker state_dir",
         ));
     }
     if path.is_relative() {
@@ -5254,7 +5252,7 @@ fn load_episodes_and_turns(
         recent_turns = recent_turns.split_off(recent_turns.len() - 16);
     }
 
-    // Prioritize relevant matches plus newest episodes within RECALL_K (50).
+    // Prioritize relevant matches plus newest episodes within RECALL_K.
     let mut relevant: Vec<(usize, u64, String)> =
         raw_episodes.iter().filter(|(ov, _, _)| *ov > 0).cloned().collect();
     relevant.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
@@ -5641,7 +5639,7 @@ fn turns_char_total(turns: &[(String, String)]) -> usize {
         .sum()
 }
 
-/// Load Plane 1 episodes, per-thread turns, distilled factory lessons, and verified identity
+/// Load local state episodes, per-thread turns, distilled factory lessons, and verified identity
 /// facts from an isolated state dir (`--state-dir` / `AUGUR_STATE_DIR` / `the user state directory`),
 /// strictly bounded by `AUGUR_DYNAMIC_CONTEXT_CHARS` (default `480`).
 pub fn load_state_memory_context(
@@ -6711,7 +6709,7 @@ fn load_real_eval_results(path: &Path) -> Result<(BTreeMap<String, CategoryResul
     Ok((cats, sham_delta))
 }
 
-/// Run periodic read-only `team-board` distillation + cursor-advancing shadow-gated `augur_sleep_rsi` cycle.
+/// Run periodic read-only `workspace-board` distillation + cursor-advancing shadow-gated `augur_sleep_rsi` cycle.
 pub fn run_spine_learning_cycle(cfg: &SpineCycleConfig) -> Result<JsonValue> {
     let clean_board = assert_isolated_store_path(&cfg.board_path)?;
     let clean_state = assert_isolated_store_path(&cfg.state_dir)?;
@@ -6844,8 +6842,8 @@ pub fn run_spine_learning_cycle(cfg: &SpineCycleConfig) -> Result<JsonValue> {
                         )],
                         "nightly_lora_synthesizer_v1",
                         "frozen_rsi_oracle_v1",
-                        "gemini",
-                        "claude",
+                        "candidate",
+                        "evaluator",
                         true,
                         "heldout_rsi_v1",
                         0.0,

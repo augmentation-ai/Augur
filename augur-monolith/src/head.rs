@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Native Pixel 7 / S25 sovereign head core: Panksepp drives, criticality regulation,
 //! bounded living tick, and jailed read-only tool policy refusing raw shell metachars & symlinks.

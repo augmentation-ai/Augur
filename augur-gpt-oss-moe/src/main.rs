@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use augur_gpt_oss_moe::model::{default_threads, GptOssEngine};
 use augur_gpt_oss_moe::pack_hf::pack_model_dir_with_meta;

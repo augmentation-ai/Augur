@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 use augur::security::strict_json_parse;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -32,7 +30,7 @@ fn cli(dir: &Path, gate: &str, args: &[&str], rc: i32) -> String {
         .arg("team-bus")
         .args(args)
         .env("AUGUR_TEAM_BOARD_DIR", dir)
-        .env("AUG_READONLY_GATE", gate)
+        .env("AUGUR_READ_ONLY", gate)
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(rc), "{:?}", args.first());
@@ -77,8 +75,8 @@ fn refusals_leave_no_trace() {
         "hold",
         " Changes ",
         "BLOCKED",
-        "seat1",
-        "seat2",
+        "seat 3",
+        "seat 4",
         "post verdict",
         format!("touch xyz{}.lock.zz", "DEPLOY").as_str(),
         "private_memory_ro=false",

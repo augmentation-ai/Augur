@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-dependency native Rust monolith runtime (`augur`) consolidating inference,
 //! read-only bus tap & workspace bridge, resident daemon, worker JSON-RPC 2.0,

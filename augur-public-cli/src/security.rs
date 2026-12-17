@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use crate::PublicRuntimeError;
 use std::collections::BTreeMap;
@@ -13,7 +11,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub const READONLY_ENV: &str = "AUG_READONLY_GATE";
+pub const READONLY_ENV: &str = "AUGUR_READ_ONLY";
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(target_arch = "aarch64")]

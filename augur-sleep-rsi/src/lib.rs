@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-dependency native Rust crate bridging proven Local read-only sleep,
 //! consolidation, SRS, shadow, coherence, and lineage invariants into Augur.
@@ -202,8 +200,8 @@ pub fn run_continual_sleep_bridge_cycle(
         )],
         "nightly_lora_synthesizer_v1",
         "frozen_rsi_oracle_v1",
-        "gemini",
-        "claude",
+        "candidate",
+        "evaluator",
         true,
         "heldout_rsi_v1",
         0.0,

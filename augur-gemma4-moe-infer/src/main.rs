@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use augur_gemma4_moe_infer::liquid::{DEFAULT_EXPERT_PREFETCH_K, MAX_EXPERT_PREFETCH_K};
 use augur_gemma4_moe_infer::model::{

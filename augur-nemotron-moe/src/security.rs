@@ -1,7 +1,7 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-//! Fail-closed security: O_NOFOLLOW, nlink==1, AUG_READONLY_GATE, isolated store guard,
+//! Fail-closed security: O_NOFOLLOW, nlink==1, AUGUR_READ_ONLY, isolated store guard,
 //! origin_policy NVIDIA Nemotron-3 provenance, and SHA256SUMS verification.
 
 use std::fmt;
@@ -94,10 +94,10 @@ impl std::error::Error for InferError {}
 pub type Result<T> = std::result::Result<T, InferError>;
 
 pub fn enforce_readonly_gate() -> Result<()> {
-    if let Some(raw) = std::env::var_os("AUG_READONLY_GATE") {
+    if let Some(raw) = std::env::var_os("AUGUR_READ_ONLY") {
         if !raw.is_empty() && raw != "0" {
             return Err(InferError::readonly(format!(
-                "write/serve refused: AUG_READONLY_GATE={raw:?}"
+                "write/serve refused: AUGUR_READ_ONLY={raw:?}"
             )));
         }
     }
@@ -133,7 +133,7 @@ fn check_protected_components(path: &Path) -> Result<()> {
         })
         .collect();
     for (i, comp) in comps.iter().enumerate() {
-        if comp == "team-board" || matches_protected_comp(comp, PROTECTED_PRIMARY)
+        if comp.ends_with("-board") || matches_protected_comp(comp, PROTECTED_PRIMARY)
             || matches_protected_comp(comp, PROTECTED_LEDGER)
         {
             return Err(InferError::policy(

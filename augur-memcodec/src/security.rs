@@ -78,10 +78,10 @@ impl std::error::Error for MemCodecError {}
 pub type Result<T> = std::result::Result<T, MemCodecError>;
 
 pub fn enforce_readonly_gate() -> Result<()> {
-    if let Some(raw) = std::env::var_os("AUG_READONLY_GATE") {
+    if let Some(raw) = std::env::var_os("AUGUR_READ_ONLY") {
         if !raw.is_empty() && raw != "0" {
             return Err(MemCodecError::readonly(format!(
-                "write refused: AUG_READONLY_GATE={raw:?}"
+                "write refused: AUGUR_READ_ONLY={raw:?}"
             )));
         }
     }
@@ -97,7 +97,7 @@ fn check_protected_components(path: &Path) -> Result<()> {
         })
         .collect();
     for (i, comp) in comps.iter().enumerate() {
-        if comp == "team-board" || comp.strip_prefix("aug-") == Some("bus") || comp == "board.jsonl" {
+        if comp.ends_with("-board") || comp.strip_prefix("aug-") == Some("bus") || comp == "board.jsonl" {
             return Err(MemCodecError::policy(
                 "isolated_store_refusal",
                 format!("refused protected live/bus store path: {}", path.display()),

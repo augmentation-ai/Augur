@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Native zero-copy inference engine consolidating:
 //! - POSIX `mmap` / `madvise` with Android Bionic-safe `SC_PAGE_SIZE` (`39` on Android, `>= 4096` guard)

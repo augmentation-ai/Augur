@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 // Message-only access to the board. No caller-supplied event type or output path.
 use augur::bus_tap::{scrub_bus_text, validate_clean_payload};
 use augur::security::{
@@ -90,8 +88,7 @@ fn clean(value: &str) -> Result<()> {
     require(!reserved(&flat))?;
     require(
         ![
-            "seat1",
-            "seat2",
+            "seat",
             "claimseat",
             "verdict",
             "apikey",
@@ -434,8 +431,8 @@ mod tests {
             "CHANGES",
             "Blocked",
             "verdict: pending",
-            "seat1",
-            "seat 2",
+            "seat 3",
+            "seat 4",
             format!("x{}.lock.old", "DEPLOY").as_str(),
             "private_memory_ro=false",
             "memory.write",

@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Native Rust Pass 1B activation-aware quantizer, GraduationGate, CpuReferenceTrainer,
 //! and feature-gated `LibtorchCudaBackend` dynamic-load seam (`libtorch_cuda.so` / `LIBTORCH_PATH`).

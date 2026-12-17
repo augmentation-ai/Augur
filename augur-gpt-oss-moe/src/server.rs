@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Hardened Unix domain socket (`0600` atomic `MOVED_TO` + `O_NOFOLLOW` flock lock,
 //! 100ms-polled multi-turn bounded NDJSON line framing) and strictly private HTTP/1.1
@@ -495,7 +493,7 @@ struct ParsedInferRequest {
 }
 
 /// Strictly validates inference payloads across BOTH HTTP `/v1/chat/completions` and Unix `infer`:
-/// enforces #30579, exact match with loaded `engine.config.model_id`, exact field JSON types,
+/// enforces the model allowlist, exact match with loaded `engine.config.model_id`, exact field JSON types,
 /// and finite sampling bounds.
 fn parse_infer_request(
     parsed: &JsonValue,

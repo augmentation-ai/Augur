@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use augur_moe_mmap::frustum::{ExpertRoute, MoeExpertFrustumStreamer};
 use augur_moe_mmap::gguf::{eval_tensor_matvec, GgmlType, GgufModelFile, TensorRole, GGUF_MAGIC};
@@ -660,14 +658,14 @@ fn t05_kv_snapshot_atomic_0600_mmap_roundtrip_and_readonly_gate() {
     let prefix = sha256_bytes(b"gemma4-sovereign-prompt-prefix-v1");
 
     {
-        let _e = EnvGuard::set("AUG_READONLY_GATE", None);
+        let _e = EnvGuard::set("AUGUR_READ_ONLY", None);
         // Dry-run go=false leaves 0 files written even with clean env
         let dry = save_kv_snapshot(&snap_path, 2, 2, 4, 3, prefix, &kv_data, false).unwrap();
         assert_eq!(dry.mode, "dry_run");
         assert!(!snap_path.exists());
 
-        // Strict AUG_READONLY_GATE="0" allows explicit --go
-        let _e0 = EnvGuard::set("AUG_READONLY_GATE", Some("0"));
+        // Strict AUGUR_READ_ONLY="0" allows explicit --go
+        let _e0 = EnvGuard::set("AUGUR_READ_ONLY", Some("0"));
         assert!(!is_readonly_gated());
         let saved = save_kv_snapshot(&snap_path, 2, 2, 4, 3, prefix, &kv_data, true).unwrap();
         assert_eq!(saved.mode, "committed");
@@ -675,13 +673,13 @@ fn t05_kv_snapshot_atomic_0600_mmap_roundtrip_and_readonly_gate() {
         assert_eq!(perm, 0o600);
     }
 
-    // P1-3 regression: strict AUG_READONLY_GATE=1 and whitespace " 0" BOTH fail closed with rc=64
+    // P1-3 regression: strict AUGUR_READ_ONLY=1 and whitespace " 0" BOTH fail closed with rc=64
     for ro_val in ["1", " 0"] {
-        let _e1 = EnvGuard::set("AUG_READONLY_GATE", Some(ro_val));
+        let _e1 = EnvGuard::set("AUGUR_READ_ONLY", Some(ro_val));
         assert!(is_readonly_gated(), "expected gate active for {:?}", ro_val);
         let err = save_kv_snapshot(&snap_path, 2, 2, 4, 3, prefix, &kv_data, true).unwrap_err();
         assert_eq!(err.exit_code(), 64);
-        assert_eq!(err.code, "aug_readonly_gate");
+        assert_eq!(err.code, "augur_read_only");
     }
 
     // Load zero-copy KV snapshot mmap & verify per-layer f32 restoration
@@ -1304,7 +1302,7 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     assert_eq!(err_unreg.code, "unregistered_mesh_bank");
     assert_eq!(reg.telemetry().remote_rejections, 6);
 
-    // Learned-gate local-vs-peer mathematical parity (Astra Seat 2 P1 closure):
+    // Learned-gate local-vs-peer mathematical parity:
     // blk.0.ffn_gate_inp.weight permutation maps hidden [1.0, 2.0, -1.0, 0.5] to experts [2, 3].
     let mut gated_tensors = Vec::new();
     for eid in 0..4usize {

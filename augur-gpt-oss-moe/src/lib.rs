@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Pure-Rust zero-dependency `GptOssForCausalLM` MXFP4 sparse MoE inference engine
 //! (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`) with O(1) `peak_live_expert_mmaps == 1`

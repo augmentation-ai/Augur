@@ -46,8 +46,8 @@ struct ReadonlyGateClearGuard {
 impl ReadonlyGateClearGuard {
     fn acquire_cleared() -> Self {
         let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var_os("AUG_READONLY_GATE");
-        std::env::remove_var("AUG_READONLY_GATE");
+        let prev = std::env::var_os("AUGUR_READ_ONLY");
+        std::env::remove_var("AUGUR_READ_ONLY");
         Self { _lock: lock, prev }
     }
 }
@@ -55,9 +55,9 @@ impl ReadonlyGateClearGuard {
 impl Drop for ReadonlyGateClearGuard {
     fn drop(&mut self) {
         if let Some(ref val) = self.prev {
-            std::env::set_var("AUG_READONLY_GATE", val);
+            std::env::set_var("AUGUR_READ_ONLY", val);
         } else {
-            std::env::remove_var("AUG_READONLY_GATE");
+            std::env::remove_var("AUGUR_READ_ONLY");
         }
     }
 }
@@ -487,7 +487,8 @@ fn private_http_unix_daemon_and_centered_f64_sampling() {
     assert_ne!(expected_text, alt_text);
 
     // Atomic 0600 MOVED_TO Unix socket + real pack inference + lock preserved in drop
-    let dir = temp_dir("unix_sock");
+    let sockets = socket_dir::SocketDir::new();
+    let dir = sockets.0.clone();
     let sock_path = dir.join("nemotron.sock");
     let lock_path = dir.join(".nemotron.sock.lock");
     {
@@ -520,8 +521,8 @@ fn private_http_unix_daemon_and_centered_f64_sampling() {
 #[test]
 fn symlink_hardlink_and_isolated_store_refusals() {
     for bad in [
-        "team-board/x",
-        "/fixture/team-board/events.jsonl",
+        "workspace-board/x",
+        "/fixture/workspace-board/events.jsonl",
         "/fixture/work/board.jsonl",
         "/fixture/memory-v3/store/db",
     ] {
@@ -542,8 +543,8 @@ fn symlink_hardlink_and_isolated_store_refusals() {
 #[test]
 fn rodata_hygiene_protected_paths_and_private_bind_refused() {
     for bad in [
-        "team-board/x",
-        "/fixture/team-board/events.jsonl",
+        "workspace-board/x",
+        "/fixture/workspace-board/events.jsonl",
         "/fixture/work/board.jsonl",
         "/fixture/memory-v3/store/db",
     ] {
@@ -561,11 +562,12 @@ fn rodata_hygiene_protected_paths_and_private_bind_refused() {
 }
 
 #[test]
-fn seat1_security_atomicity_and_http_regressions() {
+fn test_security_atomicity_and_http_regressions() {
     let _gate_guard = ReadonlyGateClearGuard::acquire_cleared();
 
     // P1-1: origin_policy provenance & missing pack enforced on serve entrypoints
-    let dir = temp_dir("seat1");
+    let sockets = socket_dir::SocketDir::new();
+    let dir = sockets.0.clone();
     let model = "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4";
     let pack_s = dir.join("pack_s");
     let (mut chat_mdl, chat_tok) = write_test_verified_pack(&pack_s, model, 55);
@@ -587,7 +589,7 @@ fn seat1_security_atomicity_and_http_regressions() {
             .exit_code,
         65
     );
-    // Astra P1-1 & P2-1: stale manifest.json digest, missing weights.bin, and missing SHA256SUMS -> rc=65
+    // stale manifest.json digest, missing weights.bin, and missing SHA256SUMS -> rc=65
     let tamper_pack = dir.join("pack_tamper");
     let _ = write_test_verified_pack(&tamper_pack, model, 56);
     let orig_manifest = fs::read_to_string(tamper_pack.join("manifest.json")).unwrap();
@@ -604,7 +606,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         65
     );
     fs::write(tamper_pack.join("manifest.json"), orig_manifest).unwrap();
-    // Astra -04 inventory.py: listed in SHA256SUMS but missing on disk (selected & unselected) -> rc=65
+    // -04 inventory.py: listed in SHA256SUMS but missing on disk (selected & unselected) -> rc=65
     for missing_exp in ["expert_2_0.bin", "expert_2_1.bin"] {
         let ep = tamper_pack.join(missing_exp);
         let saved_exp = fs::read(&ep).unwrap();
@@ -649,7 +651,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         );
     }
 
-    // Astra P1-2 & Extra P3: independent (d + 2*d_state)*d_conv conv1d channels + d_state > d
+    // independent (d + 2*d_state)*d_conv conv1d channels + d_state > d
     let mut wide_cfg = NemotronConfig::tiny_synthetic();
     wide_cfg.hidden_size = 16;
     wide_cfg.num_attention_heads = 2;
@@ -962,7 +964,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         65
     );
 
-    // Astra P1-6: non-finite scales and reserved FP8 NaN byte 0x7F rejected
+    // non-finite scales and reserved FP8 NaN byte 0x7F rejected
     for bad_scale in [f32::NAN, f32::INFINITY] {
         assert_eq!(
             nvfp4_matvec(&[0x38; 9], 1, 16, &[1.0; 16], bad_scale, 1)
@@ -980,7 +982,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         65
     );
 
-    // Astra P1-3: MoE normalized sigmoid weight (logits [2,0] -> 0.6378903113) + LatentMoE
+    // MoE normalized sigmoid weight (logits [2,0] -> 0.6378903113) + LatentMoE
     let mut m_cfg = NemotronConfig::tiny_synthetic();
     m_cfg.hidden_size = 16;
     m_cfg.num_attention_heads = 2;
@@ -1031,7 +1033,7 @@ fn seat1_security_atomicity_and_http_regressions() {
     let expected_w = sig / (sig + 0.5);
     assert!((implied - expected_w).abs() < 1e-5, "implied={implied} expected={expected_w}");
 
-    // Astra P2-3: max_position_embeddings limit enforced before state mutation
+    // max_position_embeddings limit enforced before state mutation
     mdl.cfg.max_position_embeddings = 2;
     let mut pos_st = mdl.new_state();
     assert!(mdl.forward_token(2, &mut pos_st, 1, false).is_ok());
@@ -1166,7 +1168,7 @@ fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
 
     let bin = env!("CARGO_BIN_EXE_augur-nemotron-moe");
     let st1 = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .args(["pack-hf", "--hf-dir", model_dir.to_str().unwrap(), "--out-dir", out_dir.to_str().unwrap()])
         .status()
         .unwrap();
@@ -1180,7 +1182,7 @@ fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
     // RO gate rc=64
     let ro_out = tmp.join("ro_out");
     let st_ro = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "1")
+        .env("AUGUR_READ_ONLY", "1")
         .args(["pack-hf", "--hf-dir", model_dir.to_str().unwrap(), "--out-dir", ro_out.to_str().unwrap(), "--delete-verified-shards"])
         .status()
         .unwrap();
@@ -1208,7 +1210,7 @@ fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
     fs::write(&bs1, &shard1).unwrap();
     fs::write(&bs2, &incomplete_s2).unwrap();
     let st_bad = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .args(["pack-hf", "--hf-dir", bad_hf.to_str().unwrap(), "--out-dir", out_dir.to_str().unwrap(), "--delete-verified-shards"])
         .status()
         .unwrap();
@@ -1218,7 +1220,7 @@ fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
 
     // Valid --delete-verified-shards deletes input shards only after full verification
     let st2 = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .args(["pack-hf", "--hf-dir", model_dir.to_str().unwrap(), "--out-dir", out_del_dir.to_str().unwrap(), "--delete-verified-shards"])
         .status()
         .unwrap();
@@ -1315,7 +1317,7 @@ fn http_sse_streaming_disconnect_abort_and_state_rollback() {
     let bind_addr = format!("{LOOPBACK_V4}:{port}");
     let bin = env!("CARGO_BIN_EXE_augur-nemotron-moe");
     let mut child = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .args([
             "serve",
             "--model",
@@ -1616,7 +1618,7 @@ fn multiturn_http_json_and_sse() {
         .unwrap();
     let mut daemon = Daemon(
         Command::new(env!("CARGO_BIN_EXE_augur-nemotron-moe"))
-            .env("AUG_READONLY_GATE", "0")
+            .env("AUGUR_READ_ONLY", "0")
             .args([
                 "serve",
                 "--http-bind",
@@ -1710,3 +1712,6 @@ fn multiturn_http_json_and_sse() {
 }
 
 const LOOPBACK_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(127, 0, 0, 1);
+
+#[path = "../../tests/socket_dir.rs"]
+mod socket_dir;

@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-dependency POSIX `mmap(..., PROT_READ, MAP_SHARED)` RAII wrapper and
 //! kernel `fstat(fd)` + `CLOCK_REALTIME_COARSE` fingerprint utilities.

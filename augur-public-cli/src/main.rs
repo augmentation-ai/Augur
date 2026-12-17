@@ -1,10 +1,8 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
-use augur_public_cli::eula::{format_version_banner, APACHE_LICENSE_TEXT};
+use augur_public_cli::license::{format_version_banner, APACHE_LICENSE_TEXT};
 use augur_public_cli::pack::{infer_pack, load_pubkey_file, verify_and_load_pack};
 use augur_public_cli::security::{strict_json_parse, write_output_nofollow, JsonValue};
 use augur_public_cli::PublicRuntimeError;

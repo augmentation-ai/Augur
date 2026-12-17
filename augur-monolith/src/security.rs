@@ -1,16 +1,14 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-dependency security rails:
-//! - Strict `AUG_READONLY_GATE` check (`!empty && != "0"`, so `" 0"` fails closed rc=64)
-//! - Plane 1 isolated store validation (`O_NOFOLLOW`, no `..`, no forbidden stores)
+//! - Strict `AUGUR_READ_ONLY` check (`!empty && != "0"`, so `" 0"` fails closed rc=64)
+//! - local state isolated store validation (`O_NOFOLLOW`, no `..`, no forbidden stores)
 //! - Pure-Rust FIPS 180-4 SHA-256
 //! - Deterministic strict JSON parser/encoder (duplicate object keys refused fail-closed)
 //! - POSIX `flock` + atomic `0600` temp+rename persistence
-//! - Credential scrubbing (`redact_secrets`) + `#22023` & SSRF endpoint validator
+//! - Credential scrubbing (`redact_secrets`) + SSRF endpoint validator
 
 use crate::{MonolithError, Result};
 use std::collections::BTreeMap;
@@ -98,10 +96,10 @@ const EXTERNAL_PAID_API_MARKERS: &[&str] = &[
     concat!("open", "router"),
 ];
 
-/// Return true when `AUG_READONLY_GATE` forbids mutations or non-dry-run dispatches.
+/// Return true when `AUGUR_READ_ONLY` forbids mutations or non-dry-run dispatches.
 /// Strictly permits ONLY unset or exact `"0"`; whitespace `" 0"`, `"1"`, `"true"`, etc. all block.
 pub fn is_readonly_gated() -> bool {
-    match std::env::var_os("AUG_READONLY_GATE") {
+    match std::env::var_os("AUGUR_READ_ONLY") {
         None => false,
         Some(raw) => {
             if raw.is_empty() {
@@ -112,11 +110,11 @@ pub fn is_readonly_gated() -> bool {
     }
 }
 
-/// Fail closed with `rc=64` when `AUG_READONLY_GATE` is active.
+/// Fail closed with `rc=64` when `AUGUR_READ_ONLY` is active.
 pub fn require_writable_gate(action: &str) -> Result<()> {
     if is_readonly_gated() {
         return Err(MonolithError::readonly_blocked(format!(
-            "AUG_READONLY_GATE blocks {action}"
+            "AUGUR_READ_ONLY blocks {action}"
         )));
     }
     Ok(())
@@ -189,7 +187,7 @@ pub fn assert_isolated_store_path(raw: impl AsRef<Path>) -> Result<PathBuf> {
     Ok(cur)
 }
 
-/// Ensure isolated state directory exists with mode `0700` (fails under `AUG_READONLY_GATE` if creating).
+/// Ensure isolated state directory exists with mode `0700` (fails under `AUGUR_READ_ONLY` if creating).
 pub fn ensure_isolated_dir(dir: &Path) -> Result<PathBuf> {
     let checked = assert_isolated_store_path(dir)?;
     if let Ok(meta) = fs::symlink_metadata(&checked) {
@@ -322,7 +320,7 @@ pub fn read_regular_nofollow(path: &Path) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-/// Atomically write bytes with mode `0600` using temp file + fsync + rename under `AUG_READONLY_GATE`.
+/// Atomically write bytes with mode `0600` using temp file + fsync + rename under `AUGUR_READ_ONLY`.
 pub fn atomic_write_0600(path: &Path, bytes: &[u8]) -> Result<()> {
     require_writable_gate("atomic_write_0600")?;
     let parent = path
@@ -563,7 +561,7 @@ pub fn redact_secrets(text: &str) -> (String, usize) {
     (out, count)
 }
 
-/// Validate endpoint URL/host against `#22023` banned hosts and SSRF rules
+/// Validate endpoint URL/host against banned hosts and SSRF rules
 /// (blocks non-loopback IPv4-mapped IPv6, NAT64 `64:ff9b::/96`, IPv6 zone IDs, and WAN targets when `allow_paid_api=false`).
 pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<String> {
     let trimmed = url.trim();
@@ -582,7 +580,7 @@ pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<St
     for banned in BANNED_PAID_MARKERS {
         if low.contains(banned) {
             return Err(MonolithError::policy_blocked(format!(
-                "banned #22023 route refused: {banned}"
+                "banned route refused: {banned}"
             )));
         }
     }
@@ -679,7 +677,7 @@ pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<St
     Ok(trimmed.to_string())
 }
 
-/// Validate local/configured model identifier against `#22023` banned/external paid markers.
+/// Validate local/configured model identifier against banned/external paid markers.
 pub fn validate_model_identifier_policy_safe(model: &str) -> Result<String> {
     let trimmed = model.trim();
     if trimmed.is_empty()
@@ -700,7 +698,7 @@ pub fn validate_model_identifier_policy_safe(model: &str) -> Result<String> {
     for banned in BANNED_PAID_MARKERS {
         if low.contains(banned) {
             return Err(MonolithError::policy_blocked(format!(
-                "banned #22023 model route refused: {banned}"
+                "banned model route refused: {banned}"
             )));
         }
     }
@@ -742,7 +740,7 @@ fn validate_v4(v4: Ipv4Addr) -> Result<()> {
     if v4.is_loopback() || is_vpqn_cgnat_v4(v4) {
         return Ok(());
     }
-    // Permit RFC1918 private docker bridge only cleanly if 172.16/12? Strict #30187: permit loopback + CGNAT + docker bridge 172.17/16..172.18/16
+    // Permit RFC1918 private docker bridge only cleanly if 172.16/12? Policy: permit loopback + CGNAT + docker bridge 172.17/16..172.18/16
     let o = v4.octets();
     if o[0] == 172 && (16..=31).contains(&o[1]) {
         return Ok(());
