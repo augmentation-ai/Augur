@@ -32,9 +32,10 @@ struct TempDir {
 
 impl TempDir {
     fn new(tag: &str) -> Self {
-        let base = std::env::var_os("TMPDIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
+        Self::in_dir(std::env::temp_dir(), tag)
+    }
+
+    fn in_dir(base: PathBuf, tag: &str) -> Self {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let path = base.join(format!("augur_moe_infer_{tag}_{}_{id}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
@@ -1052,7 +1053,7 @@ fn test_threads_1_vs_4_exact_parity_and_parted_jsonl_equivalence() {
 
 #[cfg(unix)]
 #[test]
-fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
+fn test_fail_closed_tamper_symlinks_and_bad_config() {
     let tmp = TempDir::new("sec");
     let (model_dir, moe_dir, dense_dir) =
         build_synthetic_moe_fixture(&tmp.path, "google/gemma-4-26B-A4B-it", false);
@@ -1991,7 +1992,12 @@ fn test_daemon_cli_serve_startup_once_and_32mb_tokenizer() {
     use std::os::unix::net::UnixStream;
     use std::time::Duration;
 
-    let td = TempDir::new("daemon_cli_32mb");
+    // Keep the large tokenizer on the build volume. A short socket
+    // TMPDIR may be a small memory filesystem shared with other jobs.
+    let td = TempDir::in_dir(
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")),
+        "daemon_cli_32mb",
+    );
     let (model_dir, moe_dir, dense_dir) =
         build_synthetic_moe_fixture(&td.path, "google/gemma-4-26B-A4B-it", false);
 
@@ -5647,7 +5653,7 @@ fn test_turbo_decoupled_hot_mmap_lru_capacity_vs_tamper() {
 }
 
 #[test]
-fn test_rodata_hygiene_hashed_30579_origin_route_policy_and_http_bind_msg() {
+fn test_rodata_hygiene_hashed_origin_route_policy_and_http_bind_msg() {
     use augur_gemma4_moe_infer::model::validate_http_bind_addr;
     use augur_gemma4_moe_infer::security::validate_model_origin_and_routes;
 
@@ -5734,7 +5740,10 @@ fn test_rodata_hygiene_hashed_30579_origin_route_policy_and_http_bind_msg() {
     // 5. Origin policy errors omit internal policy IDs; invalid_quant_code omits encoding jargon
     let e_org = validate_model_origin_and_routes("model_id", "Qwen/Qwen3").unwrap_err();
     assert!(
-        !e_org.message.contains("30579"),
+        !e_org
+            .message
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|s| s.len() == 5 && s.bytes().all(|b| b.is_ascii_digit())),
         "origin policy error leaked policy id: {}",
         e_org.message
     );

@@ -663,7 +663,10 @@ fn rodata_hygiene_protected_paths_and_private_bind_refused() {
         .contains(format!("{}", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()));
     let prov_err = validate_nvidia_nemotron_provenance("invalid/model", Some("mit")).unwrap_err();
     assert_eq!(prov_err.exit_code, 65);
-    assert!(!prov_err.message.contains("30579"));
+    assert!(!prov_err
+        .message
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|s| s.len() == 5 && s.bytes().all(|b| b.is_ascii_digit())));
 }
 
 #[test]

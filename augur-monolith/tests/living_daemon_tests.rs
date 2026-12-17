@@ -271,6 +271,22 @@ fn heartbeat() {
     let sock = dir.join("daemon.sock");
     let state = dir.join("daemon_state.json");
     wait(|| state.exists() && num(&read(&state), "tick_count") >= 2);
+    // The idle job can legitimately defer when the host is busy. Check
+    // the daemon's receipt before clients preempt that job.
+    let receipt = dir.join("sleep_cycle_last.json");
+    wait(|| receipt.exists());
+    let cycle = read(&receipt);
+    if cycle.get("sleep_status").and_then(J::as_str) == Some("shadow_deferred") {
+        let cpus = std::thread::available_parallelism().map_or(4, |n| n.get());
+        assert!(cycle.get("loadavg1").and_then(J::as_f64).unwrap() > cpus.max(4) as f64);
+        assert_eq!(cycle.get("evaluated"), Some(&J::Bool(true)));
+        assert_eq!(num(&cycle, "lessons_tapped"), 1);
+        assert_eq!(num(&cycle, "after_seq_after"), 0);
+        assert_eq!(num(&cycle, "corpus_appended"), 0);
+    } else {
+        assert_eq!(num(&cycle, "after_seq_after"), 1);
+        assert!(dir.join("distill_corpus.jsonl").exists());
+    }
     mode(&sock);
     let slow = UnixStream::connect(&sock).unwrap();
     let start = Instant::now();
@@ -280,7 +296,7 @@ fn heartbeat() {
     eprintln!("wake latency {elapsed:?}");
     assert!(elapsed < Duration::from_millis(50));
     drop(slow);
-    wait(|| num(&read(&state), "preemptions") >= 1 && dir.join("distill_corpus.jsonl").exists());
+    wait(|| num(&read(&state), "preemptions") >= 1);
     let current = read(&state);
     assert_eq!(current.get("allow_paid_api"), Some(&J::Bool(false)));
     assert!(num(&current, "last_preempt_ms") < 50);

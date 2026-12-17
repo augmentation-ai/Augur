@@ -444,7 +444,7 @@ fn memory_trie_drafter_is_100_percent_lossless() {
 }
 
 #[test]
-fn registry_enforces_30579_allowlist_and_license_and_routes_deterministically() {
+fn registry_enforces_allowlist_and_license_and_routes_deterministically() {
     let mut reg = WeightRegistry::new();
     let packs = [
         (

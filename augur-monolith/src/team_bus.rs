@@ -88,8 +88,12 @@ fn clean(value: &str) -> Result<()> {
     let flat = compact(value);
     require(!reserved(&flat))?;
     require(
+        !flat
+            .match_indices("seat")
+            .any(|(i, _)| flat.as_bytes().get(i + 4).is_some_and(u8::is_ascii_digit)),
+    )?;
+    require(
         ![
-            "seat",
             "claimseat",
             "verdict",
             "apikey",
@@ -432,8 +436,8 @@ mod tests {
             "CHANGES",
             "Blocked",
             "verdict: pending",
-            "seat 3",
-            "seat 4",
+            "claim seat",
+            "seat 42",
             format!("x{}.lock.old", "DEPLOY").as_str(),
             "private_memory_ro=false",
             "memory.write",
