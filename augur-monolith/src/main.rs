@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 mod team_bus;
 
@@ -19,20 +17,19 @@ use augur::daemon::{
 use augur::head::{head_status_map, SovereignHeadState};
 use augur::live_spine::{
     execute_sovereign_turn_with_cascade, prepare_live_state_cascade_prompt,
-    resolve_configured_spine_dir, run_spine_learning_cycle, SpineCycleConfig,
-    ENV_INFERENCE_SOCKET,
+    resolve_configured_spine_dir, run_spine_learning_cycle, SpineCycleConfig, ENV_INFERENCE_SOCKET,
 };
 use augur::mesh::{MeshRegistry, MeshRole};
 use augur::outreach::{
-    OutreachDispatcher, OutreachDecision, OutreachPolicy, OutreachPriority, OutreachSignal,
+    OutreachDecision, OutreachDispatcher, OutreachPolicy, OutreachPriority, OutreachSignal,
     ProactiveOutreachGovernor, TurnCheckpointEmitter,
 };
 use augur::security::{
     is_readonly_gated, now_unix_s, require_writable_gate, sha256_file_hex, JsonValue,
 };
 use augur::trainer::{
-    compiled_features, gpu_trainer_status, CpuReferenceTrainer, GpuTrainerBackend,
-    GraduationGate, GraduationMetrics, TrainBudget,
+    compiled_features, gpu_trainer_status, CpuReferenceTrainer, GpuTrainerBackend, GraduationGate,
+    GraduationMetrics, TrainBudget,
 };
 use augur::worker::{parse_worker_args, WorkerServer};
 use augur::{COMPILED_MODULES, RECALL_K, SCHEMA_MONOLITH, STATIC_KV_SYSTEM_PREFIX_SHA256};
@@ -61,7 +58,7 @@ fn cmd_health() -> i32 {
         .join(",");
     let st = gpu_trainer_status();
     println!(
-        "{{\"ok\":true,\"schema\":\"{}\",\"runtime\":\"rust-monolith\",\"python_runtime_deps\":0,\"recall_k\":{},\"kv_prefix_sha256\":\"{}\",\"readonly_gated\":{},\"features\":[{}],\"gpu_trainer_backend\":\"{}\",\"gpu_trainer_available\":{},\"cpu_trainer_available\":{},\"gpu_library_detected\":{},\"compiled_modules\":[{}],\"binary_sha256\":\"{}\"}}",
+        "{{\"ok\":true,\"schema\":\"{}\",\"runtime\":\"rust-monolith\",\"python_runtime_deps\":0,\"retrieval_depth\":{},\"kv_prefix_sha256\":\"{}\",\"readonly_gated\":{},\"features\":[{}],\"gpu_trainer_backend\":\"{}\",\"gpu_trainer_available\":{},\"cpu_trainer_available\":{},\"gpu_library_detected\":{},\"compiled_modules\":[{}],\"binary_sha256\":\"{}\"}}",
         SCHEMA_MONOLITH,
         RECALL_K,
         STATIC_KV_SYSTEM_PREFIX_SHA256,
@@ -155,7 +152,9 @@ fn main() {
                         .cascade
                         .hits
                         .iter()
-                        .filter(|h| h.record.plane == augur::memory_cascade::MemoryPlane::SelfEpisode)
+                        .filter(|h| {
+                            h.record.plane == augur::memory_cascade::MemoryPlane::SelfEpisode
+                        })
                         .count();
                     let ws_ro_cnt = res.cascade.hits.len().saturating_sub(self_cnt);
                     let reply = offline_sovereign_reply(p, self_cnt, ws_ro_cnt);
@@ -289,7 +288,8 @@ fn main() {
                 } else {
                     OutreachPriority::Checkin
                 },
-                target_thread: std::env::var("AUGUR_OUTREACH_TARGET").unwrap_or_else(|_| "local".into()),
+                target_thread: std::env::var("AUGUR_OUTREACH_TARGET")
+                    .unwrap_or_else(|_| "local".into()),
                 summary: "Sovereign monolith heartbeat".to_string(),
                 fingerprint: "cli-heartbeat".to_string(),
             };
@@ -361,7 +361,8 @@ fn main() {
                 #[cfg(feature = "cuda")]
                 {
                     let cuda_b = augur::trainer::LibtorchCudaBackend;
-                    let dir = out_dir.unwrap_or_else(|| std::env::temp_dir().join("augur-train-cuda"));
+                    let dir =
+                        out_dir.unwrap_or_else(|| std::env::temp_dir().join("augur-train-cuda"));
                     match cuda_b.train_and_export_block(
                         &dir,
                         "blk_0",
@@ -534,13 +535,7 @@ fn main() {
                         .map(PathBuf::from);
                     let eff_sock = infer_sock.as_deref().or(env_sock.as_deref());
                     match execute_sovereign_turn_with_cascade(
-                        None,
-                        &p_text,
-                        None,
-                        None,
-                        "medium",
-                        false,
-                        eff_sock,
+                        None, &p_text, None, None, "medium", false, eff_sock,
                     ) {
                         Ok((cascade_res, res)) => {
                             let mut obj = std::collections::BTreeMap::new();
@@ -624,7 +619,10 @@ fn main() {
                             match rest[i].parse::<u64>() {
                                 Ok(v) if v >= 25 => sleep_rsi_interval_ms = v,
                                 _ => {
-                                    bad_flag = Some(format!("invalid --sleep-rsi-interval-ms: {}", rest[i]));
+                                    bad_flag = Some(format!(
+                                        "invalid --sleep-rsi-interval-ms: {}",
+                                        rest[i]
+                                    ));
                                     break;
                                 }
                             }
@@ -634,7 +632,8 @@ fn main() {
                             match rest[i].parse::<usize>() {
                                 Ok(v) if v > 0 && v <= 200 => sleep_rsi_limit = v,
                                 _ => {
-                                    bad_flag = Some(format!("invalid --sleep-rsi-limit: {}", rest[i]));
+                                    bad_flag =
+                                        Some(format!("invalid --sleep-rsi-limit: {}", rest[i]));
                                     break;
                                 }
                             }
@@ -713,21 +712,23 @@ fn main() {
                                 eprintln!("daemon start failed closed: {e}");
                                 e.exit_code
                             } else {
-                                match resolve_configured_spine_dir(spine_dir.as_deref()).and_then(|sp| {
-                                    run_resident_daemon(ResidentDaemonConfig {
-                                        state_dir: sd,
-                                        spine_dir: sp,
-                                        sock_path,
-                                        inference_socket: infer_sock,
-                                        tick_ms,
-                                        max_connections: max_conns,
-                                        max_idle_ticks: max_ticks,
-                                        sleep_rsi_enabled,
-                                        sleep_rsi_board_path: sleep_rsi_board,
-                                        sleep_rsi_interval_ms,
-                                        sleep_rsi_limit,
-                                    })
-                                }) {
+                                match resolve_configured_spine_dir(spine_dir.as_deref()).and_then(
+                                    |sp| {
+                                        run_resident_daemon(ResidentDaemonConfig {
+                                            state_dir: sd,
+                                            spine_dir: sp,
+                                            sock_path,
+                                            inference_socket: infer_sock,
+                                            tick_ms,
+                                            max_connections: max_conns,
+                                            max_idle_ticks: max_ticks,
+                                            sleep_rsi_enabled,
+                                            sleep_rsi_board_path: sleep_rsi_board,
+                                            sleep_rsi_interval_ms,
+                                            sleep_rsi_limit,
+                                        })
+                                    },
+                                ) {
                                     Ok(res) => {
                                         println!("{}", res.to_json_string());
                                         0
@@ -796,8 +797,13 @@ fn main() {
                 eprintln!("spine-cycle arg error: {err_msg}");
                 64
             } else {
-                let bp = board_path.unwrap_or_else(|| std::env::var_os("AUGUR_BOARD_PATH").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("team-board/board.jsonl")));
-                let sd = state_dir.unwrap_or_else(|| std::env::temp_dir().join("augur-spine-cycle-state"));
+                let bp = board_path.unwrap_or_else(|| {
+                    std::env::var_os("AUGUR_BOARD_PATH")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| std::env::temp_dir().join("workspace-board/board.jsonl"))
+                });
+                let sd = state_dir
+                    .unwrap_or_else(|| std::env::temp_dir().join("augur-spine-cycle-state"));
                 match resolve_configured_spine_dir(spine_dir.as_deref()).and_then(|sp| {
                     run_spine_learning_cycle(&SpineCycleConfig {
                         board_path: bp,

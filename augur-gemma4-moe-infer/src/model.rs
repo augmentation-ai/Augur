@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Pure-Rust Gemma-4 MoE forward engine (`google/gemma-4-26B-A4B-it`):
 //! router projection + softmax + top-k + per_expert_scale, dual-path shared dense +
@@ -15,13 +13,13 @@ use crate::liquid::{
 };
 use crate::mmap::FileStatFingerprint;
 use crate::safetensors::SafeTensorsStore;
+#[cfg(unix)]
+use crate::security::O_NOFOLLOW_FLAG;
 use crate::security::{
     enforce_readonly_gate, open_regular_nofollow, read_regular_nofollow_capped, sha256_bytes,
     strict_json_parse, validate_dir_nofollow, validate_model_origin_and_routes,
     verified_file_nlink, JsonValue,
 };
-#[cfg(unix)]
-use crate::security::O_NOFOLLOW_FLAG;
 use crate::{InferError, Result, WorkerPool};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -138,7 +136,10 @@ impl Gemma4MoeConfig {
                 other => {
                     return Err(InferError::policy(
                         "unsupported_bidirectional_attention",
-                        format!("unsupported use_bidirectional_attention={}", other.to_json_string()),
+                        format!(
+                            "unsupported use_bidirectional_attention={}",
+                            other.to_json_string()
+                        ),
                     ));
                 }
             }
@@ -188,11 +189,9 @@ impl Gemma4MoeConfig {
 
         let sliding_window = match tc.get("sliding_window") {
             None | Some(JsonValue::Null) => Some(512),
-            Some(v) => Some(
-                v.as_u64()
-                    .ok_or_else(|| InferError::policy("config_bad_sliding_window", "bad sliding_window"))?
-                    as usize,
-            ),
+            Some(v) => Some(v.as_u64().ok_or_else(|| {
+                InferError::policy("config_bad_sliding_window", "bad sliding_window")
+            })? as usize),
         };
 
         let layer_types = match tc.get("layer_types") {
@@ -203,7 +202,10 @@ impl Gemma4MoeConfig {
                 if arr.len() != num_hidden_layers {
                     return Err(InferError::policy(
                         "config_bad_layer_types",
-                        format!("layer_types len {} != num_hidden_layers {num_hidden_layers}", arr.len()),
+                        format!(
+                            "layer_types len {} != num_hidden_layers {num_hidden_layers}",
+                            arr.len()
+                        ),
                     ));
                 }
                 let mut out = Vec::with_capacity(arr.len());
@@ -217,7 +219,12 @@ impl Gemma4MoeConfig {
                                 format!("unsupported layer_type '{other}'"),
                             ))
                         }
-                        None => return Err(InferError::policy("config_bad_layer_types", "non-string layer_type")),
+                        None => {
+                            return Err(InferError::policy(
+                                "config_bad_layer_types",
+                                "non-string layer_type",
+                            ))
+                        }
                     }
                 }
                 out
@@ -254,12 +261,26 @@ impl Gemma4MoeConfig {
             }
         }
 
-        let parse_rope = |key: &str, default_theta: f32, default_prop: bool, default_factor: f32| -> Result<RopeParams> {
-            let sub = tc
-                .get("rope_parameters")
-                .and_then(|v| v.get(key).or_else(|| if v.get("rope_type").is_some() { Some(v) } else { None }));
+        let parse_rope = |key: &str,
+                          default_theta: f32,
+                          default_prop: bool,
+                          default_factor: f32|
+         -> Result<RopeParams> {
+            let sub = tc.get("rope_parameters").and_then(|v| {
+                v.get(key).or_else(|| {
+                    if v.get("rope_type").is_some() {
+                        Some(v)
+                    } else {
+                        None
+                    }
+                })
+            });
             if let Some(rp) = sub {
-                let default_type = if default_prop { "proportional" } else { "default" };
+                let default_type = if default_prop {
+                    "proportional"
+                } else {
+                    "default"
+                };
                 let rtype = match rp.get("rope_type") {
                     None | Some(JsonValue::Null) => default_type,
                     Some(v) => v.as_str().ok_or_else(|| {
@@ -275,7 +296,10 @@ impl Gemma4MoeConfig {
                 if let Some(fv) = rp.get("factor") {
                     if !matches!(fv, JsonValue::Null) {
                         let f = fv.as_f64().ok_or_else(|| {
-                            InferError::policy("unsupported_rope_config", "rope factor must be numeric")
+                            InferError::policy(
+                                "unsupported_rope_config",
+                                "rope factor must be numeric",
+                            )
                         })?;
                         if !f.is_finite() || (f - 1.0).abs() > 1e-6 {
                             return Err(InferError::policy(
@@ -300,10 +324,17 @@ impl Gemma4MoeConfig {
                 }
                 let factor = match rp.get("partial_rotary_factor") {
                     None | Some(JsonValue::Null) => {
-                        if proportional { 0.25 } else { 1.0 }
+                        if proportional {
+                            0.25
+                        } else {
+                            1.0
+                        }
                     }
                     Some(v) => v.as_f64().ok_or_else(|| {
-                        InferError::policy("unsupported_rope_config", "partial_rotary_factor must be numeric")
+                        InferError::policy(
+                            "unsupported_rope_config",
+                            "partial_rotary_factor must be numeric",
+                        )
                     })? as f32,
                 };
                 if !factor.is_finite() || factor <= 0.0 || factor > 1.0 {
@@ -329,11 +360,22 @@ impl Gemma4MoeConfig {
         let sliding_rope = parse_rope("sliding_attention", base_rope_theta, false, 1.0)?;
         let full_rope = parse_rope("full_attention", 1_000_000.0, true, 0.25)?;
 
-        let attention_k_eq_v = tc.get("attention_k_eq_v").and_then(|v| v.as_bool()).unwrap_or(false);
-        let num_kv_shared_layers = tc.get("num_kv_shared_layers").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-        let use_double_wide_mlp = tc.get("use_double_wide_mlp").and_then(|v| v.as_bool()).unwrap_or(false);
-        let hidden_size_per_layer_input =
-            tc.get("hidden_size_per_layer_input").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let attention_k_eq_v = tc
+            .get("attention_k_eq_v")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let num_kv_shared_layers = tc
+            .get("num_kv_shared_layers")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize;
+        let use_double_wide_mlp = tc
+            .get("use_double_wide_mlp")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let hidden_size_per_layer_input = tc
+            .get("hidden_size_per_layer_input")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize;
         let vocab_size = req_u("vocab_size")?;
         let vocab_size_per_layer_input = tc
             .get("vocab_size_per_layer_input")
@@ -486,7 +528,11 @@ impl Gemma4MoeConfig {
                     }
                 }
             }
-            if l_hd == 0 || l_hd % 2 != 0 || l_kvh == 0 || !num_attention_heads.is_multiple_of(l_kvh) {
+            if l_hd == 0
+                || l_hd % 2 != 0
+                || l_kvh == 0
+                || !num_attention_heads.is_multiple_of(l_kvh)
+            {
                 return Err(InferError::policy(
                     "config_invalid_per_layer_dims",
                     format!("layer {idx}: invalid head_dim={l_hd} or kv_heads={l_kvh}"),
@@ -548,7 +594,10 @@ impl Gemma4MoeConfig {
         if self.num_kv_shared_layers == 0 {
             return false;
         }
-        layer_idx >= self.num_hidden_layers.saturating_sub(self.num_kv_shared_layers)
+        layer_idx
+            >= self
+                .num_hidden_layers
+                .saturating_sub(self.num_kv_shared_layers)
     }
 
     pub fn layer_intermediate_size(&self, layer_idx: usize) -> usize {
@@ -706,16 +755,25 @@ impl KvCache {
                 k_layers.push(Vec::new());
                 v_layers.push(Vec::new());
             } else {
-                let want = capped.saturating_sub(self.shared_len()).saturating_mul(kv_dim).min(k.len());
+                let want = capped
+                    .saturating_sub(self.shared_len())
+                    .saturating_mul(kv_dim)
+                    .min(k.len());
                 k_layers.push(k[..want].to_vec());
                 v_layers.push(v[..want].to_vec());
             }
         }
         Self {
-            pages: self.pages.iter().take_while(|p| p.start < capped).cloned().map(|mut p| {
-                p.end = p.end.min(capped);
-                p
-            }).collect(),
+            pages: self
+                .pages
+                .iter()
+                .take_while(|p| p.start < capped)
+                .cloned()
+                .map(|mut p| {
+                    p.end = p.end.min(capped);
+                    p
+                })
+                .collect(),
             k_layers,
             v_layers,
             kv_dims: self.kv_dims.clone(),
@@ -727,7 +785,9 @@ impl KvCache {
         let capped = keep_seq_len.min(self.seq_len);
         self.seq_len = capped;
         self.pages.retain(|p| p.start < capped);
-        if let Some(p) = self.pages.last_mut() { p.end = p.end.min(capped); }
+        if let Some(p) = self.pages.last_mut() {
+            p.end = p.end.min(capped);
+        }
         let local = capped - self.shared_len();
         for ((k, v), &kv_dim) in self
             .k_layers
@@ -910,7 +970,7 @@ fn active_budget() -> InferError {
     InferError::policy("active_budget", "active weight budget exceeded")
 }
 pub struct Gemma4MoeEngine {
-    shortlist:Option<ShortlistMode>,
+    shortlist: Option<ShortlistMode>,
     pub config: Gemma4MoeConfig,
     pub safetensors: SafeTensorsStore,
     layer_names: Vec<BTreeMap<String, String>>,
@@ -927,8 +987,18 @@ pub struct Gemma4MoeEngine {
 }
 
 impl Gemma4MoeEngine {
-    pub fn load(model_dir: &Path, moe_bundle_dir: &Path, dense_liquid_dir: Option<&Path>) -> Result<Self> {
-        Self::load_with_options(model_dir, moe_bundle_dir, dense_liquid_dir, default_threads(), 0)
+    pub fn load(
+        model_dir: &Path,
+        moe_bundle_dir: &Path,
+        dense_liquid_dir: Option<&Path>,
+    ) -> Result<Self> {
+        Self::load_with_options(
+            model_dir,
+            moe_bundle_dir,
+            dense_liquid_dir,
+            default_threads(),
+            0,
+        )
     }
 
     pub fn load_with_threads(
@@ -1036,7 +1106,7 @@ impl Gemma4MoeEngine {
         safetensors.prepare_dense(dense_cache, clamped_threads, config.tie_word_embeddings)?;
         let worker_pool = WorkerPool::new(clamped_threads);
         Ok(Self {
-            shortlist:None,
+            shortlist: None,
             layer_names: safetensors.layer_names(config.num_hidden_layers),
             config,
             safetensors,
@@ -1251,7 +1321,10 @@ impl Gemma4MoeEngine {
                 tel.rolled_back_positions += input.len() - used;
             }
             if kv.seq_len != pos + used {
-                return Err(InferError::policy("shortlist_kv", "invalid verifier cursor"));
+                return Err(InferError::policy(
+                    "shortlist_kv",
+                    "invalid verifier cursor",
+                ));
             }
             let retain = used.min(MAX_PREFIX_CACHE_TOKENS - kv_ids.len());
             kv_ids.extend_from_slice(&input[..retain]);
@@ -1295,7 +1368,11 @@ impl Gemma4MoeEngine {
         Ok(w)
     }
 
-    fn run_shared_dense_mlp_batch(&self, layer_idx: usize, mlp_ins: &[&[f32]]) -> Result<Vec<Vec<f32>>> {
+    fn run_shared_dense_mlp_batch(
+        &self,
+        layer_idx: usize,
+        mlp_ins: &[&[f32]],
+    ) -> Result<Vec<Vec<f32>>> {
         if mlp_ins.is_empty() {
             return Ok(Vec::new());
         }
@@ -1525,7 +1602,11 @@ impl Gemma4MoeEngine {
         Ok(())
     }
 
-    fn compute_ple_for_batch(&self, tokens: &[u32], scaled_embeds: &[Vec<f32>]) -> Result<Vec<Vec<f32>>> {
+    fn compute_ple_for_batch(
+        &self,
+        tokens: &[u32],
+        scaled_embeds: &[Vec<f32>],
+    ) -> Result<Vec<Vec<f32>>> {
         let ple_dim = self.config.hidden_size_per_layer_input;
         let total_ple = self.config.num_hidden_layers * ple_dim;
         let ple_emb_name = self.safetensors.resolve_name(&[
@@ -1536,7 +1617,10 @@ impl Gemma4MoeEngine {
         let mut ple_toks = Vec::with_capacity(tokens.len());
         for &tok in tokens {
             if (tok as usize) >= self.config.vocab_size_per_layer_input {
-                return Err(InferError::new("ple_token_oob", "token_id >= vocab_size_per_layer_input"));
+                return Err(InferError::new(
+                    "ple_token_oob",
+                    "token_id >= vocab_size_per_layer_input",
+                ));
             }
             let mut ple_tok = self.safetensors.read_row_f32(ple_emb_name, tok as usize)?;
             if ple_tok.len() != total_ple {
@@ -3191,11 +3275,8 @@ impl Gemma4MoeEngine {
 
         let res: Result<()> = (|| {
             for &(page_key, orig_start_pos) in pages {
-                let page = load_and_verify_kv_page(
-                    store_dir,
-                    page_key,
-                    expected_model_fingerprint,
-                )?;
+                let page =
+                    load_and_verify_kv_page(store_dir, page_key, expected_model_fingerprint)?;
                 let p_layers = page.manifest.num_layers as usize;
                 if p_layers != non_shared && p_layers != self.config.num_hidden_layers {
                     return Err(InferError::policy(
@@ -3217,9 +3298,9 @@ impl Gemma4MoeEngine {
                     .map_err(|_| InferError::policy("kv_page_pos_overflow", "position overflow"))?;
                 let orig_pos_i64 = i64::try_from(orig_start_pos)
                     .map_err(|_| InferError::policy("kv_page_pos_overflow", "position overflow"))?;
-                let delta_pos = target_pos_i64
-                    .checked_sub(orig_pos_i64)
-                    .ok_or_else(|| InferError::policy("kv_page_pos_overflow", "position overflow"))?;
+                let delta_pos = target_pos_i64.checked_sub(orig_pos_i64).ok_or_else(|| {
+                    InferError::policy("kv_page_pos_overflow", "position overflow")
+                })?;
 
                 for l in 0..non_shared {
                     let m_heads = self.config.layer_kv_heads(l);
@@ -3498,8 +3579,12 @@ impl Gemma4MoeEngine {
                 )?;
                 let x_norm = rms_norm(&x, &in_w, eps)?;
 
-                let qw = self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "self_attn.q_proj.weight")?)?;
-                let ow = self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "self_attn.o_proj.weight")?)?;
+                let qw = self
+                    .safetensors
+                    .read_f32_vec(self.resolve_layer_tensor(l, "self_attn.q_proj.weight")?)?;
+                let ow = self
+                    .safetensors
+                    .read_f32_vec(self.resolve_layer_tensor(l, "self_attn.o_proj.weight")?)?;
                 let qnw = self.read_checked_norm(
                     self.resolve_layer_tensor(l, "self_attn.q_norm.weight")?,
                     hd,
@@ -3515,7 +3600,9 @@ impl Gemma4MoeEngine {
                 let kv_src = if is_kv_shared {
                     *last_non_shared.get(&l_type).unwrap()
                 } else {
-                    let kw = self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "self_attn.k_proj.weight")?)?;
+                    let kw = self
+                        .safetensors
+                        .read_f32_vec(self.resolve_layer_tensor(l, "self_attn.k_proj.weight")?)?;
                     let knw = self.read_checked_norm(
                         self.resolve_layer_tensor(l, "self_attn.k_norm.weight")?,
                         hd,
@@ -3523,7 +3610,9 @@ impl Gemma4MoeEngine {
                     let k_raw = naive_matvec(&kw, kv_dim, h_dim, &x_norm);
                     let use_alt = self.config.attention_k_eq_v && !is_sliding;
                     let mut v = if !use_alt {
-                        let vw = self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "self_attn.v_proj.weight")?)?;
+                        let vw = self.safetensors.read_f32_vec(
+                            self.resolve_layer_tensor(l, "self_attn.v_proj.weight")?,
+                        )?;
                         naive_matvec(&vw, kv_dim, h_dim, &x_norm)
                     } else {
                         k_raw.clone()
@@ -3598,9 +3687,12 @@ impl Gemma4MoeEngine {
                         )
                     }
                     SharedDenseSpine::SafeTensors => (
-                        self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "mlp.gate_proj.weight")?)?,
-                        self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "mlp.up_proj.weight")?)?,
-                        self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "mlp.down_proj.weight")?)?,
+                        self.safetensors
+                            .read_f32_vec(self.resolve_layer_tensor(l, "mlp.gate_proj.weight")?)?,
+                        self.safetensors
+                            .read_f32_vec(self.resolve_layer_tensor(l, "mlp.up_proj.weight")?)?,
+                        self.safetensors
+                            .read_f32_vec(self.resolve_layer_tensor(l, "mlp.down_proj.weight")?)?,
                     ),
                 };
                 let g1 = naive_matvec(&gw1, inter, h_dim, &in1);
@@ -3617,17 +3709,15 @@ impl Gemma4MoeEngine {
 
                 // Naive router
                 let mut r_in = rms_norm_no_scale(&residual2, eps);
-                let r_scale = self.read_checked_norm(
-                    self.resolve_layer_tensor(l, "router.scale")?,
-                    h_dim,
-                )?;
+                let r_scale =
+                    self.read_checked_norm(self.resolve_layer_tensor(l, "router.scale")?, h_dim)?;
                 let rs_root = (h_dim as f32).sqrt().recip();
                 for i in 0..h_dim {
                     r_in[i] = r_in[i] * r_scale[i] * rs_root;
                 }
-                let r_proj_w = self.safetensors.read_f32_vec(
-                    self.resolve_layer_tensor(l, "router.proj.weight")?,
-                )?;
+                let r_proj_w = self
+                    .safetensors
+                    .read_f32_vec(self.resolve_layer_tensor(l, "router.proj.weight")?)?;
                 let mut r_logits = naive_matvec(&r_proj_w, self.config.num_experts, h_dim, &r_in);
                 softmax_inplace(&mut r_logits);
                 let pe_scale = self.read_checked_norm(
@@ -3650,11 +3740,14 @@ impl Gemma4MoeEngine {
                 let mut moe_sum = vec![0.0f32; h_dim];
                 for (eid, prob) in ranked {
                     let w = (prob / rsum) * pe_scale[eid];
-                    let (ge, ue, de, mi, hi) = self.moe.dequantize_expert_f32(l, eid, &mut ref_tel)?;
+                    let (ge, ue, de, mi, hi) =
+                        self.moe.dequantize_expert_f32(l, eid, &mut ref_tel)?;
                     let g_val = naive_matvec(&ge, mi, hi, &in2);
                     let u_val = naive_matvec(&ue, mi, hi, &in2);
                     let act_e: Vec<f32> = (0..mi)
-                        .map(|i| activate_scalar(self.config.hidden_activation, g_val[i]) * u_val[i])
+                        .map(|i| {
+                            activate_scalar(self.config.hidden_activation, g_val[i]) * u_val[i]
+                        })
                         .collect();
                     let d_val = naive_matvec(&de, hi, mi, &act_e);
                     for i in 0..hi {
@@ -3758,11 +3851,17 @@ fn naive_matvec(w: &[f32], rows: usize, cols: usize, x: &[f32]) -> Vec<f32> {
 
 pub fn rms_norm(x: &[f32], weight: &[f32], eps: f32) -> Result<Vec<f32>> {
     if x.len() != weight.len() || x.is_empty() {
-        return Err(InferError::new("rms_norm_dim", "rms_norm length mismatch or empty"));
+        return Err(InferError::new(
+            "rms_norm_dim",
+            "rms_norm length mismatch or empty",
+        ));
     }
     let ms = x.iter().map(|&v| v * v).sum::<f32>() / (x.len() as f32);
     let inv = (ms + eps).sqrt().recip();
-    Ok(x.iter().zip(weight.iter()).map(|(&a, &w)| a * inv * w).collect())
+    Ok(x.iter()
+        .zip(weight.iter())
+        .map(|(&a, &w)| a * inv * w)
+        .collect())
 }
 
 pub fn rms_norm_no_scale(x: &[f32], eps: f32) -> Vec<f32> {
@@ -3991,7 +4090,10 @@ pub fn bind_unix_listener_0600(
     };
 
     let parent = abs_sock.parent().ok_or_else(|| {
-        InferError::policy("invalid_socket_path", "socket path missing parent directory")
+        InferError::policy(
+            "invalid_socket_path",
+            "socket path missing parent directory",
+        )
     })?;
     let clean_parent = validate_dir_nofollow(parent)?;
     let fname = abs_sock.file_name().ok_or_else(|| {
@@ -4050,7 +4152,10 @@ pub fn bind_unix_listener_0600(
                 if UnixStream::connect(&canon_sock).is_ok() {
                     return Err(InferError::policy(
                         "socket_already_active",
-                        format!("active daemon already listening at {}", canon_sock.display()),
+                        format!(
+                            "active daemon already listening at {}",
+                            canon_sock.display()
+                        ),
                     ));
                 }
                 std::fs::remove_file(&canon_sock).map_err(|e| {
@@ -4122,7 +4227,8 @@ pub fn bind_unix_listener_0600(
                 ));
             }
         };
-        let proc_sock = std::path::PathBuf::from(format!("/proc/self/fd/{}/s", dir_file.as_raw_fd()));
+        let proc_sock =
+            std::path::PathBuf::from(format!("/proc/self/fd/{}/s", dir_file.as_raw_fd()));
         let listener = match UnixListener::bind(&proc_sock) {
             Ok(l) => l,
             Err(e) => {
@@ -4166,7 +4272,9 @@ pub fn bind_unix_listener_0600(
         };
         (tmp_sock.clone(), listener, None)
     };
-    if let Err(e) = std::fs::set_permissions(&bind_target_path, std::fs::Permissions::from_mode(0o600)) {
+    if let Err(e) =
+        std::fs::set_permissions(&bind_target_path, std::fs::Permissions::from_mode(0o600))
+    {
         drop(_dir_holder);
         let _ = std::fs::remove_file(&tmp_sock);
         let _ = std::fs::remove_dir(&tmp_dir);
@@ -4181,7 +4289,11 @@ pub fn bind_unix_listener_0600(
         let _ = std::fs::remove_dir(&tmp_dir);
         return Err(InferError::new(
             "socket_bind_failed",
-            format!("rename {} -> {}: {e}", tmp_sock.display(), canon_sock.display()),
+            format!(
+                "rename {} -> {}: {e}",
+                tmp_sock.display(),
+                canon_sock.display()
+            ),
         ));
     }
     drop(_dir_holder);
@@ -4319,10 +4431,13 @@ pub fn handle_daemon_line_with_lock(
                 "crate".to_string(),
                 JsonValue::Str("augur_gemma4_moe_infer".to_string()),
             );
-            if let Some(mode)=&engine.shortlist {
-                obj.insert("active_bytes_per_token".into(),JsonValue::Int(mode.active as i64));
-                obj.insert("draft_k".into(),JsonValue::Int(mode.draft_k as i64));
-                obj.insert("exact_head".into(),JsonValue::Bool(mode.exact_head));
+            if let Some(mode) = &engine.shortlist {
+                obj.insert(
+                    "active_bytes_per_token".into(),
+                    JsonValue::Int(mode.active as i64),
+                );
+                obj.insert("draft_k".into(), JsonValue::Int(mode.draft_k as i64));
+                obj.insert("exact_head".into(), JsonValue::Bool(mode.exact_head));
             }
             obj.insert("threads".to_string(), JsonValue::Int(engine.threads as i64));
             obj.insert(
@@ -4360,7 +4475,11 @@ pub fn handle_daemon_line_with_lock(
         "infer" => {
             let Some(prompt) = req.get("prompt").and_then(|v| v.as_str()) else {
                 return (
-                    daemon_err_json(id_val, "missing_prompt", "infer request requires string prompt"),
+                    daemon_err_json(
+                        id_val,
+                        "missing_prompt",
+                        "infer request requires string prompt",
+                    ),
                     false,
                 );
             };
@@ -4515,7 +4634,8 @@ pub const MAX_HTTP_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_HTTP_HEADERS: usize = 64;
 pub const HTTP_CLIENT_TIMEOUT_SECS: u64 = 5;
 
-static DAEMON_SIGNAL_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DAEMON_SIGNAL_STOP: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(any(unix, windows))]
 extern "C" fn daemon_signal_handler(_sig: i32) {
@@ -4543,7 +4663,7 @@ fn install_daemon_signal_handlers() {
     {
         // CRT interrupt and break handlers only request graceful shutdown.
         unsafe {
-            signal(2, daemon_signal_handler);  // SIGINT
+            signal(2, daemon_signal_handler); // SIGINT
             signal(21, daemon_signal_handler); // SIGBREAK
             signal(15, daemon_signal_handler); // SIGTERM
         }
@@ -4582,14 +4702,13 @@ pub fn validate_http_bind_addr(raw: &str) -> Result<std::net::SocketAddr> {
     Ok(addr)
 }
 
-/// Binds a private HTTP listener after enforcing `AUG_READONLY_GATE=1` (`rc=64`) and
+/// Binds a private HTTP listener after enforcing `AUGUR_READ_ONLY=1` (`rc=64`) and
 /// `validate_http_bind_addr` (`rc=65`) BEFORE any socket bind syscall.
 pub fn bind_http_listener(raw: &str) -> Result<std::net::TcpListener> {
     enforce_readonly_gate()?;
     let addr = validate_http_bind_addr(raw)?;
-    std::net::TcpListener::bind(addr).map_err(|e| {
-        InferError::new("http_bind_failed", format!("bind {addr}: {e}"))
-    })
+    std::net::TcpListener::bind(addr)
+        .map_err(|e| InferError::new("http_bind_failed", format!("bind {addr}: {e}")))
 }
 
 /// Strips untrusted chat template & special markers to a fixed point in linear time O(N)
@@ -4675,9 +4794,9 @@ pub fn compute_kv_page_key(content_sha256: &str, model_fingerprint: &str) -> Str
 
 fn read_kv_page_file_capped(path: &Path, cap: usize) -> Result<Vec<u8>> {
     let mut f = open_regular_nofollow(path)?;
-    let md = f
-        .metadata()
-        .map_err(|e| InferError::policy("kv_page_stat_failed", format!("{}: {e}", path.display())))?;
+    let md = f.metadata().map_err(|e| {
+        InferError::policy("kv_page_stat_failed", format!("{}: {e}", path.display()))
+    })?;
     let _ = verified_file_nlink(Some(&f), &md, path)?;
     if md.len() > cap as u64 {
         return Err(InferError::policy(
@@ -4687,9 +4806,9 @@ fn read_kv_page_file_capped(path: &Path, cap: usize) -> Result<Vec<u8>> {
     }
     let mut buf = Vec::with_capacity(md.len() as usize);
     let mut limited = std::io::Read::by_ref(&mut f).take((cap as u64).saturating_add(1));
-    limited
-        .read_to_end(&mut buf)
-        .map_err(|e| InferError::policy("kv_page_read_failed", format!("{}: {e}", path.display())))?;
+    limited.read_to_end(&mut buf).map_err(|e| {
+        InferError::policy("kv_page_read_failed", format!("{}: {e}", path.display()))
+    })?;
     if buf.len() > cap {
         return Err(InferError::policy(
             "kv_page_file_too_large",
@@ -4736,8 +4855,7 @@ fn parse_kv_page_manifest(bytes: &[u8]) -> Result<KvPageManifest> {
         }
     }
     let schema = map.get("schema").copied().unwrap_or("");
-    if schema.len() != KV_SCHEMA_FNV_LEN || fnv1a64_bytes(schema.as_bytes()) != KV_SCHEMA_FNV_HASH
-    {
+    if schema.len() != KV_SCHEMA_FNV_LEN || fnv1a64_bytes(schema.as_bytes()) != KV_SCHEMA_FNV_HASH {
         return Err(InferError::policy(
             "kv_page_bad_schema",
             "unsupported kv page schema",
@@ -4746,18 +4864,24 @@ fn parse_kv_page_manifest(bytes: &[u8]) -> Result<KvPageManifest> {
     let parse_u32 = |k: &str| -> Result<u32> {
         map.get(k)
             .and_then(|v| v.parse::<u32>().ok())
-            .ok_or_else(|| InferError::policy("kv_page_corrupt_manifest", format!("missing/bad {k}")))
+            .ok_or_else(|| {
+                InferError::policy("kv_page_corrupt_manifest", format!("missing/bad {k}"))
+            })
     };
     let parse_u64 = |k: &str| -> Result<u64> {
         map.get(k)
             .and_then(|v| v.parse::<u64>().ok())
-            .ok_or_else(|| InferError::policy("kv_page_corrupt_manifest", format!("missing/bad {k}")))
+            .ok_or_else(|| {
+                InferError::policy("kv_page_corrupt_manifest", format!("missing/bad {k}"))
+            })
     };
     let get_str = |k: &str| -> Result<String> {
         map.get(k)
             .filter(|v| !v.is_empty())
             .map(|v| (*v).to_string())
-            .ok_or_else(|| InferError::policy("kv_page_corrupt_manifest", format!("missing/bad {k}")))
+            .ok_or_else(|| {
+                InferError::policy("kv_page_corrupt_manifest", format!("missing/bad {k}"))
+            })
     };
     let page_key = get_str("page_key")?;
     let content_sha256 = get_str("content_sha256")?;
@@ -4822,7 +4946,9 @@ pub fn load_and_verify_kv_page(
     }
     if expected_model_fingerprint.is_empty()
         || expected_model_fingerprint.len() > MAX_KV_MODEL_FP_LEN
-        || expected_model_fingerprint.bytes().any(|b| b.is_ascii_control())
+        || expected_model_fingerprint
+            .bytes()
+            .any(|b| b.is_ascii_control())
     {
         return Err(InferError::policy(
             "kv_page_invalid_fingerprint",
@@ -5302,7 +5428,10 @@ pub struct HttpChatMessage {
 /// system prompts folded cleanly into the first user turn.
 pub fn format_gemma4_chat_prompt(messages: &[HttpChatMessage]) -> Result<String> {
     if messages.is_empty() {
-        return Err(InferError::usage("invalid_messages", "messages must be non-empty"));
+        return Err(InferError::usage(
+            "invalid_messages",
+            "messages must be non-empty",
+        ));
     }
     let mut system_parts: Vec<String> = Vec::new();
     let mut turns: Vec<(&str, String)> = Vec::new();
@@ -5521,10 +5650,13 @@ fn parse_http_chat_request(
     tokenizer: &crate::tokenizer::Tokenizer,
     body: &[u8],
 ) -> std::result::Result<ParsedHttpChatRequest, (u16, String)> {
-    let body_str = std::str::from_utf8(body)
-        .map_err(|_| (400, http_err_json("invalid_utf8", "body must be valid UTF-8")))?;
-    let val = strict_json_parse(body_str)
-        .map_err(|e| (400, http_err_json(e.code, &e.message)))?;
+    let body_str = std::str::from_utf8(body).map_err(|_| {
+        (
+            400,
+            http_err_json("invalid_utf8", "body must be valid UTF-8"),
+        )
+    })?;
+    let val = strict_json_parse(body_str).map_err(|e| (400, http_err_json(e.code, &e.message)))?;
     let Some(req) = val.as_obj() else {
         return Err((
             400,
@@ -5533,7 +5665,10 @@ fn parse_http_chat_request(
     };
     if let Some(m) = req.get("model") {
         if !matches!(m, JsonValue::Null) && m.as_str().is_none() {
-            return Err((400, http_err_json("invalid_model", "model must be a string")));
+            return Err((
+                400,
+                http_err_json("invalid_model", "model must be a string"),
+            ));
         }
     }
     let Some(raw_msgs) = req.get("messages").and_then(|v| v.as_arr()) else {
@@ -5828,9 +5963,14 @@ pub fn stream_http_chat_sse_for_writer<W: Write>(
 ) -> std::result::Result<(), (u16, String)> {
     let parsed = parse_http_chat_request(tokenizer, body)?;
     if !parsed.stream {
-        return Err((400, http_err_json("expected_stream", "stream=true required")));
+        return Err((
+            400,
+            http_err_json("expected_stream", "stream=true required"),
+        ));
     }
-    stream_http_chat_sse(writer, true, engine, tokenizer, &parsed, infer_lock, req_seq)
+    stream_http_chat_sse(
+        writer, true, engine, tokenizer, &parsed, infer_lock, req_seq,
+    )
 }
 
 /// Handles one parsed HTTP request and returns `(http_status, body)` (`application/json`, or
@@ -6007,8 +6147,20 @@ fn is_http_tchar(b: u8) -> bool {
     b.is_ascii_alphanumeric()
         || matches!(
             b,
-            b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-'
-                | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
         )
 }
 
@@ -6034,7 +6186,8 @@ fn read_bounded_http_request(
                 http_err_json("payload_too_large", "HTTP headers exceed 1 MiB limit"),
             ));
         }
-        if shutdown.load(AtomicOrdering::Acquire) || DAEMON_SIGNAL_STOP.load(AtomicOrdering::Acquire)
+        if shutdown.load(AtomicOrdering::Acquire)
+            || DAEMON_SIGNAL_STOP.load(AtomicOrdering::Acquire)
         {
             return Err((
                 503,
@@ -6065,18 +6218,28 @@ fn read_bounded_http_request(
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
             Err(e) => {
-                return Err((400, http_err_json("read_error", &format!("read error: {e}"))));
+                return Err((
+                    400,
+                    http_err_json("read_error", &format!("read error: {e}")),
+                ));
             }
         }
     };
 
     let hdr_total = hdr_end + 4;
-    let hdr_str = std::str::from_utf8(&buf[..hdr_end])
-        .map_err(|_| (400, http_err_json("invalid_utf8", "HTTP headers must be UTF-8")))?;
+    let hdr_str = std::str::from_utf8(&buf[..hdr_end]).map_err(|_| {
+        (
+            400,
+            http_err_json("invalid_utf8", "HTTP headers must be UTF-8"),
+        )
+    })?;
     let mut lines = hdr_str.split("\r\n");
-    let req_line = lines
-        .next()
-        .ok_or_else(|| (400, http_err_json("malformed_http", "missing HTTP request line")))?;
+    let req_line = lines.next().ok_or_else(|| {
+        (
+            400,
+            http_err_json("malformed_http", "missing HTTP request line"),
+        )
+    })?;
     if req_line.contains('\r') || req_line.contains('\n') {
         return Err((
             400,
@@ -6092,7 +6255,10 @@ fn read_bounded_http_request(
             http_err_json("malformed_http", "invalid HTTP request line"),
         ));
     };
-    if method.is_empty() || !matches!(version, "HTTP/1.1" | "HTTP/1.0") || !raw_target.starts_with('/') {
+    if method.is_empty()
+        || !matches!(version, "HTTP/1.1" | "HTTP/1.0")
+        || !raw_target.starts_with('/')
+    {
         return Err((
             400,
             http_err_json("malformed_http", "unsupported HTTP version or target"),
@@ -6109,10 +6275,7 @@ fn read_bounded_http_request(
     let mut hdr_count = 0usize;
     for line in lines {
         if line.contains('\r') || line.contains('\n') {
-            return Err((
-                400,
-                http_err_json("malformed_http", "bare CR/LF in header"),
-            ));
+            return Err((400, http_err_json("malformed_http", "bare CR/LF in header")));
         }
         hdr_count += 1;
         if hdr_count > MAX_HTTP_HEADERS {
@@ -6157,7 +6320,10 @@ fn read_bounded_http_request(
             if content_len.replace(parsed).is_some() {
                 return Err((
                     400,
-                    http_err_json("duplicate_content_length", "duplicate Content-Length header"),
+                    http_err_json(
+                        "duplicate_content_length",
+                        "duplicate Content-Length header",
+                    ),
                 ));
             }
         }
@@ -6169,13 +6335,17 @@ fn read_bounded_http_request(
         _ => {
             return Err((
                 413,
-                http_err_json("payload_too_large", "HTTP header + body exceeds 1 MiB limit"),
+                http_err_json(
+                    "payload_too_large",
+                    "HTTP header + body exceeds 1 MiB limit",
+                ),
             ));
         }
     };
 
     while buf.len() < total_len {
-        if shutdown.load(AtomicOrdering::Acquire) || DAEMON_SIGNAL_STOP.load(AtomicOrdering::Acquire)
+        if shutdown.load(AtomicOrdering::Acquire)
+            || DAEMON_SIGNAL_STOP.load(AtomicOrdering::Acquire)
         {
             return Err((
                 503,
@@ -6201,7 +6371,10 @@ fn read_bounded_http_request(
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
             Err(e) => {
-                return Err((400, http_err_json("read_error", &format!("read error: {e}"))));
+                return Err((
+                    400,
+                    http_err_json("read_error", &format!("read error: {e}")),
+                ));
             }
         }
     }
@@ -6237,7 +6410,8 @@ fn run_unix_client(
     let mut reader = BufReader::new(cloned);
     let mut writer = stream;
     let mut pending = Vec::new();
-    while !shutdown.load(AtomicOrdering::Acquire) && !DAEMON_SIGNAL_STOP.load(AtomicOrdering::Acquire)
+    while !shutdown.load(AtomicOrdering::Acquire)
+        && !DAEMON_SIGNAL_STOP.load(AtomicOrdering::Acquire)
     {
         match read_bounded_line_buf(&mut reader, &mut pending, MAX_DAEMON_LINE_BYTES) {
             Ok(None) => break,
@@ -6431,8 +6605,11 @@ pub fn serve_daemon_until(
                         if prev >= MAX_CONCURRENT_CLIENTS {
                             active_clients.fetch_sub(1, AtomicOrdering::AcqRel);
                             let mut w = stream;
-                            let resp =
-                                daemon_err_json(None, "server_busy", "max concurrent clients reached");
+                            let resp = daemon_err_json(
+                                None,
+                                "server_busy",
+                                "max concurrent clients reached",
+                            );
                             let _ = writeln!(w, "{resp}");
                             let _ = w.flush();
                         } else {
@@ -6545,7 +6722,11 @@ mod tests {
     fn unit_cross_platform_serve_endpoint_and_socket_limit() {
         let err_none = validate_serve_endpoints(None, None).unwrap_err();
         assert_eq!(err_none.exit_code, 2);
-        assert!(validate_serve_endpoints(None, Some(&format!("{}:0", std::net::Ipv4Addr::from([127,0,0,1])))).is_ok());
+        assert!(validate_serve_endpoints(
+            None,
+            Some(&format!("{}:0", std::net::Ipv4Addr::from([127, 0, 0, 1])))
+        )
+        .is_ok());
         #[cfg(unix)]
         assert!(validate_serve_endpoints(Some(Path::new("x.sock")), None).is_ok());
         #[cfg(not(unix))]

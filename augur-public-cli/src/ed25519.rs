@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use crate::security::sha512_bytes;
 use crate::PublicRuntimeError;
@@ -50,9 +48,8 @@ impl Fe {
     }
 
     fn from_bytes_unchecked(b: &[u8; 32]) -> Self {
-        let load64 = |off: usize| -> u64 {
-            u64::from_le_bytes(b[off..off + 8].try_into().unwrap())
-        };
+        let load64 =
+            |off: usize| -> u64 { u64::from_le_bytes(b[off..off + 8].try_into().unwrap()) };
         let t0 = load64(0) & MASK51;
         let t1 = (load64(6) >> 3) & MASK51;
         let t2 = (load64(12) >> 6) & MASK51;

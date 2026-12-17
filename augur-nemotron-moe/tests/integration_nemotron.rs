@@ -15,13 +15,13 @@ use std::time::Instant;
 use augur_nemotron_moe::json::strict_json_parse;
 use augur_nemotron_moe::mmap::{load_sha256sums_manifest, ExpertMmapRegistry};
 use augur_nemotron_moe::model::{
-    encode_f32_vec_into, encode_nvfp4_into, sample_token_centered, AttentionWeights,
-    BlockWeights, HybridState, Mamba2Weights, MoeWeights, NemotronConfig, NemotronModel,
-    Nvfp4Linear, RopeScaling, SimpleTokenizer,
+    encode_f32_vec_into, encode_nvfp4_into, sample_token_centered, AttentionWeights, BlockWeights,
+    HybridState, Mamba2Weights, MoeWeights, NemotronConfig, NemotronModel, Nvfp4Linear,
+    RopeScaling, SimpleTokenizer,
 };
 use augur_nemotron_moe::nvfp4::{
-    nvfp4_dot_dispatch, nvfp4_dot_scalar_f64, nvfp4_matvec, nvfp4_row_bytes,
-    quantize_f32_to_nvfp4, Nvfp4SimdTier,
+    nvfp4_dot_dispatch, nvfp4_dot_scalar_f64, nvfp4_matvec, nvfp4_row_bytes, quantize_f32_to_nvfp4,
+    Nvfp4SimdTier,
 };
 use augur_nemotron_moe::security::{
     expected_license_for_nemotron_origin, open_regular_nofollow,
@@ -46,8 +46,8 @@ struct ReadonlyGateClearGuard {
 impl ReadonlyGateClearGuard {
     fn acquire_cleared() -> Self {
         let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var_os("AUG_READONLY_GATE");
-        std::env::remove_var("AUG_READONLY_GATE");
+        let prev = std::env::var_os("AUGUR_READ_ONLY");
+        std::env::remove_var("AUGUR_READ_ONLY");
         Self { _lock: lock, prev }
     }
 }
@@ -55,19 +55,16 @@ impl ReadonlyGateClearGuard {
 impl Drop for ReadonlyGateClearGuard {
     fn drop(&mut self) {
         if let Some(ref val) = self.prev {
-            std::env::set_var("AUG_READONLY_GATE", val);
+            std::env::set_var("AUGUR_READ_ONLY", val);
         } else {
-            std::env::remove_var("AUG_READONLY_GATE");
+            std::env::remove_var("AUGUR_READ_ONLY");
         }
     }
 }
 
 fn temp_dir(_tag: &str) -> PathBuf {
     let seq = DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-    let p = std::env::temp_dir().join(format!(
-        "nm{}-{seq}",
-        std::process::id()
-    ));
+    let p = std::env::temp_dir().join(format!("nm{}-{seq}", std::process::id()));
 
     fs::create_dir(&p).unwrap();
     p
@@ -103,33 +100,68 @@ fn write_test_verified_pack(
 
     // Mamba2 (idx 0)
     encode_f32_vec_into(&mut w_bin, &vec![1.0_f32; d]);
-    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(2 * d, d, seed + 2), 2 * d, d).unwrap());
-    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d_state, d, seed + 3), d_state, d).unwrap());
-    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d_state, d, seed + 4), d_state, d).unwrap());
-    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 5), d, d).unwrap());
+    encode_nvfp4_into(
+        &mut w_bin,
+        &Nvfp4Linear::from_f32(&synth_weights(2 * d, d, seed + 2), 2 * d, d).unwrap(),
+    );
+    encode_nvfp4_into(
+        &mut w_bin,
+        &Nvfp4Linear::from_f32(&synth_weights(d_state, d, seed + 3), d_state, d).unwrap(),
+    );
+    encode_nvfp4_into(
+        &mut w_bin,
+        &Nvfp4Linear::from_f32(&synth_weights(d_state, d, seed + 4), d_state, d).unwrap(),
+    );
+    encode_nvfp4_into(
+        &mut w_bin,
+        &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 5), d, d).unwrap(),
+    );
     encode_f32_vec_into(&mut w_bin, &synth_weights(d, d_conv, seed + 6));
     encode_f32_vec_into(&mut w_bin, &vec![-0.5_f32; d]);
     encode_f32_vec_into(&mut w_bin, &vec![0.1_f32; d]);
     encode_f32_vec_into(&mut w_bin, &vec![0.25_f32; d]);
     encode_f32_vec_into(&mut w_bin, &vec![1.0_f32; d]);
-    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 7), d, d).unwrap());
+    encode_nvfp4_into(
+        &mut w_bin,
+        &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 7), d, d).unwrap(),
+    );
 
     // Attention (idx 1)
     encode_f32_vec_into(&mut w_bin, &vec![1.0_f32; d]);
-    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 8), d, d).unwrap());
-    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(8, d, seed + 9), 8, d).unwrap());
-    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(8, d, seed + 10), 8, d).unwrap());
-    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 11), d, d).unwrap());
+    encode_nvfp4_into(
+        &mut w_bin,
+        &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 8), d, d).unwrap(),
+    );
+    encode_nvfp4_into(
+        &mut w_bin,
+        &Nvfp4Linear::from_f32(&synth_weights(8, d, seed + 9), 8, d).unwrap(),
+    );
+    encode_nvfp4_into(
+        &mut w_bin,
+        &Nvfp4Linear::from_f32(&synth_weights(8, d, seed + 10), 8, d).unwrap(),
+    );
+    encode_nvfp4_into(
+        &mut w_bin,
+        &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 11), d, d).unwrap(),
+    );
 
     // MoE (idx 2)
     encode_f32_vec_into(&mut w_bin, &vec![1.0_f32; d]);
     encode_f32_vec_into(&mut w_bin, &synth_weights(num_experts, d, seed + 12));
-    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(inter, d, seed + 13), inter, d).unwrap());
-    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d, inter, seed + 14), d, inter).unwrap());
+    encode_nvfp4_into(
+        &mut w_bin,
+        &Nvfp4Linear::from_f32(&synth_weights(inter, d, seed + 13), inter, d).unwrap(),
+    );
+    encode_nvfp4_into(
+        &mut w_bin,
+        &Nvfp4Linear::from_f32(&synth_weights(d, inter, seed + 14), d, inter).unwrap(),
+    );
     for e in 0..num_experts {
         let rel = format!("expert_2_{e}.bin");
-        let (up_p, up_s) = quantize_f32_to_nvfp4(&synth_weights(inter, d, seed + 20 + e), inter, d).unwrap();
-        let (dn_p, dn_s) = quantize_f32_to_nvfp4(&synth_weights(d, inter, seed + 30 + e), d, inter).unwrap();
+        let (up_p, up_s) =
+            quantize_f32_to_nvfp4(&synth_weights(inter, d, seed + 20 + e), inter, d).unwrap();
+        let (dn_p, dn_s) =
+            quantize_f32_to_nvfp4(&synth_weights(d, inter, seed + 30 + e), d, inter).unwrap();
         let mut blob = Vec::new();
         blob.extend_from_slice(&up_s.to_le_bytes());
         blob.extend_from_slice(&dn_s.to_le_bytes());
@@ -140,7 +172,10 @@ fn write_test_verified_pack(
     }
 
     encode_f32_vec_into(&mut w_bin, &vec![1.0_f32; d]);
-    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(vocab_sz, d, seed + 40), vocab_sz, d).unwrap());
+    encode_nvfp4_into(
+        &mut w_bin,
+        &Nvfp4Linear::from_f32(&synth_weights(vocab_sz, d, seed + 40), vocab_sz, d).unwrap(),
+    );
     fs::write(pack_dir.join("weights.bin"), &w_bin).unwrap();
     sha_lines.push_str(&format!("{}  weights.bin\n", sha256_hex(&w_bin)));
     fs::write(pack_dir.join("SHA256SUMS"), sha_lines).unwrap();
@@ -211,10 +246,18 @@ fn build_synthetic_hybrid_model(expert_dir: &std::path::Path) -> NemotronModel {
 
     let mamba_blk = BlockWeights::Mamba2(Mamba2Weights {
         in_proj: Nvfp4Linear::from_f32(&synth_weights(2 * d, d, 1), 2 * d, d).unwrap(),
-        b_proj: Nvfp4Linear::from_f32(&synth_weights(cfg.mamba_d_state, d, 11), cfg.mamba_d_state, d)
-            .unwrap(),
-        c_proj: Nvfp4Linear::from_f32(&synth_weights(cfg.mamba_d_state, d, 12), cfg.mamba_d_state, d)
-            .unwrap(),
+        b_proj: Nvfp4Linear::from_f32(
+            &synth_weights(cfg.mamba_d_state, d, 11),
+            cfg.mamba_d_state,
+            d,
+        )
+        .unwrap(),
+        c_proj: Nvfp4Linear::from_f32(
+            &synth_weights(cfg.mamba_d_state, d, 12),
+            cfg.mamba_d_state,
+            d,
+        )
+        .unwrap(),
         dt_proj: Nvfp4Linear::from_f32(&synth_weights(d, d, 13), d, d).unwrap(),
         conv_weight: synth_weights(d, cfg.mamba_d_conv, 14),
         a_log: vec![-0.5_f32; d],
@@ -288,7 +331,10 @@ fn hybrid_nemotron_h_reference_parity_o1_mmaps_and_tamper_wipe() {
         .chunks_exact(model.cfg.mamba_d_state)
         .filter(|lane| lane.iter().all(|&v| v == lane[0]))
         .count();
-    assert_eq!(dup_lanes, 0, "Mamba2 SSM lanes collapsed into identical copies");
+    assert_eq!(
+        dup_lanes, 0,
+        "Mamba2 SSM lanes collapsed into identical copies"
+    );
 
     let reg = model.expert_registry.as_ref().unwrap();
     assert_eq!(reg.peak_live_expert_mmaps, 1);
@@ -306,7 +352,10 @@ fn hybrid_nemotron_h_reference_parity_o1_mmaps_and_tamper_wipe() {
         .with_verified_expert("expert_0.bin", |_| Ok(()))
         .unwrap_err();
     assert_eq!(err.exit_code, 65);
-    assert_eq!(model.expert_registry.as_ref().unwrap().verified_cache_len(), 0);
+    assert_eq!(
+        model.expert_registry.as_ref().unwrap().verified_cache_len(),
+        0
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -416,7 +465,9 @@ fn fast_o1_json_parse_200k_entries_under_500ms_and_dup_rejected() {
     );
 
     assert_eq!(
-        strict_json_parse(br#"{"a":1,"a":2}"#).unwrap_err().exit_code,
+        strict_json_parse(br#"{"a":1,"a":2}"#)
+            .unwrap_err()
+            .exit_code,
         65
     );
 }
@@ -425,16 +476,49 @@ fn fast_o1_json_parse_200k_entries_under_500ms_and_dup_rejected() {
 fn private_http_unix_daemon_and_centered_f64_sampling() {
     let _gate_guard = ReadonlyGateClearGuard::acquire_cleared();
     // Private bind checks
-    assert!(validate_private_http_bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).is_ok());
-    assert!(validate_private_http_bind(format!("[{}]:0", std::net::Ipv6Addr::from(0x1u128)).as_str()).is_ok());
-    assert!(validate_private_http_bind(format!("{}:18440", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()).is_ok());
-    assert_eq!(validate_private_http_bind(format!("{}:8080", std::net::Ipv4Addr::new(0, 0, 0, 0)).as_str()).unwrap_err().exit_code, 65);
-    assert_eq!(validate_private_http_bind("[::]:8080").unwrap_err().exit_code, 65);
-    assert_eq!(validate_private_http_bind(format!("{}:8080", std::net::Ipv4Addr::new(8, 8, 8, 8)).as_str()).unwrap_err().exit_code, 65);
+    assert!(validate_private_http_bind(
+        format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()
+    )
+    .is_ok());
+    assert!(validate_private_http_bind(
+        format!("[{}]:0", std::net::Ipv6Addr::from(0x1u128)).as_str()
+    )
+    .is_ok());
+    assert!(validate_private_http_bind(
+        format!("{}:18440", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()
+    )
+    .is_ok());
+    assert_eq!(
+        validate_private_http_bind(
+            format!("{}:8080", std::net::Ipv4Addr::new(0, 0, 0, 0)).as_str()
+        )
+        .unwrap_err()
+        .exit_code,
+        65
+    );
+    assert_eq!(
+        validate_private_http_bind("[::]:8080")
+            .unwrap_err()
+            .exit_code,
+        65
+    );
+    assert_eq!(
+        validate_private_http_bind(
+            format!("{}:8080", std::net::Ipv4Addr::new(8, 8, 8, 8)).as_str()
+        )
+        .unwrap_err()
+        .exit_code,
+        65
+    );
 
     // RFC 9112 OWS Content-Length
     assert_eq!(parse_rfc9112_content_length(" \t42\t ").unwrap(), 42);
-    assert_eq!(parse_rfc9112_content_length("2000000").unwrap_err().exit_code, 65);
+    assert_eq!(
+        parse_rfc9112_content_length("2000000")
+            .unwrap_err()
+            .exit_code,
+        65
+    );
 
     // Centered f64 sampling at ultra-low temperatures (T=1e-38 / 1e-39)
     let logits = vec![1.0_f32, 3.5_f32, 2.0_f32];
@@ -445,10 +529,15 @@ fn private_http_unix_daemon_and_centered_f64_sampling() {
     let pack_dir = temp_dir("serve_pack");
     let model_name = "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4";
     let (mut ref_model, ref_tok) = write_test_verified_pack(&pack_dir, model_name, 100);
-    let expected_text = ref_model.generate_text("user: \"ping\"\nassistant: ", &ref_tok, 4).unwrap();
+    let expected_text = ref_model
+        .generate_text("user: \"ping\"\nassistant: ", &ref_tok, 4)
+        .unwrap();
 
     let port = {
-        let probe = std::net::TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+        let probe = std::net::TcpListener::bind(
+            format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str(),
+        )
+        .unwrap();
         probe.local_addr().unwrap().port()
     };
     let bind_str = format!("{LOOPBACK_V4}:{port}");
@@ -459,7 +548,8 @@ fn private_http_unix_daemon_and_centered_f64_sampling() {
     std::thread::sleep(std::time::Duration::from_millis(30));
 
     let mut s1 = TcpStream::connect(format!("{LOOPBACK_V4}:{port}")).unwrap();
-    s1.write_all(b"GET /health HTTP/1.1\r\nHost: example.invalid\r\n\r\n").unwrap();
+    s1.write_all(b"GET /health HTTP/1.1\r\nHost: example.invalid\r\n\r\n")
+        .unwrap();
     let mut r1 = String::new();
     s1.read_to_string(&mut r1).unwrap();
     assert!(r1.contains("200 OK") && r1.contains(model_name));
@@ -483,11 +573,14 @@ fn private_http_unix_daemon_and_centered_f64_sampling() {
     // Weight change in pack changes decoded output
     let pack_dir2 = temp_dir("serve_pack_alt");
     let (mut alt_model, alt_tok) = write_test_verified_pack(&pack_dir2, model_name, 777);
-    let alt_text = alt_model.generate_text("user: \"ping\"\nassistant: ", &alt_tok, 4).unwrap();
+    let alt_text = alt_model
+        .generate_text("user: \"ping\"\nassistant: ", &alt_tok, 4)
+        .unwrap();
     assert_ne!(expected_text, alt_text);
 
     // Atomic 0600 MOVED_TO Unix socket + real pack inference + lock preserved in drop
-    let dir = temp_dir("unix_sock");
+    let sockets = socket_dir::SocketDir::new();
+    let dir = sockets.0.clone();
     let sock_path = dir.join("nemotron.sock");
     let lock_path = dir.join(".nemotron.sock.lock");
     {
@@ -502,7 +595,10 @@ fn private_http_unix_daemon_and_centered_f64_sampling() {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert_eq!(fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let mut c = UnixStream::connect(&sock_path).unwrap();
         writeln!(c, "{body}").unwrap();
         let mut u_resp = String::new();
@@ -520,12 +616,17 @@ fn private_http_unix_daemon_and_centered_f64_sampling() {
 #[test]
 fn symlink_hardlink_and_isolated_store_refusals() {
     for bad in [
-        "team-board/x",
-        "/fixture/team-board/events.jsonl",
+        "workspace-board/x",
+        "/fixture/workspace-board/events.jsonl",
         "/fixture/work/board.jsonl",
         "/fixture/memory-v3/store/db",
     ] {
-        assert_eq!(validate_path_nofollow(&PathBuf::from(bad)).unwrap_err().exit_code, 65);
+        assert_eq!(
+            validate_path_nofollow(&PathBuf::from(bad))
+                .unwrap_err()
+                .exit_code,
+            65
+        );
     }
     let dir = temp_dir("sec");
     let real_f = dir.join("a.bin");
@@ -542,8 +643,8 @@ fn symlink_hardlink_and_isolated_store_refusals() {
 #[test]
 fn rodata_hygiene_protected_paths_and_private_bind_refused() {
     for bad in [
-        "team-board/x",
-        "/fixture/team-board/events.jsonl",
+        "workspace-board/x",
+        "/fixture/workspace-board/events.jsonl",
         "/fixture/work/board.jsonl",
         "/fixture/memory-v3/store/db",
     ] {
@@ -551,43 +652,67 @@ fn rodata_hygiene_protected_paths_and_private_bind_refused() {
         assert_eq!(err.exit_code, 65);
         assert_eq!(err.code, "isolated_store_refusal");
     }
-    let bind_err = validate_private_http_bind(format!("{}:8080", std::net::Ipv4Addr::new(8, 8, 8, 8)).as_str()).unwrap_err();
+    let bind_err = validate_private_http_bind(
+        format!("{}:8080", std::net::Ipv4Addr::new(8, 8, 8, 8)).as_str(),
+    )
+    .unwrap_err();
     assert_eq!(bind_err.exit_code, 65);
     assert_eq!(bind_err.code, "non_private_http_bind_refused");
-    assert!(!bind_err.message.contains(format!("{}", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()));
+    assert!(!bind_err
+        .message
+        .contains(format!("{}", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()));
     let prov_err = validate_nvidia_nemotron_provenance("invalid/model", Some("mit")).unwrap_err();
     assert_eq!(prov_err.exit_code, 65);
-    assert!(!prov_err.message.contains("30579"));
+    assert!(!prov_err
+        .message
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|s| s.len() == 5 && s.bytes().all(|b| b.is_ascii_digit())));
 }
 
 #[test]
-fn seat1_security_atomicity_and_http_regressions() {
+fn test_security_atomicity_and_http_regressions() {
     let _gate_guard = ReadonlyGateClearGuard::acquire_cleared();
 
     // P1-1: origin_policy provenance & missing pack enforced on serve entrypoints
-    let dir = temp_dir("seat1");
+    let sockets = socket_dir::SocketDir::new();
+    let dir = sockets.0.clone();
     let model = "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4";
     let pack_s = dir.join("pack_s");
     let (mut chat_mdl, chat_tok) = write_test_verified_pack(&pack_s, model, 55);
     assert_eq!(
-        serve_http_once_or_loop(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str(), "deepseek-ai/DeepSeek-R1", &pack_s, Some(1))
-            .unwrap_err()
-            .exit_code,
+        serve_http_once_or_loop(
+            format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str(),
+            "deepseek-ai/DeepSeek-R1",
+            &pack_s,
+            Some(1)
+        )
+        .unwrap_err()
+        .exit_code,
         65
     );
     assert_eq!(
-        serve_unix_socket_requests(&dir.join("s.sock"), "deepseek-ai/DeepSeek-R1", &pack_s, Some(1))
-            .unwrap_err()
-            .exit_code,
+        serve_unix_socket_requests(
+            &dir.join("s.sock"),
+            "deepseek-ai/DeepSeek-R1",
+            &pack_s,
+            Some(1)
+        )
+        .unwrap_err()
+        .exit_code,
         65
     );
     assert_eq!(
-        serve_http_once_or_loop(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str(), model, &dir.join("missing_pack"), Some(1))
-            .unwrap_err()
-            .exit_code,
+        serve_http_once_or_loop(
+            format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str(),
+            model,
+            &dir.join("missing_pack"),
+            Some(1)
+        )
+        .unwrap_err()
+        .exit_code,
         65
     );
-    // Astra P1-1 & P2-1: stale manifest.json digest, missing weights.bin, and missing SHA256SUMS -> rc=65
+    // stale manifest.json digest, missing weights.bin, and missing SHA256SUMS -> rc=65
     let tamper_pack = dir.join("pack_tamper");
     let _ = write_test_verified_pack(&tamper_pack, model, 56);
     let orig_manifest = fs::read_to_string(tamper_pack.join("manifest.json")).unwrap();
@@ -604,7 +729,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         65
     );
     fs::write(tamper_pack.join("manifest.json"), orig_manifest).unwrap();
-    // Astra -04 inventory.py: listed in SHA256SUMS but missing on disk (selected & unselected) -> rc=65
+    // -04 inventory.py: listed in SHA256SUMS but missing on disk (selected & unselected) -> rc=65
     for missing_exp in ["expert_2_0.bin", "expert_2_1.bin"] {
         let ep = tamper_pack.join(missing_exp);
         let saved_exp = fs::read(&ep).unwrap();
@@ -649,7 +774,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         );
     }
 
-    // Astra P1-2 & Extra P3: independent (d + 2*d_state)*d_conv conv1d channels + d_state > d
+    // independent (d + 2*d_state)*d_conv conv1d channels + d_state > d
     let mut wide_cfg = NemotronConfig::tiny_synthetic();
     wide_cfg.hidden_size = 16;
     wide_cfg.num_attention_heads = 2;
@@ -679,7 +804,12 @@ fn seat1_security_atomicity_and_http_regressions() {
         })],
         norm_weights: vec![vec![1.0_f32; 16]],
         final_norm: vec![1.0_f32; 16],
-        lm_head: Nvfp4Linear::from_f32(&synth_weights(wide_cfg.vocab_size, 16, 7), wide_cfg.vocab_size, 16).unwrap(),
+        lm_head: Nvfp4Linear::from_f32(
+            &synth_weights(wide_cfg.vocab_size, 16, 7),
+            wide_cfg.vocab_size,
+            16,
+        )
+        .unwrap(),
         expert_registry: None,
     };
     assert!(wide_m.forward_token(1, &mut wide_st, 1, false).is_ok());
@@ -692,9 +822,8 @@ fn seat1_security_atomicity_and_http_regressions() {
             .replace('\n', "\\n")
             .replace('\t', "\\t")
             .replace('\x08', "\\b");
-        let req = format!(
-            r#"{{"model":"{model}","messages":[{{"role":"user","content":"{esc}"}}]}}"#
-        );
+        let req =
+            format!(r#"{{"model":"{model}","messages":[{{"role":"user","content":"{esc}"}}]}}"#);
         let (code, resp) =
             handle_chat_request_with_model(req.as_bytes(), model, &mut chat_mdl, &chat_tok);
         assert_eq!(code, 200);
@@ -796,7 +925,11 @@ fn seat1_security_atomicity_and_http_regressions() {
             }
         }
     }
-    fs::write(expert_dir.join("SHA256SUMS"), manifest_lines.join("\n") + "\n").unwrap();
+    fs::write(
+        expert_dir.join("SHA256SUMS"),
+        manifest_lines.join("\n") + "\n",
+    )
+    .unwrap();
     let reg = ExpertMmapRegistry::open(&expert_dir).unwrap();
     let mut mdl = NemotronModel {
         cfg: cfg.clone(),
@@ -858,8 +991,15 @@ fn seat1_security_atomicity_and_http_regressions() {
     let esc_dir = dir.join("esc");
     fs::create_dir_all(&esc_dir).unwrap();
     let dummy_h = sha256_hex(b"x");
-    fs::write(esc_dir.join("SHA256SUMS"), format!("{dummy_h}  /etc/passwd\n")).unwrap();
-    assert_eq!(load_sha256sums_manifest(&esc_dir).unwrap_err().exit_code, 65);
+    fs::write(
+        esc_dir.join("SHA256SUMS"),
+        format!("{dummy_h}  /etc/passwd\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        load_sha256sums_manifest(&esc_dir).unwrap_err().exit_code,
+        65
+    );
     let mut reg2 = ExpertMmapRegistry::open(&expert_dir).unwrap();
     let cb_err = reg2
         .with_verified_expert("exp_2_0.bin", |_| {
@@ -871,11 +1011,18 @@ fn seat1_security_atomicity_and_http_regressions() {
 
     // P1-6: scoped IPv6 refusal & HTTP smuggling/oversize JSON responses
     assert_eq!(
-        validate_private_http_bind(format!("[{}%1]:8080", std::net::Ipv6Addr::from(0x1u128)).as_str()).unwrap_err().exit_code,
+        validate_private_http_bind(
+            format!("[{}%1]:8080", std::net::Ipv6Addr::from(0x1u128)).as_str()
+        )
+        .unwrap_err()
+        .exit_code,
         65
     );
     let port = {
-        let p = std::net::TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+        let p = std::net::TcpListener::bind(
+            format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str(),
+        )
+        .unwrap();
         p.local_addr().unwrap().port()
     };
     let bind_str = format!("{LOOPBACK_V4}:{port}");
@@ -900,7 +1047,8 @@ fn seat1_security_atomicity_and_http_regressions() {
     }
     // Wrong method on /health -> 405 Method Not Allowed JSON
     let mut c405 = TcpStream::connect(format!("{LOOPBACK_V4}:{port}")).unwrap();
-    c405.write_all(b"POST /health HTTP/1.1\r\nHost: example.invalid\r\n\r\n").unwrap();
+    c405.write_all(b"POST /health HTTP/1.1\r\nHost: example.invalid\r\n\r\n")
+        .unwrap();
     let mut out405 = String::new();
     let _ = c405.read_to_string(&mut out405);
     assert!(out405.contains("405 Method Not Allowed"));
@@ -935,7 +1083,10 @@ fn seat1_security_atomicity_and_http_regressions() {
     let sentinel = dir.join("sentinel.txt");
     fs::write(&sentinel, b"keep_me").unwrap();
     assert_eq!(
-        bind_atomic_0600_unix_socket(&sentinel).err().unwrap().exit_code,
+        bind_atomic_0600_unix_socket(&sentinel)
+            .err()
+            .unwrap()
+            .exit_code,
         65
     );
     assert_eq!(fs::read(&sentinel).unwrap(), b"keep_me");
@@ -962,7 +1113,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         65
     );
 
-    // Astra P1-6: non-finite scales and reserved FP8 NaN byte 0x7F rejected
+    // non-finite scales and reserved FP8 NaN byte 0x7F rejected
     for bad_scale in [f32::NAN, f32::INFINITY] {
         assert_eq!(
             nvfp4_matvec(&[0x38; 9], 1, 16, &[1.0; 16], bad_scale, 1)
@@ -980,7 +1131,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         65
     );
 
-    // Astra P1-3: MoE normalized sigmoid weight (logits [2,0] -> 0.6378903113) + LatentMoE
+    // MoE normalized sigmoid weight (logits [2,0] -> 0.6378903113) + LatentMoE
     let mut m_cfg = NemotronConfig::tiny_synthetic();
     m_cfg.hidden_size = 16;
     m_cfg.num_attention_heads = 2;
@@ -1029,9 +1180,12 @@ fn seat1_security_atomicity_and_http_regressions() {
     let implied = f64::from(got[0]) / (16.0 * f64::from(silu_1));
     let sig = 1.0 / (1.0 + (-2.0_f64).exp());
     let expected_w = sig / (sig + 0.5);
-    assert!((implied - expected_w).abs() < 1e-5, "implied={implied} expected={expected_w}");
+    assert!(
+        (implied - expected_w).abs() < 1e-5,
+        "implied={implied} expected={expected_w}"
+    );
 
-    // Astra P2-3: max_position_embeddings limit enforced before state mutation
+    // max_position_embeddings limit enforced before state mutation
     mdl.cfg.max_position_embeddings = 2;
     let mut pos_st = mdl.new_state();
     assert!(mdl.forward_token(2, &mut pos_st, 1, false).is_ok());
@@ -1044,7 +1198,10 @@ fn seat1_security_atomicity_and_http_regressions() {
         65
     );
     assert_eq!(pos_st.pos, 2);
-    assert_eq!(pos_st.kv_caches[1].as_ref().unwrap().k_cache.len(), pre_limit_k);
+    assert_eq!(
+        pos_st.kv_caches[1].as_ref().unwrap().k_cache.len(),
+        pre_limit_k
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1125,32 +1282,127 @@ fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
 
     let shard1 = build_safetensors_bytes(&[
         ("model.embed_tokens.weight", "F32", &[16, 32], &embed),
-        ("model.layers.0.input_layernorm.weight", "F32", &[32], &ones32),
-        ("model.layers.0.mixer.in_proj.weight", "F32", &[64, 32], &w64_32),
-        ("model.layers.0.mixer.b_proj.weight", "F32", &[16, 32], &w16_32),
-        ("model.layers.0.mixer.c_proj.weight", "F32", &[16, 32], &w16_32),
-        ("model.layers.0.mixer.dt_proj.weight", "F32", &[32, 32], &w32_32),
+        (
+            "model.layers.0.input_layernorm.weight",
+            "F32",
+            &[32],
+            &ones32,
+        ),
+        (
+            "model.layers.0.mixer.in_proj.weight",
+            "F32",
+            &[64, 32],
+            &w64_32,
+        ),
+        (
+            "model.layers.0.mixer.b_proj.weight",
+            "F32",
+            &[16, 32],
+            &w16_32,
+        ),
+        (
+            "model.layers.0.mixer.c_proj.weight",
+            "F32",
+            &[16, 32],
+            &w16_32,
+        ),
+        (
+            "model.layers.0.mixer.dt_proj.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
         ("model.layers.0.mixer.conv_weight", "F32", &[32, 4], &conv_w),
         ("model.layers.0.mixer.a_log", "F32", &[32], &ones32),
         ("model.layers.0.mixer.dt_bias", "F32", &[32], &ones32),
         ("model.layers.0.mixer.d_skip", "F32", &[32], &ones32),
         ("model.layers.0.mixer.norm.weight", "F32", &[32], &ones32),
-        ("model.layers.0.mixer.out_proj.weight", "F32", &[32, 32], &w32_32),
-        ("model.layers.1.input_layernorm.weight", "F32", &[32], &ones32),
-        ("model.layers.1.self_attn.q_proj.weight", "F32", &[32, 32], &w32_32),
-        ("model.layers.1.self_attn.k_proj.weight", "F32", &[16, 32], &w16_32),
-        ("model.layers.1.self_attn.v_proj.weight", "F32", &[16, 32], &w16_32),
-        ("model.layers.1.self_attn.o_proj.weight", "F32", &[32, 32], &w32_32),
+        (
+            "model.layers.0.mixer.out_proj.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
+        (
+            "model.layers.1.input_layernorm.weight",
+            "F32",
+            &[32],
+            &ones32,
+        ),
+        (
+            "model.layers.1.self_attn.q_proj.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
+        (
+            "model.layers.1.self_attn.k_proj.weight",
+            "F32",
+            &[16, 32],
+            &w16_32,
+        ),
+        (
+            "model.layers.1.self_attn.v_proj.weight",
+            "F32",
+            &[16, 32],
+            &w16_32,
+        ),
+        (
+            "model.layers.1.self_attn.o_proj.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
     ]);
     let shard2 = build_safetensors_bytes(&[
-        ("model.layers.2.input_layernorm.weight", "F32", &[32], &ones32),
-        ("model.layers.2.mlp.router.weight", "F32", &[2, 32], &router_w),
-        ("model.layers.2.mlp.shared_up.weight", "F32", &[32, 32], &w32_32),
-        ("model.layers.2.mlp.shared_down.weight", "F32", &[32, 32], &w32_32),
-        ("model.layers.2.mlp.experts.0.up_proj.weight", "F32", &[32, 32], &w32_32),
-        ("model.layers.2.mlp.experts.0.down_proj.weight", "F32", &[32, 32], &w32_32),
-        ("model.layers.2.mlp.experts.1.up_proj.weight", "F32", &[32, 32], &w32_32),
-        ("model.layers.2.mlp.experts.1.down_proj.weight", "F32", &[32, 32], &w32_32),
+        (
+            "model.layers.2.input_layernorm.weight",
+            "F32",
+            &[32],
+            &ones32,
+        ),
+        (
+            "model.layers.2.mlp.router.weight",
+            "F32",
+            &[2, 32],
+            &router_w,
+        ),
+        (
+            "model.layers.2.mlp.shared_up.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
+        (
+            "model.layers.2.mlp.shared_down.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
+        (
+            "model.layers.2.mlp.experts.0.up_proj.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
+        (
+            "model.layers.2.mlp.experts.0.down_proj.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
+        (
+            "model.layers.2.mlp.experts.1.up_proj.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
+        (
+            "model.layers.2.mlp.experts.1.down_proj.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
         ("model.norm.weight", "F32", &[32], &ones32),
         ("lm_head.weight", "F32", &[16, 32], &embed),
     ]);
@@ -1161,27 +1413,47 @@ fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
     fs::write(&s2, &shard2).unwrap();
 
     if augur_nemotron_moe::security::enforce_readonly_gate().is_err() {
-        assert_eq!(pack_hf_dir(&model_dir, &out_dir, false).unwrap_err().exit_code, 64);
+        assert_eq!(
+            pack_hf_dir(&model_dir, &out_dir, false)
+                .unwrap_err()
+                .exit_code,
+            64
+        );
     }
 
     let bin = env!("CARGO_BIN_EXE_augur-nemotron-moe");
     let st1 = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
-        .args(["pack-hf", "--hf-dir", model_dir.to_str().unwrap(), "--out-dir", out_dir.to_str().unwrap()])
+        .env("AUGUR_READ_ONLY", "0")
+        .args([
+            "pack-hf",
+            "--hf-dir",
+            model_dir.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ])
         .status()
         .unwrap();
     assert_eq!(st1.code(), Some(0));
     assert!(s1.exists() && s2.exists());
 
-    let (mut mdl, tok) = NemotronModel::load_verified_pack(&out_dir, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4").unwrap();
+    let (mut mdl, tok) =
+        NemotronModel::load_verified_pack(&out_dir, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4")
+            .unwrap();
     let out_txt = mdl.generate_text("hello", &tok, 3).unwrap();
     assert!(!out_txt.is_empty());
 
     // RO gate rc=64
     let ro_out = tmp.join("ro_out");
     let st_ro = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "1")
-        .args(["pack-hf", "--hf-dir", model_dir.to_str().unwrap(), "--out-dir", ro_out.to_str().unwrap(), "--delete-verified-shards"])
+        .env("AUGUR_READ_ONLY", "1")
+        .args([
+            "pack-hf",
+            "--hf-dir",
+            model_dir.to_str().unwrap(),
+            "--out-dir",
+            ro_out.to_str().unwrap(),
+            "--delete-verified-shards",
+        ])
         .status()
         .unwrap();
     assert_eq!(st_ro.code(), Some(64));
@@ -1193,14 +1465,54 @@ fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
     fs::write(bad_hf.join("config.json"), cfg_json).unwrap();
     fs::write(bad_hf.join("tokenizer.json"), tok_json).unwrap();
     let incomplete_s2 = build_safetensors_bytes(&[
-        ("model.layers.2.input_layernorm.weight", "F32", &[32], &ones32),
-        ("model.layers.2.mlp.router.weight", "F32", &[2, 32], &router_w),
-        ("model.layers.2.mlp.shared_up.weight", "F32", &[32, 32], &w32_32),
-        ("model.layers.2.mlp.shared_down.weight", "F32", &[32, 32], &w32_32),
-        ("model.layers.2.mlp.experts.0.up_proj.weight", "F32", &[32, 32], &w32_32),
-        ("model.layers.2.mlp.experts.0.down_proj.weight", "F32", &[32, 32], &w32_32),
-        ("model.layers.2.mlp.experts.1.up_proj.weight", "F32", &[32, 32], &w32_32),
-        ("model.layers.2.mlp.experts.1.down_proj.weight", "F32", &[32, 32], &w32_32),
+        (
+            "model.layers.2.input_layernorm.weight",
+            "F32",
+            &[32],
+            &ones32,
+        ),
+        (
+            "model.layers.2.mlp.router.weight",
+            "F32",
+            &[2, 32],
+            &router_w,
+        ),
+        (
+            "model.layers.2.mlp.shared_up.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
+        (
+            "model.layers.2.mlp.shared_down.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
+        (
+            "model.layers.2.mlp.experts.0.up_proj.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
+        (
+            "model.layers.2.mlp.experts.0.down_proj.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
+        (
+            "model.layers.2.mlp.experts.1.up_proj.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
+        (
+            "model.layers.2.mlp.experts.1.down_proj.weight",
+            "F32",
+            &[32, 32],
+            &w32_32,
+        ),
         ("model.norm.weight", "F32", &[32], &ones32),
     ]);
     let bs1 = bad_hf.join("model-00001-of-00002.safetensors");
@@ -1208,23 +1520,45 @@ fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
     fs::write(&bs1, &shard1).unwrap();
     fs::write(&bs2, &incomplete_s2).unwrap();
     let st_bad = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
-        .args(["pack-hf", "--hf-dir", bad_hf.to_str().unwrap(), "--out-dir", out_dir.to_str().unwrap(), "--delete-verified-shards"])
+        .env("AUGUR_READ_ONLY", "0")
+        .args([
+            "pack-hf",
+            "--hf-dir",
+            bad_hf.to_str().unwrap(),
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+            "--delete-verified-shards",
+        ])
         .status()
         .unwrap();
     assert_eq!(st_bad.code(), Some(65));
     assert!(bs1.exists() && bs2.exists());
-    assert!(NemotronModel::load_verified_pack(&out_dir, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4").is_ok());
+    assert!(NemotronModel::load_verified_pack(
+        &out_dir,
+        "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4"
+    )
+    .is_ok());
 
     // Valid --delete-verified-shards deletes input shards only after full verification
     let st2 = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
-        .args(["pack-hf", "--hf-dir", model_dir.to_str().unwrap(), "--out-dir", out_del_dir.to_str().unwrap(), "--delete-verified-shards"])
+        .env("AUGUR_READ_ONLY", "0")
+        .args([
+            "pack-hf",
+            "--hf-dir",
+            model_dir.to_str().unwrap(),
+            "--out-dir",
+            out_del_dir.to_str().unwrap(),
+            "--delete-verified-shards",
+        ])
         .status()
         .unwrap();
     assert_eq!(st2.code(), Some(0));
     assert!(!s1.exists() && !s2.exists());
-    assert!(NemotronModel::load_verified_pack(&out_del_dir, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4").is_ok());
+    assert!(NemotronModel::load_verified_pack(
+        &out_del_dir,
+        "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4"
+    )
+    .is_ok());
 
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -1244,7 +1578,11 @@ fn nvfp4_vnni_and_i8mm_parity_widths_256_2816_4096() {
         let scalar = nvfp4_dot_scalar_f64(&packed, &x, tscale);
         let dispatched = nvfp4_dot_dispatch(&packed, &x, tscale, tier);
         let diff = (scalar - dispatched).abs();
-        assert!(diff <= 1e-5, "cols={cols} tier={}: scalar={scalar} dispatched={dispatched} diff={diff}", tier.as_str());
+        assert!(
+            diff <= 1e-5,
+            "cols={cols} tier={}: scalar={scalar} dispatched={dispatched} diff={diff}",
+            tier.as_str()
+        );
     }
 
     // Regression: paired canceling active terms + final f32 rounding uncertainty (paired.rs)
@@ -1287,7 +1625,9 @@ fn http_sse_streaming_disconnect_abort_and_state_rollback() {
     write_test_verified_pack(&tmp, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4", 1);
 
     // 1. Direct atomic HybridState rollback on mid-stream abort
-    let (mut mdl, tok) = NemotronModel::load_verified_pack(&tmp, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4").unwrap();
+    let (mut mdl, tok) =
+        NemotronModel::load_verified_pack(&tmp, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4")
+            .unwrap();
     let mut state = mdl.new_state();
     let snap = state.clone();
     let mut seen = 0usize;
@@ -1309,13 +1649,14 @@ fn http_sse_streaming_disconnect_abort_and_state_rollback() {
     );
 
     // 2. Live HTTP SSE stream=true + client disconnect abort
-    let probe = TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+    let probe =
+        TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
     let port = probe.local_addr().unwrap().port();
     drop(probe);
     let bind_addr = format!("{LOOPBACK_V4}:{port}");
     let bin = env!("CARGO_BIN_EXE_augur-nemotron-moe");
     let mut child = std::process::Command::new(bin)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .args([
             "serve",
             "--model",
@@ -1346,7 +1687,10 @@ fn http_sse_streaming_disconnect_abort_and_state_rollback() {
     c1.write_all(req.as_bytes()).unwrap();
     let mut resp = String::new();
     c1.read_to_string(&mut resp).unwrap();
-    assert!(resp.contains("Content-Type: text/event-stream"), "resp={resp}");
+    assert!(
+        resp.contains("Content-Type: text/event-stream"),
+        "resp={resp}"
+    );
     assert!(resp.contains("chat.completion.chunk"), "resp={resp}");
     assert!(resp.contains("data: [DONE]"), "resp={resp}");
 
@@ -1384,7 +1728,9 @@ fn kv_page_augkvpg1_rope_stitch_and_memory_trie_speculative() {
 
     let tmp = temp_dir("kv_stitch");
     write_test_verified_pack(&tmp, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4", 1);
-    let (mut mdl, tok) = NemotronModel::load_verified_pack(&tmp, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4").unwrap();
+    let (mut mdl, tok) =
+        NemotronModel::load_verified_pack(&tmp, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4")
+            .unwrap();
 
     let hdr = KvPageHeader {
         generation: 1,
@@ -1417,9 +1763,14 @@ fn kv_page_augkvpg1_rope_stitch_and_memory_trie_speculative() {
     let bad_path = tmp.join("bad.kv.bin");
     fs::write(&bad_path, &bad).unwrap();
     assert_eq!(
-        KvPage::open_verified(&bad_path, None, &mdl.cfg.model_name, Some((&mdl.cfg, &mdl.block_kinds)))
-            .unwrap_err()
-            .exit_code,
+        KvPage::open_verified(
+            &bad_path,
+            None,
+            &mdl.cfg.model_name,
+            Some((&mdl.cfg, &mdl.block_kinds))
+        )
+        .unwrap_err()
+        .exit_code,
         65
     );
 
@@ -1467,36 +1818,68 @@ fn kv_page_augkvpg1_rope_stitch_and_memory_trie_speculative() {
     // Fresh / reset / short / non-finite / mismatched-prefix Mamba2State all fail closed rc=65 without mutating st
     let fresh_states = mdl.new_state().mamba_states;
     assert_eq!(
-        attach_hybrid_prefix_atomic(&mdl.cfg, &mdl.block_kinds, &mut st, &real_page, &fresh_states, 0, 0)
-            .unwrap_err()
-            .exit_code,
+        attach_hybrid_prefix_atomic(
+            &mdl.cfg,
+            &mdl.block_kinds,
+            &mut st,
+            &real_page,
+            &fresh_states,
+            0,
+            0
+        )
+        .unwrap_err()
+        .exit_code,
         65
     );
     assert_eq!(st.pos, 0);
     let mut reset_states = m_states.clone();
     reset_states[0].as_mut().unwrap().ssm_state.fill(0.0);
     assert_eq!(
-        attach_hybrid_prefix_atomic(&mdl.cfg, &mdl.block_kinds, &mut st, &real_page, &reset_states, 0, 0)
-            .unwrap_err()
-            .exit_code,
+        attach_hybrid_prefix_atomic(
+            &mdl.cfg,
+            &mdl.block_kinds,
+            &mut st,
+            &real_page,
+            &reset_states,
+            0,
+            0
+        )
+        .unwrap_err()
+        .exit_code,
         65
     );
     assert_eq!(st.pos, 0);
     let mut bad_short = m_states.clone();
     bad_short[0].as_mut().unwrap().ssm_state.pop();
     assert_eq!(
-        attach_hybrid_prefix_atomic(&mdl.cfg, &mdl.block_kinds, &mut st, &real_page, &bad_short, 0, 0)
-            .unwrap_err()
-            .exit_code,
+        attach_hybrid_prefix_atomic(
+            &mdl.cfg,
+            &mdl.block_kinds,
+            &mut st,
+            &real_page,
+            &bad_short,
+            0,
+            0
+        )
+        .unwrap_err()
+        .exit_code,
         65
     );
     assert_eq!(st.pos, 0);
     let mut bad_nan = m_states.clone();
     bad_nan[0].as_mut().unwrap().ssm_state[0] = f32::NAN;
     assert_eq!(
-        attach_hybrid_prefix_atomic(&mdl.cfg, &mdl.block_kinds, &mut st, &real_page, &bad_nan, 0, 0)
-            .unwrap_err()
-            .exit_code,
+        attach_hybrid_prefix_atomic(
+            &mdl.cfg,
+            &mdl.block_kinds,
+            &mut st,
+            &real_page,
+            &bad_nan,
+            0,
+            0
+        )
+        .unwrap_err()
+        .exit_code,
         65
     );
     assert_eq!(st.pos, 0);
@@ -1505,14 +1888,31 @@ fn kv_page_augkvpg1_rope_stitch_and_memory_trie_speculative() {
         mdl.forward_token(id, &mut other_st, 1, false).unwrap();
     }
     assert_eq!(
-        attach_hybrid_prefix_atomic(&mdl.cfg, &mdl.block_kinds, &mut st, &real_page, &other_st.mamba_states, 0, 0)
-            .unwrap_err()
-            .exit_code,
+        attach_hybrid_prefix_atomic(
+            &mdl.cfg,
+            &mdl.block_kinds,
+            &mut st,
+            &real_page,
+            &other_st.mamba_states,
+            0,
+            0
+        )
+        .unwrap_err()
+        .exit_code,
         65
     );
     assert_eq!(st.pos, 0);
 
-    attach_hybrid_prefix_atomic(&mdl.cfg, &mdl.block_kinds, &mut st, &real_page, &m_states, 0, 0).unwrap();
+    attach_hybrid_prefix_atomic(
+        &mdl.cfg,
+        &mdl.block_kinds,
+        &mut st,
+        &real_page,
+        &m_states,
+        0,
+        0,
+    )
+    .unwrap();
     assert_eq!(st.pos, 2);
     assert_eq!(st.kv_caches[1].as_ref().unwrap().k_cache.len(), elems);
     let expected_logits = mdl.forward_token(2, &mut prefix_st, 1, false).unwrap();
@@ -1534,7 +1934,6 @@ fn kv_page_augkvpg1_rope_stitch_and_memory_trie_speculative() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
-
 
 #[test]
 fn multiturn_preflight_rejects_lost_history() {
@@ -1616,7 +2015,7 @@ fn multiturn_http_json_and_sse() {
         .unwrap();
     let mut daemon = Daemon(
         Command::new(env!("CARGO_BIN_EXE_augur-nemotron-moe"))
-            .env("AUG_READONLY_GATE", "0")
+            .env("AUGUR_READ_ONLY", "0")
             .args([
                 "serve",
                 "--http-bind",
@@ -1710,3 +2109,6 @@ fn multiturn_http_json_and_sse() {
 }
 
 const LOOPBACK_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(127, 0, 0, 1);
+
+#[path = "../../tests/socket_dir.rs"]
+mod socket_dir;

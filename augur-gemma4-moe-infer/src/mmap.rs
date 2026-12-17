@@ -1,17 +1,15 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-dependency cross-platform read-only file mapping RAII wrapper (`mmap`/`madvise` on Unix,
 //! `CreateFileMappingW`/`MapViewOfFile`/`PrefetchVirtualMemory` on Windows).
 
 use crate::security::{open_regular_nofollow, verified_file_nlink};
 use crate::{InferError, Result};
-use std::ffi::c_void;
 #[cfg(unix)]
 use std::ffi::c_long;
+use std::ffi::c_void;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 #[cfg(unix)]
@@ -75,7 +73,14 @@ struct Timespec {
 
 #[cfg(unix)]
 extern "C" {
-    fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, offset: COffT) -> *mut c_void;
+    fn mmap(
+        addr: *mut c_void,
+        len: usize,
+        prot: i32,
+        flags: i32,
+        fd: i32,
+        offset: COffT,
+    ) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> i32;
     fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
     fn clock_gettime(clk_id: i32, tp: *mut Timespec) -> i32;
@@ -189,7 +194,10 @@ mod win_mmap {
         ) -> i32;
     }
 
-    pub fn query_handle_info(file: &std::fs::File, path: &Path) -> Result<(FileStatFingerprint, u64)> {
+    pub fn query_handle_info(
+        file: &std::fs::File,
+        path: &Path,
+    ) -> Result<(FileStatFingerprint, u64)> {
         let mut info = ByHandleFileInformation::default();
         let rc = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
         if rc == 0 {
@@ -208,7 +216,10 @@ mod win_mmap {
         if nlink != 1 {
             return Err(InferError::policy(
                 "mmap_nonregular_or_hardlink",
-                format!("{}: packed file must be regular with nlink == 1", path.display()),
+                format!(
+                    "{}: packed file must be regular with nlink == 1",
+                    path.display()
+                ),
             ));
         }
         let (mtime_sec, mtime_nsec) = filetime_to_unix_sec_nsec(
@@ -266,7 +277,10 @@ pub fn current_coarse_realtime() -> Option<(i64, i64)> {
         let mut ft = win_mmap::WinFileTime::default();
         // SAFETY: `ft` points to valid writable stack memory.
         unsafe { win_mmap::GetSystemTimeAsFileTime(&mut ft) };
-        Some(filetime_to_unix_sec_nsec(ft.dw_low_date_time, ft.dw_high_date_time))
+        Some(filetime_to_unix_sec_nsec(
+            ft.dw_low_date_time,
+            ft.dw_high_date_time,
+        ))
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -293,7 +307,10 @@ pub fn stat_regular_nofollow(path: &Path) -> Result<FileStatFingerprint> {
     }
     #[cfg(not(any(unix, windows)))]
     {
-        Err(InferError::policy("mmap_unsupported", "unsupported platform"))
+        Err(InferError::policy(
+            "mmap_unsupported",
+            "unsupported platform",
+        ))
     }
 }
 
@@ -337,13 +354,16 @@ impl MmapFile {
         let file = open_regular_nofollow(path)?;
         #[cfg(unix)]
         {
-            let pre_meta = file
-                .metadata()
-                .map_err(|e| InferError::policy("mmap_stat_failed", format!("{}: {e}", path.display())))?;
+            let pre_meta = file.metadata().map_err(|e| {
+                InferError::policy("mmap_stat_failed", format!("{}: {e}", path.display()))
+            })?;
             if !pre_meta.is_file() || verified_file_nlink(Some(&file), &pre_meta, path).is_err() {
                 return Err(InferError::policy(
                     "mmap_nonregular_or_hardlink",
-                    format!("{}: packed file must be regular with nlink == 1", path.display()),
+                    format!(
+                        "{}: packed file must be regular with nlink == 1",
+                        path.display()
+                    ),
                 ));
             }
             let fingerprint = fingerprint_from_meta(&pre_meta);
@@ -357,11 +377,24 @@ impl MmapFile {
                 });
             }
             // SAFETY: `file` is an open regular file descriptor; `len > 0`; `offset = 0`.
-            let mapped = unsafe { mmap(ptr::null_mut(), len, PROT_READ, MAP_SHARED, file.as_raw_fd(), 0) };
+            let mapped = unsafe {
+                mmap(
+                    ptr::null_mut(),
+                    len,
+                    PROT_READ,
+                    MAP_SHARED,
+                    file.as_raw_fd(),
+                    0,
+                )
+            };
             if mapped == usize::MAX as *mut c_void {
                 return Err(InferError::policy(
                     "mmap_failed",
-                    format!("mmap failed on {}: {}", path.display(), std::io::Error::last_os_error()),
+                    format!(
+                        "mmap failed on {}: {}",
+                        path.display(),
+                        std::io::Error::last_os_error()
+                    ),
                 ));
             }
             let post_meta = file.metadata().map_err(|e| {
@@ -392,9 +425,9 @@ impl MmapFile {
         }
         #[cfg(windows)]
         {
-            let pre_meta = file
-                .metadata()
-                .map_err(|e| InferError::policy("mmap_stat_failed", format!("{}: {e}", path.display())))?;
+            let pre_meta = file.metadata().map_err(|e| {
+                InferError::policy("mmap_stat_failed", format!("{}: {e}", path.display()))
+            })?;
             let (fingerprint, _) = win_mmap::query_handle_info(&file, path)?;
             let len = usize::try_from(fingerprint.size)
                 .map_err(|_| InferError::policy("mmap_len_overflow", "file exceeds usize"))?;
@@ -431,9 +464,8 @@ impl MmapFile {
                     ),
                 ));
             }
-            let view = unsafe {
-                win_mmap::MapViewOfFile(h_map, win_mmap::FILE_MAP_READ, 0, 0, len)
-            };
+            let view =
+                unsafe { win_mmap::MapViewOfFile(h_map, win_mmap::FILE_MAP_READ, 0, 0, len) };
             if view.is_null() {
                 let os_err = std::io::Error::last_os_error();
                 unsafe {
@@ -447,10 +479,8 @@ impl MmapFile {
             unsafe {
                 let _ = win_mmap::CloseHandle(h_map);
             }
-            let post_info = win_mmap::query_handle_info(&file, path).inspect_err(|_| {
-                unsafe {
-                    let _ = win_mmap::UnmapViewOfFile(view);
-                }
+            let post_info = win_mmap::query_handle_info(&file, path).inspect_err(|_| unsafe {
+                let _ = win_mmap::UnmapViewOfFile(view);
             })?;
             if post_info.0 != fingerprint {
                 unsafe {
@@ -470,7 +500,10 @@ impl MmapFile {
         #[cfg(not(any(unix, windows)))]
         {
             let _ = file;
-            Err(InferError::policy("mmap_unsupported", "unsupported platform"))
+            Err(InferError::policy(
+                "mmap_unsupported",
+                "unsupported platform",
+            ))
         }
     }
 
@@ -583,10 +616,7 @@ mod tests {
             (-1, 500)
         );
 
-        assert_eq!(
-            resolve_win_change_time_sec_nsec(true, t1 as i64),
-            (1, 500)
-        );
+        assert_eq!(resolve_win_change_time_sec_nsec(true, t1 as i64), (1, 500));
         assert_eq!(
             resolve_win_change_time_sec_nsec(false, t1 as i64),
             (i64::MAX, 999_999_999)

@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Liquid weight kernels (`base_groups` int4/2-bit + `1.58-bit T-MAC` + `rank-N SVD LoRA`)
 //! and `O(top_k)` mmap-streaming `MoeBundle` reader for `augur-pack-builder` `moe-3d` packs.
@@ -111,25 +109,47 @@ pub fn parse_proj_spec_rebased(
     let bg_m = bg_row
         .get("matrices")
         .and_then(|m| m.get(bg_name))
-        .ok_or_else(|| InferError::new("missing_bg_proj", format!("missing base_groups.{bg_name}")))?;
+        .ok_or_else(|| {
+            InferError::new("missing_bg_proj", format!("missing base_groups.{bg_name}"))
+        })?;
 
     let tc_mats = obj_get_hashed(bl_row, TRACK_C_TMAC_HASH.0, TRACK_C_TMAC_HASH.1)
         .or_else(|| obj_get_hashed(bl_row, TRACK_C_FALLBACK_HASH.0, TRACK_C_FALLBACK_HASH.1))
         .and_then(|t| t.get("matrices"))
-        .ok_or_else(|| InferError::new("missing_quant_table", "invalid adapter field: missing primary matrices"))?;
+        .ok_or_else(|| {
+            InferError::new(
+                "missing_quant_table",
+                "invalid adapter field: missing primary matrices",
+            )
+        })?;
     let tc_m = tc_mats
         .get(short_name)
         .or_else(|| tc_mats.get(bg_name))
-        .ok_or_else(|| InferError::new("missing_quant_proj", format!("invalid adapter field: missing primary projection {short_name}")))?;
+        .ok_or_else(|| {
+            InferError::new(
+                "missing_quant_proj",
+                format!("invalid adapter field: missing primary projection {short_name}"),
+            )
+        })?;
 
     let ta_mats = obj_get_hashed(bl_row, TRACK_A_LORA_HASH.0, TRACK_A_LORA_HASH.1)
         .or_else(|| obj_get_hashed(bl_row, TRACK_A_FALLBACK_HASH.0, TRACK_A_FALLBACK_HASH.1))
         .and_then(|t| t.get("matrices"))
-        .ok_or_else(|| InferError::new("missing_adapter_table", "invalid adapter field: missing secondary matrices"))?;
+        .ok_or_else(|| {
+            InferError::new(
+                "missing_adapter_table",
+                "invalid adapter field: missing secondary matrices",
+            )
+        })?;
     let ta_m = ta_mats
         .get(short_name)
         .or_else(|| ta_mats.get(bg_name))
-        .ok_or_else(|| InferError::new("missing_adapter_proj", format!("invalid adapter field: missing secondary projection {short_name}")))?;
+        .ok_or_else(|| {
+            InferError::new(
+                "missing_adapter_proj",
+                format!("invalid adapter field: missing secondary projection {short_name}"),
+            )
+        })?;
 
     let rows = bg_m.get("rows").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
     let cols = bg_m.get("cols").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
@@ -158,7 +178,10 @@ pub fn parse_proj_spec_rebased(
     if n_groups != cols.div_ceil(group_size) {
         return Err(InferError::new(
             "invalid_n_groups",
-            format!("{bg_name}: n_groups {n_groups} != {}", cols.div_ceil(group_size)),
+            format!(
+                "{bg_name}: n_groups {n_groups} != {}",
+                cols.div_ceil(group_size)
+            ),
         ));
     }
 
@@ -166,28 +189,42 @@ pub fn parse_proj_spec_rebased(
         .get("packed_offset")
         .and_then(|v| v.as_u64())
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| InferError::policy("bad_base_offset", format!("{bg_name}: bad packed_offset")))?;
+        .ok_or_else(|| {
+            InferError::policy("bad_base_offset", format!("{bg_name}: bad packed_offset"))
+        })?;
     let packed_bytes = bg_m
         .get("packed_bytes")
         .and_then(|v| v.as_u64())
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| InferError::policy("bad_base_bytes", format!("{bg_name}: bad packed_bytes")))?;
+        .ok_or_else(|| {
+            InferError::policy("bad_base_bytes", format!("{bg_name}: bad packed_bytes"))
+        })?;
     let raw_scales_off = bg_m
         .get("scales_offset")
         .and_then(|v| v.as_u64())
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| InferError::policy("bad_base_offset", format!("{bg_name}: bad scales_offset")))?;
+        .ok_or_else(|| {
+            InferError::policy("bad_base_offset", format!("{bg_name}: bad scales_offset"))
+        })?;
     let scales_bytes = bg_m
         .get("scales_bytes")
         .and_then(|v| v.as_u64())
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| InferError::policy("bad_base_bytes", format!("{bg_name}: bad scales_bytes")))?;
+        .ok_or_else(|| {
+            InferError::policy("bad_base_bytes", format!("{bg_name}: bad scales_bytes"))
+        })?;
 
     let packed_offset = raw_packed_off.checked_sub(base_rebase_off).ok_or_else(|| {
-        InferError::policy("base_offset_underflow", format!("{bg_name}: packed_offset < rebase"))
+        InferError::policy(
+            "base_offset_underflow",
+            format!("{bg_name}: packed_offset < rebase"),
+        )
     })?;
     let scales_offset = raw_scales_off.checked_sub(base_rebase_off).ok_or_else(|| {
-        InferError::policy("base_offset_underflow", format!("{bg_name}: scales_offset < rebase"))
+        InferError::policy(
+            "base_offset_underflow",
+            format!("{bg_name}: scales_offset < rebase"),
+        )
     })?;
 
     let cols_padded = n_groups
@@ -228,7 +265,12 @@ pub fn parse_proj_spec_rebased(
     let p_sha = bg_m
         .get("packed_sha256")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| InferError::policy("missing_base_packed_sha256", format!("{bg_name}: missing packed_sha256")))?;
+        .ok_or_else(|| {
+            InferError::policy(
+                "missing_base_packed_sha256",
+                format!("{bg_name}: missing packed_sha256"),
+            )
+        })?;
     if sha256_bytes(p_slice) != p_sha {
         return Err(InferError::policy(
             "base_packed_sha256_mismatch",
@@ -238,7 +280,12 @@ pub fn parse_proj_spec_rebased(
     let s_sha = bg_m
         .get("scales_sha256")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| InferError::policy("missing_base_scales_sha256", format!("{bg_name}: missing scales_sha256")))?;
+        .ok_or_else(|| {
+            InferError::policy(
+                "missing_base_scales_sha256",
+                format!("{bg_name}: missing scales_sha256"),
+            )
+        })?;
     if sha256_bytes(s_slice) != s_sha {
         return Err(InferError::policy(
             "base_scales_sha256_mismatch",
@@ -249,12 +296,20 @@ pub fn parse_proj_spec_rebased(
     let rs_arr = tc_m
         .get("row_scales")
         .and_then(|v| v.as_arr())
-        .ok_or_else(|| InferError::new("missing_row_scales", format!("{short_name}: missing row_scales")))?;
+        .ok_or_else(|| {
+            InferError::new(
+                "missing_row_scales",
+                format!("{short_name}: missing row_scales"),
+            )
+        })?;
     let mut tmac_row_scales = Vec::with_capacity(rs_arr.len());
     for item in rs_arr {
-        let f = item
-            .as_f64()
-            .ok_or_else(|| InferError::policy("bad_row_scale", format!("{short_name}: non-numeric row_scale")))?;
+        let f = item.as_f64().ok_or_else(|| {
+            InferError::policy(
+                "bad_row_scale",
+                format!("{short_name}: non-numeric row_scale"),
+            )
+        })?;
         if !f.is_finite() {
             return Err(InferError::policy(
                 "non_finite_row_scale",
@@ -264,22 +319,32 @@ pub fn parse_proj_spec_rebased(
         tmac_row_scales.push(f as f32);
     }
     if tmac_row_scales.len() != rows {
-        return Err(InferError::new("quant_scale_len", format!("{short_name}: row_scales len != rows")));
+        return Err(InferError::new(
+            "quant_scale_len",
+            format!("{short_name}: row_scales len != rows"),
+        ));
     }
 
     let raw_tc_off = tc_m
         .get("pack_offset")
         .and_then(|v| v.as_u64())
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| InferError::policy("bad_quant_offset", format!("{short_name}: bad pack_offset")))?;
+        .ok_or_else(|| {
+            InferError::policy("bad_quant_offset", format!("{short_name}: bad pack_offset"))
+        })?;
     let tmac_pack_offset = raw_tc_off.checked_sub(blocks_rebase_off).ok_or_else(|| {
-        InferError::policy("quant_offset_underflow", format!("{short_name}: pack_offset < rebase"))
+        InferError::policy(
+            "quant_offset_underflow",
+            format!("{short_name}: pack_offset < rebase"),
+        )
     })?;
     let tmac_pack_bytes = tc_m
         .get("pack_bytes")
         .and_then(|v| v.as_u64())
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| InferError::policy("bad_quant_bytes", format!("{short_name}: bad pack_bytes")))?;
+        .ok_or_else(|| {
+            InferError::policy("bad_quant_bytes", format!("{short_name}: bad pack_bytes"))
+        })?;
     let exp_tmac_bytes = rows
         .checked_mul(cols.div_ceil(4))
         .ok_or_else(|| InferError::new("proj_dim_overflow", "packed_block_bytes overflow"))?;
@@ -292,12 +357,19 @@ pub fn parse_proj_spec_rebased(
     let tc_end = tmac_pack_offset
         .checked_add(tmac_pack_bytes)
         .filter(|&e| e <= blocks_slice.len())
-        .ok_or_else(|| InferError::policy("quant_slice_oob", format!("{short_name}: packed slice oob")))?;
+        .ok_or_else(|| {
+            InferError::policy("quant_slice_oob", format!("{short_name}: packed slice oob"))
+        })?;
     let tc_slice = &blocks_slice[tmac_pack_offset..tc_end];
     let tc_sha = tc_m
         .get("packed_sha256")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| InferError::policy("missing_quant_sha256", format!("{short_name}: missing packed_sha256")))?;
+        .ok_or_else(|| {
+            InferError::policy(
+                "missing_quant_sha256",
+                format!("{short_name}: missing packed_sha256"),
+            )
+        })?;
     if sha256_bytes(tc_slice) != tc_sha {
         return Err(InferError::policy(
             "quant_sha256_mismatch",
@@ -308,11 +380,15 @@ pub fn parse_proj_spec_rebased(
     let a_shape = ta_m
         .get("a_shape")
         .and_then(|v| v.as_arr())
-        .ok_or_else(|| InferError::new("missing_a_shape", format!("{short_name}: missing a_shape")))?;
+        .ok_or_else(|| {
+            InferError::new("missing_a_shape", format!("{short_name}: missing a_shape"))
+        })?;
     let b_shape = ta_m
         .get("b_shape")
         .and_then(|v| v.as_arr())
-        .ok_or_else(|| InferError::new("missing_b_shape", format!("{short_name}: missing b_shape")))?;
+        .ok_or_else(|| {
+            InferError::new("missing_b_shape", format!("{short_name}: missing b_shape"))
+        })?;
     if a_shape.len() != 2 || b_shape.len() != 2 {
         return Err(InferError::policy(
             "bad_factor_shape",
@@ -333,34 +409,51 @@ pub fn parse_proj_spec_rebased(
     let lora_a_scale = ta_m.get("a_scale").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     let lora_b_scale = ta_m.get("b_scale").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     if !lora_a_scale.is_finite() || !lora_b_scale.is_finite() {
-        return Err(InferError::policy("non_finite_factor_scale", format!("{short_name}: non-finite factor scale")));
+        return Err(InferError::policy(
+            "non_finite_factor_scale",
+            format!("{short_name}: non-finite factor scale"),
+        ));
     }
     let raw_a_off = ta_m
         .get("a_offset")
         .and_then(|v| v.as_u64())
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| InferError::policy("bad_factor_offset", format!("{short_name}: bad a_offset")))?;
+        .ok_or_else(|| {
+            InferError::policy("bad_factor_offset", format!("{short_name}: bad a_offset"))
+        })?;
     let lora_a_bytes = ta_m
         .get("a_bytes")
         .and_then(|v| v.as_u64())
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| InferError::policy("bad_factor_bytes", format!("{short_name}: bad a_bytes")))?;
+        .ok_or_else(|| {
+            InferError::policy("bad_factor_bytes", format!("{short_name}: bad a_bytes"))
+        })?;
     let raw_b_off = ta_m
         .get("b_offset")
         .and_then(|v| v.as_u64())
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| InferError::policy("bad_factor_offset", format!("{short_name}: bad b_offset")))?;
+        .ok_or_else(|| {
+            InferError::policy("bad_factor_offset", format!("{short_name}: bad b_offset"))
+        })?;
     let lora_b_bytes = ta_m
         .get("b_bytes")
         .and_then(|v| v.as_u64())
         .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| InferError::policy("bad_factor_bytes", format!("{short_name}: bad b_bytes")))?;
+        .ok_or_else(|| {
+            InferError::policy("bad_factor_bytes", format!("{short_name}: bad b_bytes"))
+        })?;
 
     let lora_a_offset = raw_a_off.checked_sub(blocks_rebase_off).ok_or_else(|| {
-        InferError::policy("factor_offset_underflow", format!("{short_name}: a_offset < rebase"))
+        InferError::policy(
+            "factor_offset_underflow",
+            format!("{short_name}: a_offset < rebase"),
+        )
     })?;
     let lora_b_offset = raw_b_off.checked_sub(blocks_rebase_off).ok_or_else(|| {
-        InferError::policy("factor_offset_underflow", format!("{short_name}: b_offset < rebase"))
+        InferError::policy(
+            "factor_offset_underflow",
+            format!("{short_name}: b_offset < rebase"),
+        )
     })?;
 
     let exp_a_bytes = lora_rank
@@ -378,18 +471,27 @@ pub fn parse_proj_spec_rebased(
     let a_end = lora_a_offset
         .checked_add(lora_a_bytes)
         .filter(|&e| e <= blocks_slice.len())
-        .ok_or_else(|| InferError::policy("factor_slice_oob", format!("{short_name}: factor A oob")))?;
+        .ok_or_else(|| {
+            InferError::policy("factor_slice_oob", format!("{short_name}: factor A oob"))
+        })?;
     let b_end = lora_b_offset
         .checked_add(lora_b_bytes)
         .filter(|&e| e <= blocks_slice.len())
-        .ok_or_else(|| InferError::policy("factor_slice_oob", format!("{short_name}: factor B oob")))?;
+        .ok_or_else(|| {
+            InferError::policy("factor_slice_oob", format!("{short_name}: factor B oob"))
+        })?;
 
     let a_slice = &blocks_slice[lora_a_offset..a_end];
     let b_slice = &blocks_slice[lora_b_offset..b_end];
     let f_sha = ta_m
         .get("factors_sha256")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| InferError::policy("missing_factor_sha256", format!("{short_name}: missing factors_sha256")))?;
+        .ok_or_else(|| {
+            InferError::policy(
+                "missing_factor_sha256",
+                format!("{short_name}: missing factors_sha256"),
+            )
+        })?;
     let mut combined = Vec::with_capacity(a_slice.len() + b_slice.len());
     combined.extend_from_slice(a_slice);
     combined.extend_from_slice(b_slice);
@@ -446,7 +548,10 @@ fn verify_liquid_provenance_and_block_sha(v: &JsonValue, raw_line: &str) -> Resu
 
     if let Some(b_sha_v) = v.get("block_sha256") {
         let b_sha = b_sha_v.as_str().ok_or_else(|| {
-            InferError::policy("bad_block_sha256", "liquid_blocks row block_sha256 must be a string")
+            InferError::policy(
+                "bad_block_sha256",
+                "liquid_blocks row block_sha256 must be a string",
+            )
         })?;
         let (canon_compact, canon_spaced) =
             canonical_json_without_key_preserving_numbers(raw_line, "block_sha256")?;
@@ -581,7 +686,8 @@ pub fn dot_i8_f32_avx2_checked(w_i8: &[u8], x: &[f32]) -> Option<f64> {
 #[cfg(target_arch = "x86_64")]
 pub fn dot_i8_f32_avx512_checked(w_i8: &[u8], x: &[f32]) -> Option<f64> {
     assert_eq!(w_i8.len(), x.len());
-    if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2") {
+    if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2")
+    {
         Some(unsafe { dot_i8_f32_avx512(w_i8, x) })
     } else {
         None
@@ -617,7 +723,12 @@ pub fn dot_q4_group_scalar(packed_row: &[u8], x: &[f32], c_start: usize, c_end: 
 }
 
 #[inline]
-fn dot_q4_group_scalar_unchecked(packed_row: &[u8], x: &[f32], c_start: usize, c_end: usize) -> f64 {
+fn dot_q4_group_scalar_unchecked(
+    packed_row: &[u8],
+    x: &[f32],
+    c_start: usize,
+    c_end: usize,
+) -> f64 {
     let mut g0 = 0.0f64;
     let mut g1 = 0.0f64;
     let mut g2 = 0.0f64;
@@ -637,7 +748,11 @@ fn dot_q4_group_scalar_unchecked(packed_row: &[u8], x: &[f32], c_start: usize, c
     let mut gsum = (g0 + g1) + (g2 + g3);
     while c < c_end {
         let b = packed_row[c / 2];
-        let code = if (c & 1) == 0 { b & 0x0f } else { (b >> 4) & 0x0f };
+        let code = if (c & 1) == 0 {
+            b & 0x0f
+        } else {
+            (b >> 4) & 0x0f
+        };
         gsum += (code as i32 - 7) as f64 * (x[c] as f64);
         c += 1;
     }
@@ -744,7 +859,12 @@ unsafe fn dot_q4_group_avx512(packed_row: &[u8], x: &[f32], c_start: usize, c_en
 }
 
 #[cfg(target_arch = "x86_64")]
-pub fn dot_q4_group_avx2_checked(packed_row: &[u8], x: &[f32], c_start: usize, c_end: usize) -> Option<f64> {
+pub fn dot_q4_group_avx2_checked(
+    packed_row: &[u8],
+    x: &[f32],
+    c_start: usize,
+    c_end: usize,
+) -> Option<f64> {
     assert!(c_start <= c_end && c_end <= x.len());
     assert!(packed_row.len() >= c_end.div_ceil(2));
     if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
@@ -755,10 +875,16 @@ pub fn dot_q4_group_avx2_checked(packed_row: &[u8], x: &[f32], c_start: usize, c
 }
 
 #[cfg(target_arch = "x86_64")]
-pub fn dot_q4_group_avx512_checked(packed_row: &[u8], x: &[f32], c_start: usize, c_end: usize) -> Option<f64> {
+pub fn dot_q4_group_avx512_checked(
+    packed_row: &[u8],
+    x: &[f32],
+    c_start: usize,
+    c_end: usize,
+) -> Option<f64> {
     assert!(c_start <= c_end && c_end <= x.len());
     assert!(packed_row.len() >= c_end.div_ceil(2));
-    if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2") {
+    if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2")
+    {
         Some(unsafe { dot_q4_group_avx512(packed_row, x, c_start, c_end) })
     } else {
         None
@@ -821,7 +947,11 @@ unsafe fn dot_q4_i8_group_avx512vnni(
     }
     while c < c_end {
         let b = packed_row[c / 2];
-        let code = if (c & 1) == 0 { b & 0x0f } else { (b >> 4) & 0x0f };
+        let code = if (c & 1) == 0 {
+            b & 0x0f
+        } else {
+            (b >> 4) & 0x0f
+        };
         sum += i64::from(code as i32 - 7) * i64::from(x_i8[c]);
         c += 1;
     }
@@ -864,7 +994,8 @@ unsafe fn dot_q4_i8_group_avx2(
                     let hi = _mm_and_si128(_mm_srli_epi16(r0, 4), mask0f_128);
                     let c_0_15 = _mm_unpacklo_epi8(lo, hi);
                     let c_16_31 = _mm_unpackhi_epi8(lo, hi);
-                    let w_u8 = _mm256_inserti128_si256::<1>(_mm256_castsi128_si256(c_0_15), c_16_31);
+                    let w_u8 =
+                        _mm256_inserti128_si256::<1>(_mm256_castsi128_si256(c_0_15), c_16_31);
                     let x_vec = _mm256_loadu_si256(xp.add(cur) as *const __m256i);
                     let p16 = _mm256_maddubs_epi16(w_u8, x_vec);
                     let s16 = _mm256_maddubs_epi16(ones_u8, x_vec);
@@ -885,7 +1016,11 @@ unsafe fn dot_q4_i8_group_avx2(
     }
     while c < c_end {
         let b = packed_row[c / 2];
-        let code = if (c & 1) == 0 { b & 0x0f } else { (b >> 4) & 0x0f };
+        let code = if (c & 1) == 0 {
+            b & 0x0f
+        } else {
+            (b >> 4) & 0x0f
+        };
         sum += i64::from(code as i32 - 7) * i64::from(x_i8[c]);
         c += 1;
     }
@@ -942,14 +1077,20 @@ unsafe fn dot_q4_i8_group_i8mm(
                 options(nostack),
             );
         }
-        let sp = i64::from(acc_p[0]) + i64::from(acc_p[1]) + i64::from(acc_p[2]) + i64::from(acc_p[3]);
-        let sx = i64::from(acc_x[0]) + i64::from(acc_x[1]) + i64::from(acc_x[2]) + i64::from(acc_x[3]);
+        let sp =
+            i64::from(acc_p[0]) + i64::from(acc_p[1]) + i64::from(acc_p[2]) + i64::from(acc_p[3]);
+        let sx =
+            i64::from(acc_x[0]) + i64::from(acc_x[1]) + i64::from(acc_x[2]) + i64::from(acc_x[3]);
         sum += sp - 7 * sx;
         c += 16;
     }
     while c < c_end {
         let b = packed_row[c / 2];
-        let code = if (c & 1) == 0 { b & 0x0f } else { (b >> 4) & 0x0f };
+        let code = if (c & 1) == 0 {
+            b & 0x0f
+        } else {
+            (b >> 4) & 0x0f
+        };
         sum += i64::from(code as i32 - 7) * i64::from(x_i8[c]);
         c += 1;
     }
@@ -957,18 +1098,17 @@ unsafe fn dot_q4_i8_group_i8mm(
 }
 
 /// Scalar `f64`-exact reference for quantized `int8 x int4` group dot product.
-pub fn dot_q4_i8_group_scalar(
-    packed_row: &[u8],
-    x_i8: &[i8],
-    c_start: usize,
-    c_end: usize,
-) -> i64 {
+pub fn dot_q4_i8_group_scalar(packed_row: &[u8], x_i8: &[i8], c_start: usize, c_end: usize) -> i64 {
     assert!(c_start <= c_end && c_end <= x_i8.len());
     assert!(packed_row.len() >= c_end.div_ceil(2));
     let mut sum = 0_i64;
     for (c, &xv) in x_i8.iter().enumerate().take(c_end).skip(c_start) {
         let b = packed_row[c / 2];
-        let code = if (c & 1) == 0 { b & 0x0f } else { (b >> 4) & 0x0f };
+        let code = if (c & 1) == 0 {
+            b & 0x0f
+        } else {
+            (b >> 4) & 0x0f
+        };
         sum += i64::from(code as i32 - 7) * i64::from(xv);
     }
     sum
@@ -1036,7 +1176,9 @@ pub fn active_quant_i8_dot_backend() -> &'static str {
         {
             return "avx512vnni";
         }
-        if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2") {
+        if std::arch::is_x86_feature_detected!("avx512f")
+            && std::arch::is_x86_feature_detected!("avx2")
+        {
             return "avx512f";
         }
         if std::arch::is_x86_feature_detected!("avx2") {
@@ -1114,18 +1256,27 @@ pub fn matvec_q4_i8_base_with_pool(
     threads: usize,
 ) -> Result<Vec<f32>> {
     if rows == 0 || cols == 0 || (group_size != 64 && group_size != 128) || x_i8.len() != cols {
-        return Err(InferError::new("bad_q4_i8_shape", "invalid quantized matvec dimensions"));
+        return Err(InferError::new(
+            "bad_q4_i8_shape",
+            "invalid quantized matvec dimensions",
+        ));
     }
     let n_groups = cols.div_ceil(group_size);
     let row_bytes = cols.div_ceil(2);
     if packed_base.len() < rows.saturating_mul(row_bytes)
         || group_scales_f32.len() < rows.saturating_mul(n_groups)
     {
-        return Err(InferError::new("bad_q4_i8_buf", "quantized matvec buffer too small"));
+        return Err(InferError::new(
+            "bad_q4_i8_buf",
+            "quantized matvec buffer too small",
+        ));
     }
     let mut out = vec![0.0_f32; rows];
     let out_ptr = crate::SyncMutF32Ptr::from_slice(&mut out);
-    let eff = pool.map(|p| p.effective_threads()).unwrap_or(threads).clamp(1, 64);
+    let eff = pool
+        .map(|p| p.effective_threads())
+        .unwrap_or(threads)
+        .clamp(1, 64);
     let chunk_rows = rows.div_ceil(eff * 4).clamp(8, 32);
     crate::parallel_for_row_chunks(rows, chunk_rows, pool, threads, |start, end| {
         // SAFETY: `[start..end)` is disjoint per worker from `parallel_for_row_chunks`.
@@ -1159,14 +1310,20 @@ pub fn matvec_q4_i8_base_scalar(
     x_scale: f64,
 ) -> Result<Vec<f32>> {
     if rows == 0 || cols == 0 || (group_size != 64 && group_size != 128) || x_i8.len() != cols {
-        return Err(InferError::new("bad_q4_i8_shape", "invalid quantized matvec dimensions"));
+        return Err(InferError::new(
+            "bad_q4_i8_shape",
+            "invalid quantized matvec dimensions",
+        ));
     }
     let n_groups = cols.div_ceil(group_size);
     let row_bytes = cols.div_ceil(2);
     if packed_base.len() < rows.saturating_mul(row_bytes)
         || group_scales_f32.len() < rows.saturating_mul(n_groups)
     {
-        return Err(InferError::new("bad_q4_i8_buf", "quantized matvec buffer too small"));
+        return Err(InferError::new(
+            "bad_q4_i8_buf",
+            "quantized matvec buffer too small",
+        ));
     }
     let mut out = vec![0.0_f32; rows];
     for (r, slot) in out.iter_mut().enumerate() {
@@ -1212,7 +1369,12 @@ pub fn dot_q2_group_scalar(packed_row: &[u8], x: &[f32], c_start: usize, c_end: 
 }
 
 #[inline]
-fn dot_q2_group_scalar_unchecked(packed_row: &[u8], x: &[f32], c_start: usize, c_end: usize) -> f64 {
+fn dot_q2_group_scalar_unchecked(
+    packed_row: &[u8],
+    x: &[f32],
+    c_start: usize,
+    c_end: usize,
+) -> f64 {
     let mut g0 = 0.0f64;
     let mut g1 = 0.0f64;
     let mut g2 = 0.0f64;
@@ -1340,7 +1502,12 @@ unsafe fn dot_q2_group_avx512(packed_row: &[u8], x: &[f32], c_start: usize, c_en
 }
 
 #[cfg(target_arch = "x86_64")]
-pub fn dot_q2_group_avx2_checked(packed_row: &[u8], x: &[f32], c_start: usize, c_end: usize) -> Option<f64> {
+pub fn dot_q2_group_avx2_checked(
+    packed_row: &[u8],
+    x: &[f32],
+    c_start: usize,
+    c_end: usize,
+) -> Option<f64> {
     assert!(c_start <= c_end && c_end <= x.len());
     assert!(packed_row.len() >= c_end.div_ceil(4));
     if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
@@ -1351,10 +1518,16 @@ pub fn dot_q2_group_avx2_checked(packed_row: &[u8], x: &[f32], c_start: usize, c
 }
 
 #[cfg(target_arch = "x86_64")]
-pub fn dot_q2_group_avx512_checked(packed_row: &[u8], x: &[f32], c_start: usize, c_end: usize) -> Option<f64> {
+pub fn dot_q2_group_avx512_checked(
+    packed_row: &[u8],
+    x: &[f32],
+    c_start: usize,
+    c_end: usize,
+) -> Option<f64> {
     assert!(c_start <= c_end && c_end <= x.len());
     assert!(packed_row.len() >= c_end.div_ceil(4));
-    if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2") {
+    if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2")
+    {
         Some(unsafe { dot_q2_group_avx512(packed_row, x, c_start, c_end) })
     } else {
         None
@@ -1412,7 +1585,11 @@ fn dot_tmac_row_scalar_range(tmac_row: &[u8], x: &[f32], start_col: usize) -> Re
         }
     }
     let mut acc = (t0 + t1) + (t2 + t3);
-    let tail_start = if (start_col & 3) == 0 { full_bytes * 4 } else { start_col };
+    let tail_start = if (start_col & 3) == 0 {
+        full_bytes * 4
+    } else {
+        start_col
+    };
     for (idx, &xv) in x.iter().enumerate().skip(tail_start) {
         let byte = tmac_row[idx / 4];
         let code = (byte >> (2 * (idx % 4))) & 0x03;
@@ -1541,7 +1718,8 @@ pub fn dot_tmac_row_avx2_checked(tmac_row: &[u8], x: &[f32]) -> Option<Result<f6
 #[cfg(target_arch = "x86_64")]
 pub fn dot_tmac_row_avx512_checked(tmac_row: &[u8], x: &[f32]) -> Option<Result<f64>> {
     assert!(tmac_row.len() >= x.len().div_ceil(4));
-    if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2") {
+    if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2")
+    {
         Some(unsafe { dot_tmac_row_avx512(tmac_row, x) })
     } else {
         None
@@ -1679,7 +1857,7 @@ fn compute_lora_h(
     force_scalar: bool,
 ) -> Vec<f32> {
     let mut h_lora = vec![0.0f32; spec.lora_rank];
-    fill_adapter(spec,blocks_slice,x,force_scalar,&mut h_lora);
+    fill_adapter(spec, blocks_slice, x, force_scalar, &mut h_lora);
     h_lora
 }
 
@@ -1721,7 +1899,8 @@ pub fn matvec_proj_from_slices_scalar(
     let h_lora = compute_lora_h(spec, blocks_slice, x, true);
     let base_packed = &base_slice[spec.packed_offset..spec.packed_offset + spec.packed_bytes];
     let base_scales = &base_slice[spec.scales_offset..spec.scales_offset + spec.scales_bytes];
-    let tmac_packed = &blocks_slice[spec.tmac_pack_offset..spec.tmac_pack_offset + spec.tmac_pack_bytes];
+    let tmac_packed =
+        &blocks_slice[spec.tmac_pack_offset..spec.tmac_pack_offset + spec.tmac_pack_bytes];
     let b_bytes = &blocks_slice[spec.lora_b_offset..spec.lora_b_offset + spec.lora_b_bytes];
     let bg_row_bytes = bg_row_bytes_for(spec)?;
     let tmac_row_bytes = spec.cols.div_ceil(4);
@@ -2189,7 +2368,11 @@ pub fn matvec_proj_batch_from_slices_with_pool(
         if x.len() != spec.cols {
             return Err(InferError::new(
                 "liquid_matvec_dim",
-                format!("batch[{bi}] expected x.len() == {}, got {}", spec.cols, x.len()),
+                format!(
+                    "batch[{bi}] expected x.len() == {}, got {}",
+                    spec.cols,
+                    x.len()
+                ),
             ));
         }
     }
@@ -2199,7 +2382,8 @@ pub fn matvec_proj_batch_from_slices_with_pool(
         .collect();
     let base_packed = &base_slice[spec.packed_offset..spec.packed_offset + spec.packed_bytes];
     let base_scales = &base_slice[spec.scales_offset..spec.scales_offset + spec.scales_bytes];
-    let tmac_packed = &blocks_slice[spec.tmac_pack_offset..spec.tmac_pack_offset + spec.tmac_pack_bytes];
+    let tmac_packed =
+        &blocks_slice[spec.tmac_pack_offset..spec.tmac_pack_offset + spec.tmac_pack_bytes];
     let b_bytes = &blocks_slice[spec.lora_b_offset..spec.lora_b_offset + spec.lora_b_bytes];
     let bg_row_bytes = bg_row_bytes_for(spec)?;
     let tmac_row_bytes = spec.cols.div_ceil(4);
@@ -2209,7 +2393,10 @@ pub fn matvec_proj_batch_from_slices_with_pool(
         .iter_mut()
         .map(|o| crate::SyncMutF32Ptr::from_slice(o))
         .collect();
-    let eff = pool.map(|p| p.effective_threads()).unwrap_or(threads).clamp(1, 64);
+    let eff = pool
+        .map(|p| p.effective_threads())
+        .unwrap_or(threads)
+        .clamp(1, 64);
     let chunk_rows = spec.rows.div_ceil(eff * 4).clamp(16, 64);
     crate::parallel_for_row_chunks(spec.rows, chunk_rows, pool, threads, |start, end| {
         for r in start..end {
@@ -2255,7 +2442,8 @@ pub fn dequantize_proj_from_slices(
 ) -> Result<Vec<f32>> {
     let base_packed = &base_slice[spec.packed_offset..spec.packed_offset + spec.packed_bytes];
     let base_scales = &base_slice[spec.scales_offset..spec.scales_offset + spec.scales_bytes];
-    let tmac_packed = &blocks_slice[spec.tmac_pack_offset..spec.tmac_pack_offset + spec.tmac_pack_bytes];
+    let tmac_packed =
+        &blocks_slice[spec.tmac_pack_offset..spec.tmac_pack_offset + spec.tmac_pack_bytes];
     let a_bytes = &blocks_slice[spec.lora_a_offset..spec.lora_a_offset + spec.lora_a_bytes];
     let b_bytes = &blocks_slice[spec.lora_b_offset..spec.lora_b_offset + spec.lora_b_bytes];
 
@@ -2272,7 +2460,11 @@ pub fn dequantize_proj_from_slices(
                 let g = c / spec.group_size;
                 let s = f32::from_le_bytes(rs_bytes[g * 4..g * 4 + 4].try_into().unwrap());
                 let b = rp[c / 2];
-                let code = if (c & 1) == 0 { b & 0x0f } else { (b >> 4) & 0x0f };
+                let code = if (c & 1) == 0 {
+                    b & 0x0f
+                } else {
+                    (b >> 4) & 0x0f
+                };
                 *slot = (code as f32 - 7.0) * s;
             }
         } else if spec.base_bits == 2 {
@@ -2284,7 +2476,11 @@ pub fn dequantize_proj_from_slices(
                 let b = rp[c / 4];
                 let k = c % 4;
                 let code = (b >> (2 * k)) & 0x03;
-                *slot = if s > 0.0 { (code as f32 - 1.5) * s } else { 0.0 };
+                *slot = if s > 0.0 {
+                    (code as f32 - 1.5) * s
+                } else {
+                    0.0
+                };
             }
         }
 
@@ -2294,7 +2490,10 @@ pub fn dequantize_proj_from_slices(
             let byte = tp[c / 4];
             let code = (byte >> (2 * (c % 4))) & 0x03;
             if code == 3 {
-                return Err(InferError::new("invalid_quant_code", "invalid quantized weight code"));
+                return Err(InferError::new(
+                    "invalid_quant_code",
+                    "invalid quantized weight code",
+                ));
             }
             let trit = code as i32 - 1;
             *slot += (trit as f32) * t_scale;
@@ -2326,7 +2525,15 @@ pub fn run_liquid_mlp_from_slices(
     activation: HiddenActivation,
     threads: usize,
 ) -> Result<Vec<f32>> {
-    run_liquid_mlp_from_slices_with_pool(spec, base_slice, blocks_slice, x, activation, None, threads)
+    run_liquid_mlp_from_slices_with_pool(
+        spec,
+        base_slice,
+        blocks_slice,
+        x,
+        activation,
+        None,
+        threads,
+    )
 }
 
 /// Run SwiGLU / GeGLU liquid MLP `down(act(gate(x)) * up(x))` reusing a persistent `WorkerPool`.
@@ -2454,8 +2661,11 @@ impl DenseLiquidBundle {
         verify_sha256sums_dir(&clean, &required)?;
 
         if has_manifest {
-            let m_raw = String::from_utf8(read_regular_nofollow_capped(&manifest_path, 4 * 1024 * 1024)?)
-                .map_err(|_| InferError::policy("manifest_utf8", "shard_manifest.json not UTF-8"))?;
+            let m_raw = String::from_utf8(read_regular_nofollow_capped(
+                &manifest_path,
+                4 * 1024 * 1024,
+            )?)
+            .map_err(|_| InferError::policy("manifest_utf8", "shard_manifest.json not UTF-8"))?;
             let m_json = strict_json_parse(&m_raw)?;
             let mid = m_json
                 .get("model_id")
@@ -2463,7 +2673,10 @@ impl DenseLiquidBundle {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
-                    InferError::policy("manifest_missing_model_id", "shard_manifest.json missing model_id")
+                    InferError::policy(
+                        "manifest_missing_model_id",
+                        "shard_manifest.json missing model_id",
+                    )
                 })?;
             validate_model_origin_and_routes("shard_manifest.model_id", mid)?;
             let ls = m_json
@@ -2477,7 +2690,9 @@ impl DenseLiquidBundle {
             if ls != 0 || le != num_hidden_layers as u64 {
                 return Err(InferError::policy(
                     "manifest_layer_range_mismatch",
-                    format!("dense shard_manifest layer range {ls}..{le} != 0..{num_hidden_layers}"),
+                    format!(
+                        "dense shard_manifest layer range {ls}..{le} != 0..{num_hidden_layers}"
+                    ),
                 ));
             }
         }
@@ -2499,7 +2714,10 @@ impl DenseLiquidBundle {
         for line in base_jsonl.lines().filter(|l| !l.trim().is_empty()) {
             let v = strict_json_parse(line)?;
             if v.get("schema_version").and_then(|x| x.as_str()) != Some(SCHEMA_LIQUID_BASE_GROUPS) {
-                return Err(InferError::new("bad_base_schema", "bad liquid_base_groups schema_version"));
+                return Err(InferError::new(
+                    "bad_base_schema",
+                    "bad liquid_base_groups schema_version",
+                ));
             }
             let l_idx = v
                 .get("layer_index")
@@ -2518,7 +2736,10 @@ impl DenseLiquidBundle {
         for line in blocks_jsonl.lines().filter(|l| !l.trim().is_empty()) {
             let v = strict_json_parse(line)?;
             if v.get("schema_version").and_then(|x| x.as_str()) != Some(SCHEMA_LIQUID_BLOCK) {
-                return Err(InferError::new("bad_block_schema", "bad liquid_blocks schema_version"));
+                return Err(InferError::new(
+                    "bad_block_schema",
+                    "bad liquid_blocks schema_version",
+                ));
             }
             if let Some(mid) = v.get("model_id").and_then(|x| x.as_str()) {
                 validate_model_origin_and_routes("liquid_blocks.model_id", mid)?;
@@ -2540,33 +2761,50 @@ impl DenseLiquidBundle {
         let base_slice = base_mmap.as_slice();
         let blocks_slice = blocks_mmap.as_slice();
         let mut layers = Vec::with_capacity(num_hidden_layers);
-        for (l_idx, &exp_inter) in layer_intermediates.iter().enumerate().take(num_hidden_layers) {
+        for (l_idx, &exp_inter) in layer_intermediates
+            .iter()
+            .enumerate()
+            .take(num_hidden_layers)
+        {
             let bg = base_rows.get(&l_idx).ok_or_else(|| {
-                InferError::new("missing_layer", format!("liquid_base_groups missing layer {l_idx}"))
+                InferError::new(
+                    "missing_layer",
+                    format!("liquid_base_groups missing layer {l_idx}"),
+                )
             })?;
             let bl = block_rows.get(&l_idx).ok_or_else(|| {
-                InferError::new("missing_layer", format!("liquid_blocks missing layer {l_idx}"))
+                InferError::new(
+                    "missing_layer",
+                    format!("liquid_blocks missing layer {l_idx}"),
+                )
             })?;
-            let dims = bl
-                .get("dims")
-                .ok_or_else(|| InferError::new("missing_dims", format!("layer {l_idx}: missing dims")))?;
+            let dims = bl.get("dims").ok_or_else(|| {
+                InferError::new("missing_dims", format!("layer {l_idx}: missing dims"))
+            })?;
             let p_off = dims
                 .get("pack_offset")
                 .and_then(|x| x.as_u64())
-                .ok_or_else(|| InferError::policy("missing_pack_offset", "missing dims.pack_offset"))?
-                as usize;
+                .ok_or_else(|| {
+                    InferError::policy("missing_pack_offset", "missing dims.pack_offset")
+                })? as usize;
             let p_bytes = dims
                 .get("pack_bytes")
                 .and_then(|x| x.as_u64())
-                .ok_or_else(|| InferError::policy("missing_pack_bytes", "missing dims.pack_bytes"))?
-                as usize;
+                .ok_or_else(|| {
+                    InferError::policy("missing_pack_bytes", "missing dims.pack_bytes")
+                })? as usize;
             let p_sha = bl
                 .get("payload_sha256")
                 .and_then(|x| x.as_str())
-                .ok_or_else(|| InferError::policy("missing_payload_sha256", "missing payload_sha256"))?;
+                .ok_or_else(|| {
+                    InferError::policy("missing_payload_sha256", "missing payload_sha256")
+                })?;
             let pay = blocks_mmap.slice(p_off, p_bytes)?;
             if sha256_bytes(pay) != p_sha {
-                return Err(InferError::policy("payload_sha256_mismatch", format!("layer {l_idx}: payload mismatch")));
+                return Err(InferError::policy(
+                    "payload_sha256_mismatch",
+                    format!("layer {l_idx}: payload mismatch"),
+                ));
             }
             layers.push(LiquidLayerSpec {
                 gate_proj: parse_proj_spec_rebased(
@@ -2800,8 +3038,9 @@ where
                         &line_buf[..]
                     };
                     if !trimmed.iter().all(|c| c.is_ascii_whitespace()) {
-                        let line_str = std::str::from_utf8(trimmed)
-                            .map_err(|_| InferError::policy("jsonl_utf8", format!("{rel}: invalid UTF-8")))?;
+                        let line_str = std::str::from_utf8(trimmed).map_err(|_| {
+                            InferError::policy("jsonl_utf8", format!("{rel}: invalid UTF-8"))
+                        })?;
                         on_line(part_idx, line_start_off, trimmed.len(), line_str)?;
                     }
                     line_buf.clear();
@@ -2834,7 +3073,9 @@ where
         if &actual_part_sha != want_part_sha {
             return Err(InferError::policy(
                 "sha256_mismatch",
-                format!("SHA-256 mismatch on {rel}: expected {want_part_sha}, got {actual_part_sha}"),
+                format!(
+                    "SHA-256 mismatch on {rel}: expected {want_part_sha}, got {actual_part_sha}"
+                ),
             ));
         }
     }
@@ -3030,7 +3271,12 @@ impl ExpertPrefetchTable {
         out
     }
 
-    pub fn record_transition(&mut self, src_layer: usize, src_experts: &[usize], dst_experts: &[usize]) {
+    pub fn record_transition(
+        &mut self,
+        src_layer: usize,
+        src_experts: &[usize],
+        dst_experts: &[usize],
+    ) {
         if self.cells.is_empty() || src_layer + 1 >= self.num_hidden_layers {
             return;
         }
@@ -3049,7 +3295,12 @@ impl ExpertPrefetchTable {
         }
     }
 
-    pub fn predict_next(&self, src_layer: usize, src_experts: &[usize], top_n: usize) -> Vec<usize> {
+    pub fn predict_next(
+        &self,
+        src_layer: usize,
+        src_experts: &[usize],
+        top_n: usize,
+    ) -> Vec<usize> {
         if self.cells.is_empty() || top_n == 0 || src_layer + 1 >= self.num_hidden_layers {
             return Vec::new();
         }
@@ -3115,7 +3366,7 @@ impl MoeBundle {
             })
     }
     /// Opens an assembled `augur.cpu-ripper-moe-shard/1` bundle lazily:
-    /// verifies `SHA256SUMS`, `shard_manifest.json`, `#30579` origin/provenance, and parted JSONL
+    /// verifies `SHA256SUMS`, `shard_manifest.json`, origin/provenance, and parted JSONL
     /// metadata indices while opening **zero** `experts/layer_XXXX/expert_XXXX.bin` files upfront.
     pub fn open_verified(
         bundle_dir: &Path,
@@ -3173,19 +3424,18 @@ impl MoeBundle {
                 ),
             ));
         }
-        let max_lru_bytes = expert_cache_mb
-            .checked_mul(1024 * 1024)
-            .ok_or_else(|| {
-                InferError::usage(
-                    "invalid_expert_cache_mb",
-                    format!("--expert-cache-mb {expert_cache_mb} overflows usize byte budget"),
-                )
-            })?;
+        let max_lru_bytes = expert_cache_mb.checked_mul(1024 * 1024).ok_or_else(|| {
+            InferError::usage(
+                "invalid_expert_cache_mb",
+                format!("--expert-cache-mb {expert_cache_mb} overflows usize byte budget"),
+            )
+        })?;
         let clean = validate_dir_nofollow(bundle_dir)?;
         let sums_map = parse_sha256sums_map(&clean)?;
         verify_sha256sums_entries(&clean, &sums_map, &["shard_manifest.json"])?;
 
-        let man_bytes = read_regular_nofollow_capped(&clean.join("shard_manifest.json"), 1024 * 1024)?;
+        let man_bytes =
+            read_regular_nofollow_capped(&clean.join("shard_manifest.json"), 1024 * 1024)?;
         let man_str = std::str::from_utf8(&man_bytes)
             .map_err(|_| InferError::policy("manifest_utf8", "shard_manifest.json not UTF-8"))?;
         let man = strict_json_parse(man_str)?;
@@ -3227,13 +3477,17 @@ impl MoeBundle {
             man.get(k)
                 .and_then(|v| v.as_u64())
                 .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("manifest_bad_field", format!("invalid/missing {k}")))
+                .ok_or_else(|| {
+                    InferError::policy("manifest_bad_field", format!("invalid/missing {k}"))
+                })
         };
         let req_u_hashed = |len: usize, want_hash: u64, label: &str| -> Result<usize> {
             obj_get_hashed(&man, len, want_hash)
                 .and_then(|v| v.as_u64())
                 .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("manifest_bad_field", format!("invalid/missing {label}")))
+                .ok_or_else(|| {
+                    InferError::policy("manifest_bad_field", format!("invalid/missing {label}"))
+                })
         };
         let nhl = req_u("num_hidden_layers")?;
         let ls = req_u("layer_start")?;
@@ -3256,15 +3510,23 @@ impl MoeBundle {
         let total_cells = nhl
             .checked_mul(ne)
             .filter(|&c| c > 0 && c <= MAX_MOE_CELLS)
-            .ok_or_else(|| InferError::policy("moe_grid_too_large", "MoE cell count out of bounds"))?;
+            .ok_or_else(|| {
+                InferError::policy("moe_grid_too_large", "MoE cell count out of bounds")
+            })?;
 
         let group_size = req_u("group_size")?;
         if group_size != 64 && group_size != 128 {
-            return Err(InferError::policy("invalid_group_size", format!("bad group_size {group_size}")));
+            return Err(InferError::policy(
+                "invalid_group_size",
+                format!("bad group_size {group_size}"),
+            ));
         }
         let base_bits_u = req_u("base_bits")?;
         if base_bits_u != 0 && base_bits_u != 2 && base_bits_u != 4 {
-            return Err(InferError::policy("invalid_base_bits", format!("bad base_bits {base_bits_u}")));
+            return Err(InferError::policy(
+                "invalid_base_bits",
+                format!("bad base_bits {base_bits_u}"),
+            ));
         }
         let lora_rank = req_u_hashed(
             ADAPTER_RANK_KEY_HASH.0,
@@ -3275,7 +3537,9 @@ impl MoeBundle {
         let want_moe_sha = man
             .get("moe_experts_sha256")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| InferError::policy("missing_moe_experts_sha", "missing moe_experts_sha256"))?;
+            .ok_or_else(|| {
+                InferError::policy("missing_moe_experts_sha", "missing moe_experts_sha256")
+            })?;
         let parse_opt_part_count = |k: &str| -> Result<usize> {
             match man.get(k) {
                 None | Some(JsonValue::Null) => Ok(1),
@@ -3283,7 +3547,9 @@ impl MoeBundle {
                     .as_u64()
                     .and_then(|n| usize::try_from(n).ok())
                     .filter(|&n| (1..=MAX_INDEX_PARTS).contains(&n))
-                    .ok_or_else(|| InferError::policy("manifest_bad_part_count", format!("invalid {k}"))),
+                    .ok_or_else(|| {
+                        InferError::policy("manifest_bad_part_count", format!("invalid {k}"))
+                    }),
             }
         };
         let base_parts = parse_opt_part_count("base_groups_parts")?;
@@ -3291,124 +3557,148 @@ impl MoeBundle {
         let moe_parts = parse_opt_part_count("moe_experts_parts")?;
 
         let mut grid: Vec<Option<ExpertIndexEntry>> = vec![None; total_cells];
-        let actual_moe_sha = stream_parted_jsonl_lines(&clean, "moe_experts", moe_parts, &sums_map, |_, _, _, line| {
-            let v = strict_json_parse(line)?;
-            if v.get("schema_version").and_then(|x| x.as_str()) != Some(SCHEMA_MOE_EXPERT_PACK) {
-                return Err(InferError::policy("bad_moe_pack_schema", "bad moe_experts schema_version"));
-            }
-            let l = v
-                .get("layer_index")
-                .and_then(|x| x.as_u64())
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("moe_row_invalid", "missing layer_index"))?;
-            let e = v
-                .get("expert_index")
-                .and_then(|x| x.as_u64())
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("moe_row_invalid", "missing expert_index"))?;
-            if l >= nhl || e >= ne {
-                return Err(InferError::policy(
-                    "moe_cell_oob",
-                    format!("cell ({l},{e}) out of bounds {nhl}x{ne}"),
-                ));
-            }
-            let hidden = v.get("hidden").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
-            let moe_inter = v.get("moe_inter").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
-            if hidden != expected_hidden || moe_inter != expected_moe_inter {
-                return Err(InferError::policy(
+        let actual_moe_sha = stream_parted_jsonl_lines(
+            &clean,
+            "moe_experts",
+            moe_parts,
+            &sums_map,
+            |_, _, _, line| {
+                let v = strict_json_parse(line)?;
+                if v.get("schema_version").and_then(|x| x.as_str()) != Some(SCHEMA_MOE_EXPERT_PACK)
+                {
+                    return Err(InferError::policy(
+                        "bad_moe_pack_schema",
+                        "bad moe_experts schema_version",
+                    ));
+                }
+                let l = v
+                    .get("layer_index")
+                    .and_then(|x| x.as_u64())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| InferError::policy("moe_row_invalid", "missing layer_index"))?;
+                let e = v
+                    .get("expert_index")
+                    .and_then(|x| x.as_u64())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| InferError::policy("moe_row_invalid", "missing expert_index"))?;
+                if l >= nhl || e >= ne {
+                    return Err(InferError::policy(
+                        "moe_cell_oob",
+                        format!("cell ({l},{e}) out of bounds {nhl}x{ne}"),
+                    ));
+                }
+                let hidden = v.get("hidden").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+                let moe_inter = v.get("moe_inter").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+                if hidden != expected_hidden || moe_inter != expected_moe_inter {
+                    return Err(InferError::policy(
                     "moe_dims_mismatch",
                     format!("cell ({l},{e}) dims ({hidden}x{moe_inter}) != ({expected_hidden}x{expected_moe_inter})"),
                 ));
-            }
-            let pack_rel = v
-                .get("pack_file")
-                .and_then(|x| x.as_str())
-                .ok_or_else(|| InferError::policy("moe_missing_pack_file", "missing pack_file"))?;
-            let exp_rel = moe_expert_pack_relpath(l, e);
-            if pack_rel != exp_rel {
-                return Err(InferError::policy(
-                    "moe_pack_relpath_mismatch",
-                    format!("unexpected pack_file '{pack_rel}', expected '{exp_rel}'"),
-                ));
-            }
-            let pack_bytes = v
-                .get("pack_bytes")
-                .and_then(|x| x.as_u64())
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("moe_bad_pack_bytes", "invalid pack_bytes"))?;
-            if pack_bytes > MAX_EXPERT_PACK_BYTES {
-                return Err(InferError::policy("moe_pack_too_large", "pack_bytes exceeds limit"));
-            }
-            let base_offset = v
-                .get("base_offset")
-                .and_then(|x| x.as_u64())
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("moe_bad_offset", "invalid base_offset"))?;
-            let base_bytes = v
-                .get("base_bytes")
-                .and_then(|x| x.as_u64())
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("moe_bad_bytes", "invalid base_bytes"))?;
-            let blocks_offset = v
-                .get("blocks_offset")
-                .and_then(|x| x.as_u64())
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("moe_bad_offset", "invalid blocks_offset"))?;
-            let blocks_bytes = v
-                .get("blocks_bytes")
-                .and_then(|x| x.as_u64())
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("moe_bad_bytes", "invalid blocks_bytes"))?;
-            if base_bytes == 0 || blocks_bytes == 0 || base_bytes.checked_add(blocks_bytes) != Some(pack_bytes) {
-                return Err(InferError::policy("moe_pack_size_mismatch", "base_bytes + blocks_bytes != pack_bytes"));
-            }
-            let pack_sha256 = v
-                .get("pack_sha256")
-                .and_then(|x| x.as_str())
-                .ok_or_else(|| InferError::policy("moe_missing_pack_sha", "missing pack_sha256"))?
-                .to_string();
-            let block_sha256 = v
-                .get("block_sha256")
-                .and_then(|x| x.as_str())
-                .ok_or_else(|| InferError::policy("moe_missing_block_sha", "missing block_sha256"))?
-                .to_string();
-            let sums_pack_sha = sums_map.get(pack_rel).ok_or_else(|| {
-                InferError::policy(
-                    "sha256sums_missing_expert",
-                    format!("SHA256SUMS missing entry '{pack_rel}'"),
-                )
-            })?;
-            if sums_pack_sha != &pack_sha256 {
-                return Err(InferError::policy(
-                    "moe_pack_sums_mismatch",
-                    format!("{pack_rel}: moe_experts pack_sha256 != SHA256SUMS"),
-                ));
-            }
-            let slot = l * ne + e;
-            if grid[slot].is_some() {
-                return Err(InferError::policy(
-                    "moe_duplicate_cell",
-                    format!("duplicate moe_experts row for ({l},{e})"),
-                ));
-            }
-            grid[slot] = Some(ExpertIndexEntry {
-                pack_rel: pack_rel.to_string(),
-                pack_bytes,
-                pack_sha256,
-                block_sha256,
-                base_offset,
-                base_bytes,
-                blocks_offset,
-                blocks_bytes,
-                moe_inter,
-                hidden,
-                base_loc: None,
-                base_line_sha256: None,
-                block_loc: None,
-                block_line_sha256: None,
-            });
-            Ok(())
-        })?;
+                }
+                let pack_rel = v.get("pack_file").and_then(|x| x.as_str()).ok_or_else(|| {
+                    InferError::policy("moe_missing_pack_file", "missing pack_file")
+                })?;
+                let exp_rel = moe_expert_pack_relpath(l, e);
+                if pack_rel != exp_rel {
+                    return Err(InferError::policy(
+                        "moe_pack_relpath_mismatch",
+                        format!("unexpected pack_file '{pack_rel}', expected '{exp_rel}'"),
+                    ));
+                }
+                let pack_bytes = v
+                    .get("pack_bytes")
+                    .and_then(|x| x.as_u64())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| {
+                        InferError::policy("moe_bad_pack_bytes", "invalid pack_bytes")
+                    })?;
+                if pack_bytes > MAX_EXPERT_PACK_BYTES {
+                    return Err(InferError::policy(
+                        "moe_pack_too_large",
+                        "pack_bytes exceeds limit",
+                    ));
+                }
+                let base_offset = v
+                    .get("base_offset")
+                    .and_then(|x| x.as_u64())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| InferError::policy("moe_bad_offset", "invalid base_offset"))?;
+                let base_bytes = v
+                    .get("base_bytes")
+                    .and_then(|x| x.as_u64())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| InferError::policy("moe_bad_bytes", "invalid base_bytes"))?;
+                let blocks_offset = v
+                    .get("blocks_offset")
+                    .and_then(|x| x.as_u64())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| InferError::policy("moe_bad_offset", "invalid blocks_offset"))?;
+                let blocks_bytes = v
+                    .get("blocks_bytes")
+                    .and_then(|x| x.as_u64())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| InferError::policy("moe_bad_bytes", "invalid blocks_bytes"))?;
+                if base_bytes == 0
+                    || blocks_bytes == 0
+                    || base_bytes.checked_add(blocks_bytes) != Some(pack_bytes)
+                {
+                    return Err(InferError::policy(
+                        "moe_pack_size_mismatch",
+                        "base_bytes + blocks_bytes != pack_bytes",
+                    ));
+                }
+                let pack_sha256 = v
+                    .get("pack_sha256")
+                    .and_then(|x| x.as_str())
+                    .ok_or_else(|| {
+                        InferError::policy("moe_missing_pack_sha", "missing pack_sha256")
+                    })?
+                    .to_string();
+                let block_sha256 = v
+                    .get("block_sha256")
+                    .and_then(|x| x.as_str())
+                    .ok_or_else(|| {
+                        InferError::policy("moe_missing_block_sha", "missing block_sha256")
+                    })?
+                    .to_string();
+                let sums_pack_sha = sums_map.get(pack_rel).ok_or_else(|| {
+                    InferError::policy(
+                        "sha256sums_missing_expert",
+                        format!("SHA256SUMS missing entry '{pack_rel}'"),
+                    )
+                })?;
+                if sums_pack_sha != &pack_sha256 {
+                    return Err(InferError::policy(
+                        "moe_pack_sums_mismatch",
+                        format!("{pack_rel}: moe_experts pack_sha256 != SHA256SUMS"),
+                    ));
+                }
+                let slot = l * ne + e;
+                if grid[slot].is_some() {
+                    return Err(InferError::policy(
+                        "moe_duplicate_cell",
+                        format!("duplicate moe_experts row for ({l},{e})"),
+                    ));
+                }
+                grid[slot] = Some(ExpertIndexEntry {
+                    pack_rel: pack_rel.to_string(),
+                    pack_bytes,
+                    pack_sha256,
+                    block_sha256,
+                    base_offset,
+                    base_bytes,
+                    blocks_offset,
+                    blocks_bytes,
+                    moe_inter,
+                    hidden,
+                    base_loc: None,
+                    base_line_sha256: None,
+                    block_loc: None,
+                    block_line_sha256: None,
+                });
+                Ok(())
+            },
+        )?;
         if actual_moe_sha != want_moe_sha {
             return Err(InferError::policy(
                 "moe_experts_sha_mismatch",
@@ -3417,70 +3707,127 @@ impl MoeBundle {
         }
 
         // Index liquid_base_groups line offsets without keeping JSON ASTs in RAM.
-        stream_parted_jsonl_lines(&clean, "liquid_base_groups", base_parts, &sums_map, |part_idx, off, len, line| {
-            let v = strict_json_parse(line)?;
-            if v.get("schema_version").and_then(|x| x.as_str()) != Some(SCHEMA_LIQUID_BASE_GROUPS) {
-                return Err(InferError::policy("bad_base_schema", "bad liquid_base_groups schema_version"));
-            }
-            let l = v
-                .get("layer_index")
-                .and_then(|x| x.as_u64())
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("missing_layer_index", "base_groups missing layer_index"))?;
-            let e = v
-                .get("expert_index")
-                .and_then(|x| x.as_u64())
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("missing_expert_index", "base_groups missing expert_index"))?;
-            if l >= nhl || e >= ne {
-                return Err(InferError::policy("moe_cell_oob", format!("base_groups ({l},{e}) oob")));
-            }
-            let slot = l * ne + e;
-            let entry = grid[slot].as_mut().ok_or_else(|| {
-                InferError::policy("moe_missing_cell", format!("missing moe_experts entry for ({l},{e})"))
-            })?;
-            if entry.base_loc.is_some() {
-                return Err(InferError::policy("moe_duplicate_cell", format!("duplicate base_groups ({l},{e})")));
-            }
-            entry.base_loc = Some(JsonlLineLoc { part_idx, offset: off, len });
-            entry.base_line_sha256 = Some(sha256_bytes(line.as_bytes()));
-            Ok(())
-        })?;
+        stream_parted_jsonl_lines(
+            &clean,
+            "liquid_base_groups",
+            base_parts,
+            &sums_map,
+            |part_idx, off, len, line| {
+                let v = strict_json_parse(line)?;
+                if v.get("schema_version").and_then(|x| x.as_str())
+                    != Some(SCHEMA_LIQUID_BASE_GROUPS)
+                {
+                    return Err(InferError::policy(
+                        "bad_base_schema",
+                        "bad liquid_base_groups schema_version",
+                    ));
+                }
+                let l = v
+                    .get("layer_index")
+                    .and_then(|x| x.as_u64())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| {
+                        InferError::policy("missing_layer_index", "base_groups missing layer_index")
+                    })?;
+                let e = v
+                    .get("expert_index")
+                    .and_then(|x| x.as_u64())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| {
+                        InferError::policy(
+                            "missing_expert_index",
+                            "base_groups missing expert_index",
+                        )
+                    })?;
+                if l >= nhl || e >= ne {
+                    return Err(InferError::policy(
+                        "moe_cell_oob",
+                        format!("base_groups ({l},{e}) oob"),
+                    ));
+                }
+                let slot = l * ne + e;
+                let entry = grid[slot].as_mut().ok_or_else(|| {
+                    InferError::policy(
+                        "moe_missing_cell",
+                        format!("missing moe_experts entry for ({l},{e})"),
+                    )
+                })?;
+                if entry.base_loc.is_some() {
+                    return Err(InferError::policy(
+                        "moe_duplicate_cell",
+                        format!("duplicate base_groups ({l},{e})"),
+                    ));
+                }
+                entry.base_loc = Some(JsonlLineLoc {
+                    part_idx,
+                    offset: off,
+                    len,
+                });
+                entry.base_line_sha256 = Some(sha256_bytes(line.as_bytes()));
+                Ok(())
+            },
+        )?;
 
-        // Index liquid_blocks line offsets and verify #30579 provenance upfront.
-        stream_parted_jsonl_lines(&clean, "liquid_blocks", blocks_parts, &sums_map, |part_idx, off, len, line| {
-            let v = strict_json_parse(line)?;
-            if v.get("schema_version").and_then(|x| x.as_str()) != Some(SCHEMA_LIQUID_BLOCK) {
-                return Err(InferError::policy("bad_block_schema", "bad liquid_blocks schema_version"));
-            }
-            if let Some(mid) = v.get("model_id").and_then(|x| x.as_str()) {
-                validate_model_origin_and_routes("liquid_blocks.model_id", mid)?;
-            }
-            verify_liquid_provenance_and_block_sha(&v, line)?;
-            let l = v
-                .get("layer_index")
-                .and_then(|x| x.as_u64())
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("missing_layer_index", "blocks missing layer_index"))?;
-            let e = v
-                .get("expert_index")
-                .and_then(|x| x.as_u64())
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(|| InferError::policy("missing_expert_index", "blocks missing expert_index"))?;
-            if l >= nhl || e >= ne {
-                return Err(InferError::policy("moe_cell_oob", format!("blocks ({l},{e}) oob")));
-            }
-            let slot = l * ne + e;
-            let entry = grid[slot].as_mut().ok_or_else(|| {
-                InferError::policy("moe_missing_cell", format!("missing moe_experts entry for ({l},{e})"))
-            })?;
-            if entry.block_loc.is_some() {
-                return Err(InferError::policy("moe_duplicate_cell", format!("duplicate blocks ({l},{e})")));
-            }
-            entry.block_loc = Some(JsonlLineLoc { part_idx, offset: off, len });
-            entry.block_line_sha256 = Some(sha256_bytes(line.as_bytes()));
-            Ok(())
-        })?;
+        // Index liquid_blocks line offsets and verify provenance upfront.
+        stream_parted_jsonl_lines(
+            &clean,
+            "liquid_blocks",
+            blocks_parts,
+            &sums_map,
+            |part_idx, off, len, line| {
+                let v = strict_json_parse(line)?;
+                if v.get("schema_version").and_then(|x| x.as_str()) != Some(SCHEMA_LIQUID_BLOCK) {
+                    return Err(InferError::policy(
+                        "bad_block_schema",
+                        "bad liquid_blocks schema_version",
+                    ));
+                }
+                if let Some(mid) = v.get("model_id").and_then(|x| x.as_str()) {
+                    validate_model_origin_and_routes("liquid_blocks.model_id", mid)?;
+                }
+                verify_liquid_provenance_and_block_sha(&v, line)?;
+                let l = v
+                    .get("layer_index")
+                    .and_then(|x| x.as_u64())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| {
+                        InferError::policy("missing_layer_index", "blocks missing layer_index")
+                    })?;
+                let e = v
+                    .get("expert_index")
+                    .and_then(|x| x.as_u64())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| {
+                        InferError::policy("missing_expert_index", "blocks missing expert_index")
+                    })?;
+                if l >= nhl || e >= ne {
+                    return Err(InferError::policy(
+                        "moe_cell_oob",
+                        format!("blocks ({l},{e}) oob"),
+                    ));
+                }
+                let slot = l * ne + e;
+                let entry = grid[slot].as_mut().ok_or_else(|| {
+                    InferError::policy(
+                        "moe_missing_cell",
+                        format!("missing moe_experts entry for ({l},{e})"),
+                    )
+                })?;
+                if entry.block_loc.is_some() {
+                    return Err(InferError::policy(
+                        "moe_duplicate_cell",
+                        format!("duplicate blocks ({l},{e})"),
+                    ));
+                }
+                entry.block_loc = Some(JsonlLineLoc {
+                    part_idx,
+                    offset: off,
+                    len,
+                });
+                entry.block_line_sha256 = Some(sha256_bytes(line.as_bytes()));
+                Ok(())
+            },
+        )?;
 
         let mut cells = Vec::with_capacity(total_cells);
         for (slot, cell_opt) in grid.into_iter().enumerate() {
@@ -3515,11 +3862,7 @@ impl MoeBundle {
             cells,
             verified_cache: RwLock::new(vec![None; total_cache_slots]),
             mmap_lru: Mutex::new(ExpertMmapLru::new(max_lru_bytes)),
-            prefetch_table: Mutex::new(ExpertPrefetchTable::new(
-                nhl,
-                ne,
-                expert_prefetch_k > 0,
-            )),
+            prefetch_table: Mutex::new(ExpertPrefetchTable::new(nhl, ne, expert_prefetch_k > 0)),
             cache_epoch: AtomicU64::new(1),
         })
     }
@@ -3543,7 +3886,10 @@ impl MoeBundle {
         }
         let preds = {
             let mut table = self.prefetch_table.lock().map_err(|_| {
-                InferError::policy("moe_prefetch_lock_poisoned", "expert prefetch table lock poisoned")
+                InferError::policy(
+                    "moe_prefetch_lock_poisoned",
+                    "expert prefetch table lock poisoned",
+                )
             })?;
             if layer_idx > 0 {
                 if let Some(prev) = prev_layer_experts {
@@ -3564,7 +3910,10 @@ impl MoeBundle {
         let mut to_evict: Vec<usize> = Vec::new();
         {
             let v_guard = self.verified_cache.read().map_err(|_| {
-                InferError::policy("moe_cache_lock_poisoned", "expert verified cache lock poisoned")
+                InferError::policy(
+                    "moe_cache_lock_poisoned",
+                    "expert verified cache lock poisoned",
+                )
             })?;
             let lru = self.mmap_lru.lock().map_err(|_| {
                 InferError::policy("moe_cache_lock_poisoned", "expert mmap LRU lock poisoned")
@@ -3640,7 +3989,10 @@ impl MoeBundle {
     /// Returns the number of expert slots currently holding a verified cache entry.
     pub fn verified_cache_populated_count(&self) -> Result<usize> {
         let guard = self.verified_cache.read().map_err(|_| {
-            InferError::policy("moe_cache_lock_poisoned", "expert verified cache lock poisoned")
+            InferError::policy(
+                "moe_cache_lock_poisoned",
+                "expert verified cache lock poisoned",
+            )
         })?;
         Ok(guard.iter().filter(|e| e.is_some()).count())
     }
@@ -3649,7 +4001,10 @@ impl MoeBundle {
     /// bumping the cache epoch before releasing locks.
     pub fn clear_verified_cache(&self) -> Result<()> {
         let mut guard = self.verified_cache.write().map_err(|_| {
-            InferError::policy("moe_cache_lock_poisoned", "expert verified cache lock poisoned")
+            InferError::policy(
+                "moe_cache_lock_poisoned",
+                "expert verified cache lock poisoned",
+            )
         })?;
         let mut lru = self.mmap_lru.lock().map_err(|_| {
             InferError::policy("moe_cache_lock_poisoned", "expert mmap LRU lock poisoned")
@@ -3664,7 +4019,10 @@ impl MoeBundle {
 
     fn evict_slot_and_bump_epoch(&self, slot: usize) -> Result<()> {
         let mut guard = self.verified_cache.write().map_err(|_| {
-            InferError::policy("moe_cache_lock_poisoned", "expert verified cache lock poisoned")
+            InferError::policy(
+                "moe_cache_lock_poisoned",
+                "expert verified cache lock poisoned",
+            )
         })?;
         let mut lru = self.mmap_lru.lock().map_err(|_| {
             InferError::policy("moe_cache_lock_poisoned", "expert mmap LRU lock poisoned")
@@ -3692,7 +4050,10 @@ impl MoeBundle {
         lru_mmap: Option<Arc<MmapFile>>,
     ) -> Result<usize> {
         let mut guard = self.verified_cache.write().map_err(|_| {
-            InferError::policy("moe_cache_lock_poisoned", "expert verified cache lock poisoned")
+            InferError::policy(
+                "moe_cache_lock_poisoned",
+                "expert verified cache lock poisoned",
+            )
         })?;
         let mut lru = self.mmap_lru.lock().map_err(|_| {
             InferError::policy("moe_cache_lock_poisoned", "expert mmap LRU lock poisoned")
@@ -3721,7 +4082,10 @@ impl MoeBundle {
     ) -> Result<bool> {
         let coarse_now = crate::mmap::current_coarse_realtime();
         let v_guard = self.verified_cache.read().map_err(|_| {
-            InferError::policy("moe_cache_lock_poisoned", "expert verified cache lock poisoned")
+            InferError::policy(
+                "moe_cache_lock_poisoned",
+                "expert verified cache lock poisoned",
+            )
         })?;
         for (&(layer_idx, expert_idx), &exp_fp) in deps {
             if layer_idx >= self.num_hidden_layers || expert_idx >= self.num_experts {
@@ -3773,7 +4137,12 @@ impl MoeBundle {
         if mmap.len() != entry.pack_bytes {
             return Err(InferError::policy(
                 "moe_pack_len_mismatch",
-                format!("{}: len {} != {}", entry.pack_rel, mmap.len(), entry.pack_bytes),
+                format!(
+                    "{}: len {} != {}",
+                    entry.pack_rel,
+                    mmap.len(),
+                    entry.pack_bytes
+                ),
             ));
         }
 
@@ -3823,27 +4192,39 @@ impl MoeBundle {
         }
 
         let base_line_bytes = read_exact_at_nofollow(
-            &self.dir.join(jsonl_part_relpath("liquid_base_groups", base_loc.part_idx)),
+            &self
+                .dir
+                .join(jsonl_part_relpath("liquid_base_groups", base_loc.part_idx)),
             base_loc.offset,
             base_loc.len,
         )?;
         let block_line_bytes = read_exact_at_nofollow(
-            &self.dir.join(jsonl_part_relpath("liquid_blocks", block_loc.part_idx)),
+            &self
+                .dir
+                .join(jsonl_part_relpath("liquid_blocks", block_loc.part_idx)),
             block_loc.offset,
             block_loc.len,
         )?;
 
         let want_base_line_sha = entry.base_line_sha256.as_deref().ok_or_else(|| {
-            InferError::policy("moe_missing_base_line_sha", "missing pinned base_line_sha256")
+            InferError::policy(
+                "moe_missing_base_line_sha",
+                "missing pinned base_line_sha256",
+            )
         })?;
         if sha256_bytes(&base_line_bytes) != want_base_line_sha {
             return Err(InferError::policy(
                 "base_line_sha256_mismatch",
-                format!("cell ({layer_idx},{expert_idx}): liquid_base_groups row modified after open"),
+                format!(
+                    "cell ({layer_idx},{expert_idx}): liquid_base_groups row modified after open"
+                ),
             ));
         }
         let want_block_line_sha = entry.block_line_sha256.as_deref().ok_or_else(|| {
-            InferError::policy("moe_missing_block_line_sha", "missing pinned block_line_sha256")
+            InferError::policy(
+                "moe_missing_block_line_sha",
+                "missing pinned block_line_sha256",
+            )
         })?;
         if sha256_bytes(&block_line_bytes) != want_block_line_sha {
             return Err(InferError::policy(
@@ -3860,7 +4241,10 @@ impl MoeBundle {
         let bg = strict_json_parse(base_line)?;
         let bl = strict_json_parse(block_line)?;
         verify_liquid_provenance_and_block_sha(&bl, block_line)?;
-        let bsha = bl.get("block_sha256").and_then(|x| x.as_str()).unwrap_or("");
+        let bsha = bl
+            .get("block_sha256")
+            .and_then(|x| x.as_str())
+            .unwrap_or("");
         if bsha != entry.block_sha256 {
             return Err(InferError::policy(
                 "moe_block_sha_mismatch",
@@ -3868,13 +4252,20 @@ impl MoeBundle {
             ));
         }
 
-        let dims = bl.get("dims").ok_or_else(|| InferError::policy("missing_dims", "missing dims"))?;
-        let p_off = dims.get("pack_offset").and_then(|x| x.as_u64()).unwrap_or(usize::MAX as u64) as usize;
+        let dims = bl
+            .get("dims")
+            .ok_or_else(|| InferError::policy("missing_dims", "missing dims"))?;
+        let p_off = dims
+            .get("pack_offset")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(usize::MAX as u64) as usize;
         let p_bytes = dims.get("pack_bytes").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
         if p_off != entry.blocks_offset || p_bytes != entry.blocks_bytes {
             return Err(InferError::policy(
                 "moe_pack_span_mismatch",
-                format!("cell ({layer_idx},{expert_idx}): blocks span {p_off}+{p_bytes} != expected"),
+                format!(
+                    "cell ({layer_idx},{expert_idx}): blocks span {p_off}+{p_bytes} != expected"
+                ),
             ));
         }
         let base_slice = mmap.slice(0, entry.base_bytes)?;
@@ -3882,7 +4273,9 @@ impl MoeBundle {
         let want_pay_sha = bl
             .get("payload_sha256")
             .and_then(|x| x.as_str())
-            .ok_or_else(|| InferError::policy("missing_payload_sha256", "missing payload_sha256"))?;
+            .ok_or_else(|| {
+                InferError::policy("missing_payload_sha256", "missing payload_sha256")
+            })?;
         if sha256_bytes(blocks_slice) != want_pay_sha {
             return Err(InferError::policy(
                 "moe_payload_sha_mismatch",
@@ -3948,7 +4341,10 @@ impl MoeBundle {
         let base_loc = entry.base_loc.expect("validated at open");
         let block_loc = entry.block_loc.expect("validated at open");
         if base_loc.part_idx >= self.base_parts || block_loc.part_idx >= self.blocks_parts {
-            return Err(InferError::policy("moe_part_oob", "expert JSONL part index out of bounds"));
+            return Err(InferError::policy(
+                "moe_part_oob",
+                "expert JSONL part index out of bounds",
+            ));
         }
 
         let pack_path = self.dir.join(&entry.pack_rel);
@@ -3977,7 +4373,10 @@ impl MoeBundle {
                     && lru_mmap.len() == entry.pack_bytes
                 {
                     let guard = self.verified_cache.read().map_err(|_| {
-                        InferError::policy("moe_cache_lock_poisoned", "expert verified cache lock poisoned")
+                        InferError::policy(
+                            "moe_cache_lock_poisoned",
+                            "expert verified cache lock poisoned",
+                        )
                     })?;
                     match guard.get(slot).and_then(|e| e.as_ref()) {
                         Some(cached)
@@ -3987,7 +4386,11 @@ impl MoeBundle {
                                 && cached.base_bytes.checked_add(cached.blocks_bytes)
                                     == Some(lru_mmap.len()) =>
                         {
-                            Some((cached.base_bytes, cached.blocks_bytes, Arc::clone(&cached.spec)))
+                            Some((
+                                cached.base_bytes,
+                                cached.blocks_bytes,
+                                Arc::clone(&cached.spec),
+                            ))
                         }
                         _ => None,
                     }
@@ -4000,7 +4403,8 @@ impl MoeBundle {
                     let _ = lru_mmap.slice(base_bytes, blocks_bytes)?;
                     telemetry.opened_pack_paths.push(entry.pack_rel.clone());
                     telemetry.unique_packs_opened.insert(entry.pack_rel.clone());
-                    telemetry.peak_live_expert_mmaps = telemetry.peak_live_expert_mmaps.max(lru_live);
+                    telemetry.peak_live_expert_mmaps =
+                        telemetry.peak_live_expert_mmaps.max(lru_live);
                     telemetry.verified_cache_hits += 1;
                     telemetry.expert_mmap_lru_hits += 1;
                     telemetry
@@ -4039,7 +4443,10 @@ impl MoeBundle {
 
         let (cache_hit, had_stale) = {
             let guard = self.verified_cache.read().map_err(|_| {
-                InferError::policy("moe_cache_lock_poisoned", "expert verified cache lock poisoned")
+                InferError::policy(
+                    "moe_cache_lock_poisoned",
+                    "expert verified cache lock poisoned",
+                )
             })?;
             match guard.get(slot).and_then(|e| e.as_ref()) {
                 Some(cached)
@@ -4047,10 +4454,15 @@ impl MoeBundle {
                         && cached.base_bytes == entry.base_bytes
                         && cached.blocks_bytes == entry.blocks_bytes
                         && mmap.len() == entry.pack_bytes
-                        && cached.base_bytes.checked_add(cached.blocks_bytes) == Some(mmap.len()) =>
+                        && cached.base_bytes.checked_add(cached.blocks_bytes)
+                            == Some(mmap.len()) =>
                 {
                     (
-                        Some((cached.base_bytes, cached.blocks_bytes, Arc::clone(&cached.spec))),
+                        Some((
+                            cached.base_bytes,
+                            cached.blocks_bytes,
+                            Arc::clone(&cached.spec),
+                        )),
                         false,
                     )
                 }
@@ -4082,19 +4494,14 @@ impl MoeBundle {
         }
         telemetry.verified_cache_misses += 1;
 
-        let (spec, cache_safe) = match self.verify_and_parse_cold_slot(
-            layer_idx,
-            expert_idx,
-            &pack_path,
-            &mmap,
-            fp,
-        ) {
-            Ok(v) => v,
-            Err(err) => {
-                self.invalidate_on_integrity_failure(slot)?;
-                return Err(err);
-            }
-        };
+        let (spec, cache_safe) =
+            match self.verify_and_parse_cold_slot(layer_idx, expert_idx, &pack_path, &mmap, fp) {
+                Ok(v) => v,
+                Err(err) => {
+                    self.invalidate_on_integrity_failure(slot)?;
+                    return Err(err);
+                }
+            };
 
         if cache_safe {
             match crate::mmap::stat_regular_nofollow(&pack_path) {
@@ -4321,10 +4728,14 @@ mod tests {
             spec: dummy_spec,
         };
         let ep0 = bundle.cache_epoch();
-        bundle.commit_verified_and_lru(0, Some(e0), Some(m0)).unwrap();
+        bundle
+            .commit_verified_and_lru(0, Some(e0), Some(m0))
+            .unwrap();
         assert_eq!(bundle.cache_epoch(), ep0);
         assert_eq!(bundle.verified_cache_populated_count().unwrap(), 1);
-        bundle.commit_verified_and_lru(1, Some(e1), Some(m1)).unwrap();
+        bundle
+            .commit_verified_and_lru(1, Some(e1), Some(m1))
+            .unwrap();
         assert_eq!(
             bundle.cache_epoch(),
             ep0,
@@ -4338,7 +4749,10 @@ mod tests {
         );
         // Tamper / integrity failure must STILL wipe ALL caches and bump cache_epoch
         bundle.invalidate_on_integrity_failure(1).unwrap();
-        assert!(bundle.cache_epoch() > ep0, "integrity failure must bump cache_epoch");
+        assert!(
+            bundle.cache_epoch() > ep0,
+            "integrity failure must bump cache_epoch"
+        );
         assert_eq!(bundle.mmap_lru_count().unwrap(), 0);
         assert_eq!(bundle.verified_cache_populated_count().unwrap(), 0);
 
@@ -4370,7 +4784,9 @@ mod tests {
                     (c0 | (c1 << 2) | (c2 << 4) | (c3 << 6)) as u8
                 })
                 .collect();
-            let i8_bytes: Vec<u8> = (0..n).map(|i| ((i as i32 * 13 % 251) - 125) as i8 as u8).collect();
+            let i8_bytes: Vec<u8> = (0..n)
+                .map(|i| ((i as i32 * 13 % 251) - 125) as i8 as u8)
+                .collect();
 
             let s_q4 = super::dot_q4_group_scalar(&q4_bytes, &x, 0, n);
             let s_q2 = super::dot_q2_group_scalar(&q2_bytes, &x, 0, n);
@@ -4384,30 +4800,54 @@ mod tests {
             #[cfg(target_arch = "x86_64")]
             {
                 if let Some(v) = super::dot_q4_group_avx2_checked(&q4_bytes, &x, 0, n) {
-                    assert!((s_q4 - v).abs() <= 1e-5, "q4 avx2 diff width={n}: {s_q4} vs {v}");
+                    assert!(
+                        (s_q4 - v).abs() <= 1e-5,
+                        "q4 avx2 diff width={n}: {s_q4} vs {v}"
+                    );
                 }
                 if let Some(v) = super::dot_q4_group_avx512_checked(&q4_bytes, &x, 0, n) {
-                    assert!((s_q4 - v).abs() <= 1e-5, "q4 avx512 diff width={n}: {s_q4} vs {v}");
+                    assert!(
+                        (s_q4 - v).abs() <= 1e-5,
+                        "q4 avx512 diff width={n}: {s_q4} vs {v}"
+                    );
                 }
                 if let Some(v) = super::dot_q2_group_avx2_checked(&q2_bytes, &x, 0, n) {
-                    assert!((s_q2 - v).abs() <= 1e-5, "q2 avx2 diff width={n}: {s_q2} vs {v}");
+                    assert!(
+                        (s_q2 - v).abs() <= 1e-5,
+                        "q2 avx2 diff width={n}: {s_q2} vs {v}"
+                    );
                 }
                 if let Some(v) = super::dot_q2_group_avx512_checked(&q2_bytes, &x, 0, n) {
-                    assert!((s_q2 - v).abs() <= 1e-5, "q2 avx512 diff width={n}: {s_q2} vs {v}");
+                    assert!(
+                        (s_q2 - v).abs() <= 1e-5,
+                        "q2 avx512 diff width={n}: {s_q2} vs {v}"
+                    );
                 }
                 if let Some(res) = super::dot_tmac_row_avx2_checked(&tmac_bytes, &x) {
                     let v = res.unwrap();
-                    assert!((s_tm - v).abs() <= 1e-5, "tmac avx2 diff width={n}: {s_tm} vs {v}");
+                    assert!(
+                        (s_tm - v).abs() <= 1e-5,
+                        "tmac avx2 diff width={n}: {s_tm} vs {v}"
+                    );
                 }
                 if let Some(res) = super::dot_tmac_row_avx512_checked(&tmac_bytes, &x) {
                     let v = res.unwrap();
-                    assert!((s_tm - v).abs() <= 1e-5, "tmac avx512 diff width={n}: {s_tm} vs {v}");
+                    assert!(
+                        (s_tm - v).abs() <= 1e-5,
+                        "tmac avx512 diff width={n}: {s_tm} vs {v}"
+                    );
                 }
                 if let Some(v) = super::dot_i8_f32_avx2_checked(&i8_bytes, &x) {
-                    assert!((s_i8 - v).abs() <= 1e-5, "i8 avx2 diff width={n}: {s_i8} vs {v}");
+                    assert!(
+                        (s_i8 - v).abs() <= 1e-5,
+                        "i8 avx2 diff width={n}: {s_i8} vs {v}"
+                    );
                 }
                 if let Some(v) = super::dot_i8_f32_avx512_checked(&i8_bytes, &x) {
-                    assert!((s_i8 - v).abs() <= 1e-5, "i8 avx512 diff width={n}: {s_i8} vs {v}");
+                    assert!(
+                        (s_i8 - v).abs() <= 1e-5,
+                        "i8 avx512 diff width={n}: {s_i8} vs {v}"
+                    );
                 }
             }
             // Reserved trit 3 must still fail closed on all backends
@@ -4483,16 +4923,14 @@ mod tests {
                     {
                         assert_eq!(s_ref, v, "avx512vnni mismatch width={n} start={c_start}");
                     }
-                    if let Some(v) =
-                        super::dot_q4_i8_group_avx2_checked(&packed, &x_i8, c_start, n)
+                    if let Some(v) = super::dot_q4_i8_group_avx2_checked(&packed, &x_i8, c_start, n)
                     {
                         assert_eq!(s_ref, v, "avx2 i8 mismatch width={n} start={c_start}");
                     }
                 }
                 #[cfg(target_arch = "aarch64")]
                 {
-                    if let Some(v) =
-                        super::dot_q4_i8_group_i8mm_checked(&packed, &x_i8, c_start, n)
+                    if let Some(v) = super::dot_q4_i8_group_i8mm_checked(&packed, &x_i8, c_start, n)
                     {
                         assert_eq!(s_ref, v, "aarch64 i8mm mismatch width={n} start={c_start}");
                     }

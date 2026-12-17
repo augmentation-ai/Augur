@@ -1,10 +1,8 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
-//! Zero-dependency security, SHA-256, O_NOFOLLOW/symlink guards, strict JSON, and #30579 origin policy.
+//! Zero-dependency security, SHA-256, O_NOFOLLOW/symlink guards, strict JSON, and origin policy.
 
 use crate::{InferError, Result};
 use std::collections::BTreeMap;
@@ -177,7 +175,10 @@ pub fn verified_file_nlink(file: Option<&File>, meta: &fs::Metadata, path: &Path
         if links != 1 {
             return Err(InferError::policy(
                 "hardlink_refused",
-                format!("refusing hardlinked file (nlink={links}): {}", path.display()),
+                format!(
+                    "refusing hardlinked file (nlink={links}): {}",
+                    path.display()
+                ),
             ));
         }
         Ok(links)
@@ -189,16 +190,16 @@ pub fn verified_file_nlink(file: Option<&File>, meta: &fs::Metadata, path: &Path
             Some(f) => f,
             None => {
                 let mut opts = OpenOptions::new();
-                opts.access_mode(0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+                opts.access_mode(0)
+                    .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
                 owned_file = opts.open(path).map_err(|e| {
                     InferError::policy("open_failed", format!("{}: {e}", path.display()))
                 })?;
                 &owned_file
             }
         };
-        let info = win_fs::query_file_info(f_ref).map_err(|e| {
-            InferError::policy("stat_failed", format!("{}: {e}", path.display()))
-        })?;
+        let info = win_fs::query_file_info(f_ref)
+            .map_err(|e| InferError::policy("stat_failed", format!("{}: {e}", path.display())))?;
         if (info.dw_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
             return Err(InferError::policy(
                 "symlink_or_nonregular_refused",
@@ -209,7 +210,10 @@ pub fn verified_file_nlink(file: Option<&File>, meta: &fs::Metadata, path: &Path
         if links != 1 {
             return Err(InferError::policy(
                 "hardlink_refused",
-                format!("refusing hardlinked file (nlink={links}): {}", path.display()),
+                format!(
+                    "refusing hardlinked file (nlink={links}): {}",
+                    path.display()
+                ),
             ));
         }
         Ok(links)
@@ -231,7 +235,7 @@ pub const MAX_JSONL_FILE_BYTES: usize = 64 * 1024 * 1024;
 const FNV1A_64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV1A_64_PRIME: u64 = 0x0100_0000_01b3;
 
-// Precomputed (byte_len, FNV-1a 64-bit) pairs over ASCII-lowercased #30579 origin markers
+// Precomputed (byte_len, FNV-1a 64-bit) pairs over ASCII-lowercased origin markers
 // so public release `.rodata` contains zero plaintext policy marker strings.
 const BANNED_ORIGIN_SUBSTR_HASHES: &[(usize, u64)] = &[
     (8, 0xeca4_8604_5df7_4e1b),
@@ -279,7 +283,7 @@ pub fn obj_get_hashed(v: &JsonValue, len: usize, want_hash: u64) -> Option<&Json
 }
 
 pub fn is_readonly_gated() -> bool {
-    match std::env::var_os("AUG_READONLY_GATE") {
+    match std::env::var_os("AUGUR_READ_ONLY") {
         None => false,
         Some(v) => {
             if v.is_empty() {
@@ -294,7 +298,7 @@ pub fn is_readonly_gated() -> bool {
 pub fn enforce_readonly_gate() -> Result<()> {
     if is_readonly_gated() {
         return Err(InferError::readonly_gated(
-            "AUG_READONLY_GATE is active; refusing write operation",
+            "AUGUR_READ_ONLY is active; refusing write operation",
         ));
     }
     Ok(())
@@ -332,9 +336,9 @@ pub fn atomic_write_nofollow(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut opts = OpenOptions::new();
     opts.write(true).create_new(true);
     apply_open_nofollow(&mut opts);
-    let mut f = opts
-        .open(&tmp_path)
-        .map_err(|e| InferError::new("write_open_failed", format!("{}: {e}", tmp_path.display())))?;
+    let mut f = opts.open(&tmp_path).map_err(|e| {
+        InferError::new("write_open_failed", format!("{}: {e}", tmp_path.display()))
+    })?;
     set_private_permissions_0600(&f, &tmp_path)?;
     f.write_all(bytes)
         .and_then(|_| f.sync_all())
@@ -348,7 +352,9 @@ pub fn atomic_write_nofollow(path: &Path, bytes: &[u8]) -> Result<()> {
 fn contains_hashed_substr(haystack_bytes: &[u8], len: usize, want_hash: u64) -> bool {
     len > 0
         && haystack_bytes.len() >= len
-        && haystack_bytes.windows(len).any(|w| fnv1a_64(w) == want_hash)
+        && haystack_bytes
+            .windows(len)
+            .any(|w| fnv1a_64(w) == want_hash)
 }
 
 fn matches_hashed_origin_token(haystack_low: &str) -> Option<u64> {
@@ -441,7 +447,12 @@ pub fn validate_dir_nofollow(dir: &Path) -> Result<PathBuf> {
 pub fn path_exists_nofollow(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(md) => {
-            if is_symlink_or_reparse(&md) { return Err(InferError::policy("symlink_refused", format!("refusing symlink (live or dangling): {}", path.display()))); }
+            if is_symlink_or_reparse(&md) {
+                return Err(InferError::policy(
+                    "symlink_refused",
+                    format!("refusing symlink (live or dangling): {}", path.display()),
+                ));
+            }
             Ok(true)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -523,9 +534,9 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     let mut h = Sha256::new();
     let mut buf = [0u8; 65536];
     loop {
-        let n = f
-            .read(&mut buf)
-            .map_err(|e| InferError::policy("sha256_read_failed", format!("{}: {e}", path.display())))?;
+        let n = f.read(&mut buf).map_err(|e| {
+            InferError::policy("sha256_read_failed", format!("{}: {e}", path.display()))
+        })?;
         if n == 0 {
             break;
         }
@@ -578,7 +589,10 @@ pub fn parse_sha256sums_map(clean_dir: &Path) -> Result<BTreeMap<String, String>
                 format!("unsafe path in SHA256SUMS: {rel}"),
             ));
         }
-        if map.insert(rel.to_string(), hex.to_ascii_lowercase()).is_some() {
+        if map
+            .insert(rel.to_string(), hex.to_ascii_lowercase())
+            .is_some()
+        {
             return Err(InferError::policy(
                 "sha256sums_duplicate",
                 format!("duplicate entry in SHA256SUMS: {rel}"),
@@ -597,7 +611,10 @@ pub fn verify_sha256sums_entries(
         let expected_hex = map.get(*req).ok_or_else(|| {
             InferError::policy(
                 "sha256sums_missing_required",
-                format!("SHA256SUMS missing required entry '{req}' in {}", clean_dir.display()),
+                format!(
+                    "SHA256SUMS missing required entry '{req}' in {}",
+                    clean_dir.display()
+                ),
             )
         })?;
         let target = clean_dir.join(req);
@@ -619,7 +636,10 @@ pub fn verify_sha256sums_dir(dir: &Path, required_entries: &[&str]) -> Result<()
         if !map.contains_key(*req) {
             return Err(InferError::policy(
                 "sha256sums_missing_required",
-                format!("SHA256SUMS missing required entry '{req}' in {}", clean.display()),
+                format!(
+                    "SHA256SUMS missing required entry '{req}' in {}",
+                    clean.display()
+                ),
             ));
         }
     }
@@ -667,8 +687,8 @@ impl Sha256 {
     pub fn new() -> Self {
         Self {
             state: [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-                0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
             ],
             buf: [0u8; 64],
             buf_len: 0,
@@ -715,13 +735,20 @@ impl Sha256 {
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
-            let temp1 = h.wrapping_add(s1).wrapping_add(ch).wrapping_add(K256[i]).wrapping_add(w[i]);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K256[i])
+                .wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let temp2 = s0.wrapping_add(maj);
@@ -847,7 +874,11 @@ impl JsonValue {
     }
     fn write_json_spaced(&self, out: &mut String) {
         match self {
-            JsonValue::Null | JsonValue::Bool(_) | JsonValue::Int(_) | JsonValue::Float(_) | JsonValue::Str(_) => {
+            JsonValue::Null
+            | JsonValue::Bool(_)
+            | JsonValue::Int(_)
+            | JsonValue::Float(_)
+            | JsonValue::Str(_) => {
                 self.write_json(out);
             }
             JsonValue::Arr(a) => {
@@ -950,7 +981,9 @@ impl<'a> JsonParser<'a> {
     }
 
     pub(crate) fn skip_ws(&mut self) {
-        while self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b' ' | b'\t' | b'\r' | b'\n') {
+        while self.pos < self.bytes.len()
+            && matches!(self.bytes[self.pos], b' ' | b'\t' | b'\r' | b'\n')
+        {
             self.pos += 1;
         }
     }
@@ -962,7 +995,10 @@ impl<'a> JsonParser<'a> {
 
     pub(crate) fn parse_value(&mut self) -> Result<JsonValue> {
         if self.depth > 128 {
-            return Err(InferError::policy("json_depth", "JSON nesting depth exceeded"));
+            return Err(InferError::policy(
+                "json_depth",
+                "JSON nesting depth exceeded",
+            ));
         }
         match self.peek() {
             Some(b'n') => {
@@ -1048,15 +1084,20 @@ impl<'a> JsonParser<'a> {
                             if self.bytes.get(self.pos..self.pos + 2) == Some(b"\\u")
                                 && self.pos + 6 <= self.bytes.len()
                             {
-                                let hex2 = std::str::from_utf8(&self.bytes[self.pos + 2..self.pos + 6])
-                                    .map_err(|_| InferError::policy("json_parse", "bad \\u hex"))?;
+                                let hex2 =
+                                    std::str::from_utf8(&self.bytes[self.pos + 2..self.pos + 6])
+                                        .map_err(|_| {
+                                            InferError::policy("json_parse", "bad \\u hex")
+                                        })?;
                                 let low = u16::from_str_radix(hex2, 16)
                                     .map_err(|_| InferError::policy("json_parse", "bad \\u hex"))?;
                                 if (0xDC00..=0xDFFF).contains(&low) {
                                     self.pos += 6;
-                                    let cp = 0x10000 + (((code as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
-                                    let ch = char::from_u32(cp)
-                                        .ok_or_else(|| InferError::policy("json_parse", "invalid surrogate"))?;
+                                    let cp = 0x10000
+                                        + (((code as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
+                                    let ch = char::from_u32(cp).ok_or_else(|| {
+                                        InferError::policy("json_parse", "invalid surrogate")
+                                    })?;
                                     s.push(ch);
                                     chunk_start = self.pos;
                                     continue;
@@ -1075,7 +1116,10 @@ impl<'a> JsonParser<'a> {
                 continue;
             }
             if b < 0x20 {
-                return Err(InferError::policy("json_parse", "control char in JSON string"));
+                return Err(InferError::policy(
+                    "json_parse",
+                    "control char in JSON string",
+                ));
             }
             self.pos += 1;
         }
@@ -1100,7 +1144,12 @@ impl<'a> JsonParser<'a> {
                     self.depth -= 1;
                     return Ok(JsonValue::Arr(items));
                 }
-                _ => return Err(InferError::policy("json_parse", "expected ',' or ']' in array")),
+                _ => {
+                    return Err(InferError::policy(
+                        "json_parse",
+                        "expected ',' or ']' in array",
+                    ))
+                }
             }
         }
     }
@@ -1116,7 +1165,10 @@ impl<'a> JsonParser<'a> {
         }
         loop {
             if self.peek() != Some(b'"') {
-                return Err(InferError::policy("json_parse", "expected object key string"));
+                return Err(InferError::policy(
+                    "json_parse",
+                    "expected object key string",
+                ));
             }
             let key = self.parse_string()?;
             if self.peek() != Some(b':') {
@@ -1137,7 +1189,12 @@ impl<'a> JsonParser<'a> {
                     self.depth -= 1;
                     return Ok(JsonValue::Obj(map));
                 }
-                _ => return Err(InferError::policy("json_parse", "expected ',' or '}' in object")),
+                _ => {
+                    return Err(InferError::policy(
+                        "json_parse",
+                        "expected ',' or '}' in object",
+                    ))
+                }
             }
         }
     }
@@ -1193,7 +1250,10 @@ pub fn strict_json_parse(src: &str) -> Result<JsonValue> {
     let mut p = JsonParser::new(src);
     let v = p.parse_value()?;
     if p.peek().is_some() {
-        return Err(InferError::policy("json_trailing", "trailing bytes after JSON value"));
+        return Err(InferError::policy(
+            "json_trailing",
+            "trailing bytes after JSON value",
+        ));
     }
     Ok(v)
 }
@@ -1243,7 +1303,10 @@ impl RawJsonNode {
 impl<'a> JsonParser<'a> {
     fn parse_raw_value(&mut self) -> Result<RawJsonNode> {
         if self.depth > 128 {
-            return Err(InferError::policy("json_depth", "JSON nesting depth exceeded"));
+            return Err(InferError::policy(
+                "json_depth",
+                "JSON nesting depth exceeded",
+            ));
         }
         match self.peek() {
             Some(b'n') => {
@@ -1289,7 +1352,12 @@ impl<'a> JsonParser<'a> {
                             self.depth -= 1;
                             return Ok(RawJsonNode::Arr(items));
                         }
-                        _ => return Err(InferError::policy("json_parse", "expected ',' or ']' in array")),
+                        _ => {
+                            return Err(InferError::policy(
+                                "json_parse",
+                                "expected ',' or ']' in array",
+                            ))
+                        }
                     }
                 }
             }
@@ -1304,7 +1372,10 @@ impl<'a> JsonParser<'a> {
                 }
                 loop {
                     if self.peek() != Some(b'"') {
-                        return Err(InferError::policy("json_parse", "expected object key string"));
+                        return Err(InferError::policy(
+                            "json_parse",
+                            "expected object key string",
+                        ));
                     }
                     let key = self.parse_string()?;
                     if self.peek() != Some(b':') {
@@ -1325,7 +1396,12 @@ impl<'a> JsonParser<'a> {
                             self.depth -= 1;
                             return Ok(RawJsonNode::Obj(map));
                         }
-                        _ => return Err(InferError::policy("json_parse", "expected ',' or '}' in object")),
+                        _ => {
+                            return Err(InferError::policy(
+                                "json_parse",
+                                "expected ',' or '}' in object",
+                            ))
+                        }
                     }
                 }
             }
@@ -1348,7 +1424,10 @@ pub fn canonical_json_without_key_preserving_numbers(
     let mut p = JsonParser::new(src);
     let mut node = p.parse_raw_value()?;
     if p.peek().is_some() {
-        return Err(InferError::policy("json_trailing", "trailing bytes after JSON value"));
+        return Err(InferError::policy(
+            "json_trailing",
+            "trailing bytes after JSON value",
+        ));
     }
     if let RawJsonNode::Obj(ref mut map) = node {
         map.remove(drop_key);

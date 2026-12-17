@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-case ${AUG_READONLY_GATE-} in ''|0) ;; *) exit 64 ;; esac
+case ${AUGUR_READ_ONLY-} in ''|0) ;; *) exit 64 ;; esac
 set -euo pipefail
 umask 077
 cd -- "$(dirname -- "$0")"

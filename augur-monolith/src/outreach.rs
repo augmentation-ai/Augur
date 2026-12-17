@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -16,13 +14,7 @@ use crate::{MonolithError, Result};
 pub const CHECKPOINT_STREAM_SCHEMA: &str = "augur.checkpoint-stream/1";
 pub const PROACTIVE_OUTREACH_SCHEMA: &str = "augur.proactive-outreach/1";
 
-const TELEMETRY_BOILERPLATE: &[&str] = &[
-    "Cycle:",
-    "Stage 3",
-    "tick=",
-    "criticality=",
-    "drives=",
-];
+const TELEMETRY_BOILERPLATE: &[&str] = &["Cycle:", "Stage 3", "tick=", "criticality=", "drives="];
 
 #[derive(Debug, Clone)]
 pub struct TurnCheckpoint {
@@ -122,7 +114,10 @@ pub fn strip_telemetry_boilerplate(text: &str) -> String {
         if trimmed.is_empty() {
             continue;
         }
-        if TELEMETRY_BOILERPLATE.iter().any(|tok| trimmed.contains(tok)) {
+        if TELEMETRY_BOILERPLATE
+            .iter()
+            .any(|tok| trimmed.contains(tok))
+        {
             continue;
         }
         kept.push(trimmed.to_string());
@@ -237,8 +232,11 @@ impl ProactiveOutreachGovernor {
                 "security" | "host_health" | "invariant_emergency"
             );
 
-        if is_quiet_hours_cst(now_s, self.policy.quiet_start_cst_hour, self.policy.quiet_end_cst_hour)
-            && !urgent_bypass
+        if is_quiet_hours_cst(
+            now_s,
+            self.policy.quiet_start_cst_hour,
+            self.policy.quiet_end_cst_hour,
+        ) && !urgent_bypass
         {
             return Ok(OutreachDecision {
                 schema: PROACTIVE_OUTREACH_SCHEMA.to_string(),
@@ -297,7 +295,8 @@ impl ProactiveOutreachGovernor {
             });
         }
 
-        self.last_sent_by_fp.insert(signal.fingerprint.clone(), now_s);
+        self.last_sent_by_fp
+            .insert(signal.fingerprint.clone(), now_s);
         self.last_sent_by_cat.insert(signal.category.clone(), now_s);
         self.recent_timestamps.push(now_s);
 

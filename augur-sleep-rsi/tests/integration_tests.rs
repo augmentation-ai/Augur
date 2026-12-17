@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use augur_sleep_rsi::consolidator::{
     compute_bounded_coherence, fsrs_retrievability, fsrs_review, srs_need_score,
@@ -39,8 +37,8 @@ struct ClearRoGate {
 
 impl ClearRoGate {
     fn acquire() -> Self {
-        let prev = std::env::var_os("AUG_READONLY_GATE");
-        std::env::remove_var("AUG_READONLY_GATE");
+        let prev = std::env::var_os("AUGUR_READ_ONLY");
+        std::env::remove_var("AUGUR_READ_ONLY");
         Self { prev }
     }
 }
@@ -48,8 +46,8 @@ impl ClearRoGate {
 impl Drop for ClearRoGate {
     fn drop(&mut self) {
         match &self.prev {
-            Some(v) => std::env::set_var("AUG_READONLY_GATE", v),
-            None => std::env::remove_var("AUG_READONLY_GATE"),
+            Some(v) => std::env::set_var("AUGUR_READ_ONLY", v),
+            None => std::env::remove_var("AUGUR_READ_ONLY"),
         }
     }
 }
@@ -152,7 +150,7 @@ fn t01_fsrs_read_time_bjork_monotone_and_coherence() {
 }
 
 #[test]
-fn t02_nightly_lora_excludes_derived_and_caps_recall_k() {
+fn t02_nightly_lora_excludes_derived_and_caps_retrieval_depth() {
     let scratch = ScratchDir::new("rs_t02");
     let con = NightlyLiquidLoraConsolidator::new(&scratch.state_dir()).expect("consolidator");
     let mut raw = sample_episodes(60);
@@ -199,14 +197,32 @@ fn t03_lora_manifest_chain_and_shadow_load_gate() {
     let eps = sample_episodes(6);
 
     let deferred = con
-        .run_consolidation_cycle(&eps, "night_defer", 1_797_209_000, None, true, None, Some(5.5), true)
+        .run_consolidation_cycle(
+            &eps,
+            "night_defer",
+            1_797_209_000,
+            None,
+            true,
+            None,
+            Some(5.5),
+            true,
+        )
         .expect("deferred");
     assert_eq!(deferred.status, ConsolidationStatus::ShadowDeferred);
     assert!(deferred.shadow_eval.deferred_due_to_load);
     assert!(!sdir.join(LORA_LEDGER_FILENAME).exists());
 
     let res1 = con
-        .run_consolidation_cycle(&eps, "night_ok", 1_797_209_000, None, true, None, Some(0.8), true)
+        .run_consolidation_cycle(
+            &eps,
+            "night_ok",
+            1_797_209_000,
+            None,
+            true,
+            None,
+            Some(0.8),
+            true,
+        )
         .expect("staged");
     assert_eq!(res1.status, ConsolidationStatus::Staged);
     assert!(res1.shadow_eval.shadow_passed);
@@ -215,7 +231,11 @@ fn t03_lora_manifest_chain_and_shadow_load_gate() {
     let m = res1.candidate_manifest.as_ref().expect("manifest");
     assert!(m.verify_integrity(&con.signer_seed).is_ok());
 
-    let dir_mode = fs::symlink_metadata(&sdir).expect("dir stat").permissions().mode() & 0o777;
+    let dir_mode = fs::symlink_metadata(&sdir)
+        .expect("dir stat")
+        .permissions()
+        .mode()
+        & 0o777;
     let ledger_mode = fs::symlink_metadata(sdir.join(LORA_LEDGER_FILENAME))
         .expect("ledger stat")
         .permissions()
@@ -256,7 +276,10 @@ fn t04_cooperative_wake_preemption_under_25ms_and_resume() {
     assert_eq!(pre.status, ConsolidationStatus::Preempted);
     assert!(pre.preemption.preempted);
     assert!(pre.preemption.checkpoint_saved);
-    assert_eq!(pre.preemption.resume_step.as_deref(), Some("synthesize_lora"));
+    assert_eq!(
+        pre.preemption.resume_step.as_deref(),
+        Some("synthesize_lora")
+    );
     assert!(pre.preemption.preempt_latency_ms < 25.0);
     assert!(!sdir.join(ACTIVE_HEAD_FILENAME).exists());
     assert!(sdir.join(LORA_CHECKPOINT_FILENAME).exists());
@@ -336,8 +359,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -396,8 +419,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -430,8 +453,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -441,7 +464,10 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
         )
         .expect("r_stale");
     assert_eq!(r_stale.decision, RatchetDecision::RolledBack);
-    assert!(r_stale.failures.iter().any(|f| f.starts_with("lineage_parent_mismatch:")));
+    assert!(r_stale
+        .failures
+        .iter()
+        .any(|f| f.starts_with("lineage_parent_mismatch:")));
 
     // Tampered manifest + sham tie + same-family judge must all fail closed
     let mut tampered = m2.clone();
@@ -455,8 +481,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "gen_a",
             "judge_a",
-            "claude",
-            "claude",
+            "evaluator",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -467,7 +493,10 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
         .expect("r_bad");
     assert_eq!(r_bad.decision, RatchetDecision::RolledBack);
     assert!(r_bad.failures.iter().any(|f| f.starts_with("manifest:")));
-    assert!(r_bad.failures.iter().any(|f| f.starts_with("matched_sham_margin:")));
+    assert!(r_bad
+        .failures
+        .iter()
+        .any(|f| f.starts_with("matched_sham_margin:")));
     assert!(r_bad.failures.iter().any(|f| f.starts_with("brief42:")));
 }
 
@@ -477,7 +506,8 @@ fn t06_multimodal_replay_bridge_bounds_and_scrub_refusals() {
     let _ro = ClearRoGate::acquire();
     let scratch = ScratchDir::new("rs_t06");
     let sdir = scratch.state_dir();
-    let bridge = MultimodalSleepReplayBridge::new(&sdir, 32, "multimodal_replay", 500).expect("bridge");
+    let bridge =
+        MultimodalSleepReplayBridge::new(&sdir, 32, "multimodal_replay", 500).expect("bridge");
 
     let mut p_vis = sample_percept(1, PerceptModality::Visual);
     let mut p_aud = sample_percept(2, PerceptModality::Audio);
@@ -500,7 +530,7 @@ fn t06_multimodal_replay_bridge_bounds_and_scrub_refusals() {
         & 0o777;
     assert_eq!(qmode, 0o600);
 
-    // Cap at RECALL_K = 50
+    // Cap at RECALL_K
     let many: Vec<MultimodalPercept> = (0..60)
         .map(|i| sample_percept(i, PerceptModality::Visual))
         .collect();
@@ -513,21 +543,37 @@ fn t06_multimodal_replay_bridge_bounds_and_scrub_refusals() {
     let mut bad_raw = sample_percept(90, PerceptModality::Visual);
     bad_raw.has_forbidden_raw_media = true;
     assert_eq!(
-        bridge.sanitize_percept(&bad_raw, None, 1_797_209_000).expect_err("raw").kind,
+        bridge
+            .sanitize_percept(&bad_raw, None, 1_797_209_000)
+            .expect_err("raw")
+            .kind,
         ErrorKind::SecurityIsolation
     );
 
     let mut bad_exif = sample_percept(91, PerceptModality::Visual);
     bad_exif.exif_stripped = false;
     assert_eq!(
-        bridge.sanitize_percept(&bad_exif, None, 1_797_209_000).expect_err("exif").kind,
+        bridge
+            .sanitize_percept(&bad_exif, None, 1_797_209_000)
+            .expect_err("exif")
+            .kind,
         ErrorKind::SecurityIsolation
     );
 
     let mut bad_pii = sample_percept(92, PerceptModality::Audio);
-    bad_pii.transcript_or_caption = Some(format!("user@example.com via {}", std::net::Ipv4Addr::new(100, 64, 0, 10)).as_str().to_string());
+    bad_pii.transcript_or_caption = Some(
+        format!(
+            "user@example.com via {}",
+            std::net::Ipv4Addr::new(100, 64, 0, 10)
+        )
+        .as_str()
+        .to_string(),
+    );
     assert_eq!(
-        bridge.sanitize_percept(&bad_pii, None, 1_797_209_000).expect_err("pii").kind,
+        bridge
+            .sanitize_percept(&bad_pii, None, 1_797_209_000)
+            .expect_err("pii")
+            .kind,
         ErrorKind::SecurityIsolation
     );
 
@@ -536,7 +582,9 @@ fn t06_multimodal_replay_bridge_bounds_and_scrub_refusals() {
     )
     .expect("json");
     assert_eq!(
-        MultimodalPercept::from_json(&raw_json).expect_err("raw_bytes json").kind,
+        MultimodalPercept::from_json(&raw_json)
+            .expect_err("raw_bytes json")
+            .kind,
         ErrorKind::SecurityIsolation
     );
 }
@@ -549,17 +597,26 @@ fn t07_ro_gate_plane1_isolation_symlinks_dry_run_and_integrated_cycle() {
     let sdir = scratch.state_dir();
     let eps = sample_episodes(5);
 
-    std::env::remove_var("AUG_READONLY_GATE");
+    std::env::remove_var("AUGUR_READ_ONLY");
     let con = NightlyLiquidLoraConsolidator::new(&sdir).expect("con");
     let dry = con
-        .run_consolidation_cycle(&eps, "dry", 1_797_209_000, None, true, None, Some(0.4), false)
+        .run_consolidation_cycle(
+            &eps,
+            "dry",
+            1_797_209_000,
+            None,
+            true,
+            None,
+            Some(0.4),
+            false,
+        )
         .expect("dry");
     assert_eq!(dry.mode, "dry_run");
     assert!(!sdir.exists());
 
-    // Strict AUG_READONLY_GATE rc=64 on BOTH "1" and " 0"
+    // Strict AUGUR_READ_ONLY rc=64 on BOTH "1" and " 0"
     for gate_val in ["1", " 0"] {
-        std::env::set_var("AUG_READONLY_GATE", gate_val);
+        std::env::set_var("AUGUR_READ_ONLY", gate_val);
         let err = con
             .run_consolidation_cycle(&eps, "ro", 1_797_209_000, None, true, None, Some(0.4), true)
             .expect_err("ro gate");
@@ -590,9 +647,9 @@ fn t07_ro_gate_plane1_isolation_symlinks_dry_run_and_integrated_cycle() {
         .expect_err("ro int");
         assert_eq!(err2.exit_code(), 64);
     }
-    std::env::remove_var("AUG_READONLY_GATE");
+    std::env::remove_var("AUGUR_READ_ONLY");
 
-    // Plane 1 isolation refuses Local, owner live store, workspace, .., and symlinks (rc=65)
+    // local state isolation refuses Local, owner live store, workspace, .., and symlinks (rc=65)
     let protected_path = std::env::temp_dir().join("live-store");
     let owner_store = std::env::temp_dir().join("shared_store");
     for bad_path in [
@@ -651,7 +708,8 @@ fn t07_ro_gate_plane1_isolation_symlinks_dry_run_and_integrated_cycle() {
     // Non-0600 file mode and hardlinked ledger files must fail closed (rc=65)
     let hl_path = sdir.join("hardlink_probe");
     fs::hard_link(sdir.join(RATCHET_LEDGER_FILENAME), &hl_path).expect("hardlink");
-    let hl_err = augur_sleep_rsi::security::read_verified_0600(&hl_path).expect_err("hardlink refused");
+    let hl_err =
+        augur_sleep_rsi::security::read_verified_0600(&hl_path).expect_err("hardlink refused");
     assert_eq!(hl_err.exit_code(), 65);
     let _ = fs::remove_file(&hl_path);
 
@@ -667,7 +725,10 @@ fn t08_resume_after_preemption_at_sign_manifest_shadow_eval_stage_and_cloud_secr
     let _ro = ClearRoGate::acquire();
     let eps = sample_episodes(6);
 
-    for (idx, preempt_step) in ["sign_manifest", "shadow_eval", "stage_candidate"].iter().enumerate() {
+    for (idx, preempt_step) in ["sign_manifest", "shadow_eval", "stage_candidate"]
+        .iter()
+        .enumerate()
+    {
         let scratch = ScratchDir::new("rs_t08");
         let sdir = scratch.state_dir();
         let con = NightlyLiquidLoraConsolidator::new(&sdir).expect("consolidator");
@@ -710,13 +771,19 @@ fn t08_resume_after_preemption_at_sign_manifest_shadow_eval_stage_and_cloud_secr
         "caption",
         256,
     );
-    assert!(ok_asia.is_ok(), "benign text with Asia and fantasia must pass");
+    assert!(
+        ok_asia.is_ok(),
+        "benign text with Asia and fantasia must pass"
+    );
     let bad_aws = augur_sleep_rsi::security::sanitize_clean_text(
         &format!("leaked token {}1234567890ABCDEF", "AKIA"),
         "caption",
         256,
     );
-    assert!(bad_aws.is_err(), "real AWS AKIA credential must be rejected");
+    assert!(
+        bad_aws.is_err(),
+        "real AWS AKIA credential must be rejected"
+    );
 }
 
 #[test]
@@ -758,8 +825,8 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -789,8 +856,8 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
         &b42_ok,
         "nightly_lora_synthesizer_v1",
         "frozen_rsi_oracle_v1",
-        "gemini",
-        "claude",
+        "candidate",
+        "evaluator",
         true,
         "heldout_rsi_v1",
         0.0,
@@ -798,13 +865,17 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
         false,
         true,
     );
-    assert!(fail_res.is_err(), "ratchet commit must fail when ledger write fails");
+    assert!(
+        fail_res.is_err(),
+        "ratchet commit must fail when ledger write fails"
+    );
     fs::set_permissions(&ledger_path, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(con.active_block_sha256().unwrap(), b1_sha);
 
     // Inject an unterminated 500-byte interrupted ledger tail AND stale unbacked active_head pointing to m2
     let orig_ledger = fs::read_to_string(&ledger_path).unwrap();
-    let partial_tail = "{\"schema_version\":\"augur.sleep-consolidation-rsi/1\",\"partial\":".repeat(9);
+    let partial_tail =
+        "{\"schema_version\":\"augur.sleep-consolidation-rsi/1\",\"partial\":".repeat(9);
     let partial_500 = &partial_tail.as_bytes()[..499.min(partial_tail.len())];
     let mut interrupted = orig_ledger.into_bytes();
     interrupted.extend_from_slice(partial_500);
@@ -845,8 +916,8 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -874,10 +945,22 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
     let eps = sample_episodes(6);
 
     let deferred = con
-        .run_consolidation_cycle(&eps, "c_def", 1_797_209_000, None, true, None, Some(6.5), true)
+        .run_consolidation_cycle(
+            &eps,
+            "c_def",
+            1_797_209_000,
+            None,
+            true,
+            None,
+            Some(6.5),
+            true,
+        )
         .expect("deferred");
     assert_eq!(deferred.status, ConsolidationStatus::ShadowDeferred);
-    let m_def = deferred.candidate_manifest.as_ref().expect("manifest exists");
+    let m_def = deferred
+        .candidate_manifest
+        .as_ref()
+        .expect("manifest exists");
     assert!(!sdir.join(LORA_LEDGER_FILENAME).exists());
 
     let mut cats_ok = BTreeMap::new();
@@ -906,8 +989,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -917,8 +1000,14 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
         )
         .expect("r_none");
     assert_eq!(r_none.decision, RatchetDecision::RolledBack);
-    assert!(r_none.failures.iter().any(|f| f == "shadow:missing_shadow_eval"));
-    assert!(r_none.failures.iter().any(|f| f == "shadow:unstaged_candidate"));
+    assert!(r_none
+        .failures
+        .iter()
+        .any(|f| f == "shadow:missing_shadow_eval"));
+    assert!(r_none
+        .failures
+        .iter()
+        .any(|f| f == "shadow:unstaged_candidate"));
     assert_eq!(con.active_block_sha256().unwrap(), GENESIS_HASH);
 
     // 2) deferred shadow_eval MUST NOT promote
@@ -931,8 +1020,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -943,7 +1032,10 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
         .expect("r_def");
     assert_eq!(r_def.decision, RatchetDecision::RolledBack);
     assert!(r_def.failures.iter().any(|f| f == "shadow:shadow_deferred"));
-    assert!(r_def.failures.iter().any(|f| f == "shadow:unstaged_candidate"));
+    assert!(r_def
+        .failures
+        .iter()
+        .any(|f| f == "shadow:unstaged_candidate"));
     assert_eq!(con.active_block_sha256().unwrap(), GENESIS_HASH);
 
     // 3) Synthetic passing ShadowEvalOutcome WITHOUT staged LORA_LEDGER_FILENAME row MUST NOT promote
@@ -968,8 +1060,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "candidate",
+            "evaluator",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -979,7 +1071,10 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
         )
         .expect("r_unstaged");
     assert_eq!(r_unstaged.decision, RatchetDecision::RolledBack);
-    assert!(r_unstaged.failures.iter().any(|f| f == "shadow:unstaged_candidate"));
+    assert!(r_unstaged
+        .failures
+        .iter()
+        .any(|f| f == "shadow:unstaged_candidate"));
     assert_eq!(con.active_block_sha256().unwrap(), GENESIS_HASH);
 }
 

@@ -30,8 +30,15 @@ type Routes = [Option<SocketAddr>; 3];
 const NAMES: [&str; 3] = ["gemma-4-26b", "gpt-oss-120b", "nemotron-3"];
 
 fn address(raw: &str) -> Result<SocketAddr> {
-    let addr: SocketAddr = if let Some((_, port)) = raw.split_once(':').filter(|(name, _)| name.strip_suffix("host") == Some("local")) {
-        (std::net::Ipv4Addr::from([127, 0, 0, 1]), port.parse::<u16>()?).into()
+    let addr: SocketAddr = if let Some((_, port)) = raw
+        .split_once(':')
+        .filter(|(name, _)| name.strip_suffix("host") == Some("local"))
+    {
+        (
+            std::net::Ipv4Addr::from([127, 0, 0, 1]),
+            port.parse::<u16>()?,
+        )
+            .into()
     } else {
         raw.parse()?
     };

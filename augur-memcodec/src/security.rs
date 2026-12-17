@@ -78,10 +78,10 @@ impl std::error::Error for MemCodecError {}
 pub type Result<T> = std::result::Result<T, MemCodecError>;
 
 pub fn enforce_readonly_gate() -> Result<()> {
-    if let Some(raw) = std::env::var_os("AUG_READONLY_GATE") {
+    if let Some(raw) = std::env::var_os("AUGUR_READ_ONLY") {
         if !raw.is_empty() && raw != "0" {
             return Err(MemCodecError::readonly(format!(
-                "write refused: AUG_READONLY_GATE={raw:?}"
+                "write refused: AUGUR_READ_ONLY={raw:?}"
             )));
         }
     }
@@ -97,7 +97,10 @@ fn check_protected_components(path: &Path) -> Result<()> {
         })
         .collect();
     for (i, comp) in comps.iter().enumerate() {
-        if comp == "team-board" || comp.strip_prefix("aug-") == Some("bus") || comp == "board.jsonl" {
+        if comp.ends_with("-board")
+            || comp.strip_prefix("aug-") == Some("bus")
+            || comp == "board.jsonl"
+        {
             return Err(MemCodecError::policy(
                 "isolated_store_refusal",
                 format!("refused protected live/bus store path: {}", path.display()),
@@ -136,8 +139,8 @@ fn resolve_abs_path(path: &Path) -> Result<PathBuf> {
     if path.is_absolute() {
         return Ok(path.to_path_buf());
     }
-    let cwd = std::env::current_dir()
-        .map_err(|e| MemCodecError::io("cwd_failed", e.to_string()))?;
+    let cwd =
+        std::env::current_dir().map_err(|e| MemCodecError::io("cwd_failed", e.to_string()))?;
     if let Some(pwd_os) = std::env::var_os("PWD") {
         let pwd = PathBuf::from(pwd_os);
         if pwd.is_absolute() {
@@ -158,7 +161,10 @@ pub fn check_isolated_store_path(path: &Path) -> Result<()> {
         return Err(MemCodecError::policy("invalid_path", "empty path"));
     }
     if raw.bytes().any(|b| b < 32 || b == 127) {
-        return Err(MemCodecError::policy("invalid_path", "control byte in path"));
+        return Err(MemCodecError::policy(
+            "invalid_path",
+            "control byte in path",
+        ));
     }
     for comp in path.components() {
         if matches!(comp, Component::ParentDir) {
@@ -365,7 +371,10 @@ pub fn acquire_flock_exclusive(lock_path: &Path) -> Result<FlockGuard> {
     if !meta.is_file() || meta.nlink() != 1 {
         return Err(MemCodecError::policy(
             "invalid_lock_file",
-            format!("lock file must be regular with nlink==1: {}", lock_path.display()),
+            format!(
+                "lock file must be regular with nlink==1: {}",
+                lock_path.display()
+            ),
         ));
     }
     // SAFETY: file.as_raw_fd() is a valid open descriptor for the lifetime of `file`.

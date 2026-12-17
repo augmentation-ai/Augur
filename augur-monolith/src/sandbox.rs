@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Strictly contained scripted tools (`sandbox_list`, `sandbox_read`, `sandbox_write`,
 //! `sandbox_test`, `memory_search`) and structured multi-step agent loop primitives.
@@ -97,9 +95,11 @@ impl Drop for ProcessGroupGuard {
 fn check_sandbox_forbidden_fragments(path_str: &str) -> Result<()> {
     let low = path_str.to_ascii_lowercase().replace('\\', "/");
     if crate::security::restricted_fragment(&low, crate::security::BOARD_DENY) {
-        return Err(MonolithError::isolation_blocked("protected board path refused"));
+        return Err(MonolithError::isolation_blocked(
+            "protected board path refused",
+        ));
     }
-    for frag in ["team-board", "board.jsonl", "memory-v3"] {
+    for frag in ["-board", "board.jsonl", "memory-v3"] {
         if low.contains(frag) {
             return Err(MonolithError::isolation_blocked(format!(
                 "forbidden shared/store path refused in sandbox: {frag}"
@@ -200,9 +200,8 @@ pub fn resolve_contained_path(
     let trimmed = rel.trim();
     check_sandbox_forbidden_fragments(trimmed)?;
 
-    let root_meta = fs::symlink_metadata(root_canon).map_err(|e| {
-        MonolithError::isolation_blocked(format!("sandbox root stat failed: {e}"))
-    })?;
+    let root_meta = fs::symlink_metadata(root_canon)
+        .map_err(|e| MonolithError::isolation_blocked(format!("sandbox root stat failed: {e}")))?;
     if root_meta.file_type().is_symlink() || !root_meta.file_type().is_dir() {
         return Err(MonolithError::isolation_blocked(
             "sandbox root became symlink or non-directory",
@@ -239,7 +238,11 @@ pub fn resolve_contained_path(
                 })?;
                 comps.push(ps.to_string());
             }
-            Component::ParentDir => return Err(MonolithError::isolation_blocked("parent traversal '..' refused in sandbox path")),
+            Component::ParentDir => {
+                return Err(MonolithError::isolation_blocked(
+                    "parent traversal '..' refused in sandbox path",
+                ))
+            }
             Component::RootDir | Component::Prefix(_) => {
                 return Err(MonolithError::isolation_blocked(
                     "root or prefix component refused in sandbox path",
@@ -383,9 +386,7 @@ pub fn sandbox_list(root_canon: &Path, rel_dir: &str) -> Result<String> {
         .read(true)
         .custom_flags(O_NOFOLLOW_FLAG)
         .open(&target)
-        .map_err(|e| {
-            MonolithError::isolation_blocked(format!("sandbox_list open failed: {e}"))
-        })?;
+        .map_err(|e| MonolithError::isolation_blocked(format!("sandbox_list open failed: {e}")))?;
     let dmeta = dir_file
         .metadata()
         .map_err(|e| MonolithError::isolation_blocked(format!("sandbox_list fstat failed: {e}")))?;
@@ -458,9 +459,7 @@ pub fn sandbox_read(root_canon: &Path, rel_path: &str, max_bytes: Option<usize>)
         ));
     }
 
-    let cap = max_bytes
-        .unwrap_or(4096)
-        .clamp(1, MAX_SANDBOX_READ_BYTES);
+    let cap = max_bytes.unwrap_or(4096).clamp(1, MAX_SANDBOX_READ_BYTES);
     let mut buf = Vec::new();
     file.take((cap + 1) as u64)
         .read_to_end(&mut buf)
@@ -610,7 +609,8 @@ fn validate_python_target_candidate(
         }
     }
 
-    let must_check_explicit = base == "." || base == ".." || base.contains('/') || base.contains('\\');
+    let must_check_explicit =
+        base == "." || base == ".." || base.contains('/') || base.contains('\\');
     let mut matched_file = false;
     for cand in &probes {
         let joined = root_canon.join(cand);
@@ -648,11 +648,7 @@ fn is_python_discovery_file(name: &str, custom_pattern: bool) -> bool {
         || name == "__init__.py"
 }
 
-fn walk_python_discovery_dir(
-    root_real: &Path,
-    dir: &Path,
-    custom_pattern: bool,
-) -> Result<()> {
+fn walk_python_discovery_dir(root_real: &Path, dir: &Path, custom_pattern: bool) -> Result<()> {
     let entries = fs::read_dir(dir).map_err(|e| {
         MonolithError::isolation_blocked(format!(
             "sandbox_test failed reading python discovery dir {}: {e}",
@@ -734,7 +730,11 @@ fn validate_runner_args(root_canon: &Path, runner: &str, args: &[String]) -> Res
         }
     }
 
-    let actual_runner = if runner == "python" { "python3" } else { runner };
+    let actual_runner = if runner == "python" {
+        "python3"
+    } else {
+        runner
+    };
     match actual_runner {
         "sh" => {
             if args.is_empty() {
@@ -747,7 +747,8 @@ fn validate_runner_args(root_canon: &Path, runner: &str, args: &[String]) -> Res
                     "sandbox_test refused shell flag or bundled dash argument",
                 ));
             }
-            let script_path = resolve_contained_path(root_canon, &args[0], ContainmentMode::ReadFile)?;
+            let script_path =
+                resolve_contained_path(root_canon, &args[0], ContainmentMode::ReadFile)?;
             let _ = script_path;
         }
         "python3" => {
@@ -827,7 +828,9 @@ fn validate_runner_args(root_canon: &Path, runner: &str, args: &[String]) -> Res
                 }
                 if saw_module
                     && (arg.starts_with("--p")
-                        || (arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains('p'))
+                        || (arg.starts_with('-')
+                            && !arg.starts_with("--")
+                            && arg[1..].contains('p'))
                         || arg.contains('*')
                         || (arg.starts_with('-')
                             && !matches!(
@@ -1202,13 +1205,14 @@ pub fn sandbox_test(
     } else {
         cmd.args(args);
     }
-    let parent_path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".to_string());
+    let parent_path =
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".to_string());
     cmd.current_dir(&root_real)
         .env_clear()
         .env("PATH", &parent_path)
         .env("HOME", &root_real)
         .env("TMPDIR", &root_real)
-        .env("AUG_READONLY_GATE", "0")
+        .env("AUGUR_READ_ONLY", "0")
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1463,7 +1467,16 @@ pub fn validate_browser_url_loopback_only(url: &str) -> Result<(SocketAddr, Stri
 
     if let Some(qpos) = low.find('?') {
         let query = &low[qpos + 1..];
-        for field in ["token", "api_key", "apikey", "access_token", "secret", "password", "passwd", "auth"] {
+        for field in [
+            "token",
+            "api_key",
+            "apikey",
+            "access_token",
+            "secret",
+            "password",
+            "passwd",
+            "auth",
+        ] {
             if query.contains(&format!("{field}=")) {
                 return Err(MonolithError::policy_blocked(
                     "sandbox_browser_verify refused credential query parameter in URL",
@@ -1739,7 +1752,11 @@ pub fn sandbox_browser_verify(
             } else {
                 "sandbox_browser_connect_failed"
             };
-            MonolithError::with_exit(code, 69, format!("loopback connect failed ({sock_addr}): {e}"))
+            MonolithError::with_exit(
+                code,
+                69,
+                format!("loopback connect failed ({sock_addr}): {e}"),
+            )
         })?;
         let write_rem = deadline
             .checked_duration_since(Instant::now())
@@ -1757,10 +1774,18 @@ pub fn sandbox_browser_verify(
             "GET {req_target} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nUser-Agent: AugurSandboxBrowser/1.0\r\n\r\n"
         );
         stream.write_all(req.as_bytes()).map_err(|e| {
-            MonolithError::with_exit("sandbox_browser_write_failed", 69, format!("write error: {e}"))
+            MonolithError::with_exit(
+                "sandbox_browser_write_failed",
+                69,
+                format!("write error: {e}"),
+            )
         })?;
         stream.flush().map_err(|e| {
-            MonolithError::with_exit("sandbox_browser_flush_failed", 69, format!("flush error: {e}"))
+            MonolithError::with_exit(
+                "sandbox_browser_flush_failed",
+                69,
+                format!("flush error: {e}"),
+            )
         })?;
 
         let mut resp_bytes = Vec::new();
@@ -1801,7 +1826,10 @@ pub fn sandbox_browser_verify(
                     return Err(MonolithError::with_exit(
                         "sandbox_browser_timeout",
                         69,
-                        format!("sandbox_browser_verify timed out after {}ms: {e}", timeout_val),
+                        format!(
+                            "sandbox_browser_verify timed out after {}ms: {e}",
+                            timeout_val
+                        ),
                     ));
                 }
                 Err(e) => {
@@ -1920,9 +1948,7 @@ pub fn tool_memory_search(
     for (idx, fac) in loaded.factory_context_ro.iter().enumerate() {
         let fac_id = format!("state_fac_{idx}");
         if seen_ids.insert(fac_id.clone()) {
-            active_records.push(crate::memory_cascade::MemoryRecord::workspace(
-                fac_id, fac,
-            ));
+            active_records.push(crate::memory_cascade::MemoryRecord::workspace(fac_id, fac));
         }
     }
 
@@ -1993,9 +2019,9 @@ pub fn parse_agent_tool_call(raw: &str) -> Result<Option<AgentToolCall>> {
     let parsed = strict_json_parse(candidate).map_err(|e| {
         MonolithError::policy_blocked(format!("malformed tool_call JSON refused: {}", e.detail))
     })?;
-    let root_obj = parsed.as_obj().ok_or_else(|| {
-        MonolithError::policy_blocked("tool_call payload must be a JSON object")
-    })?;
+    let root_obj = parsed
+        .as_obj()
+        .ok_or_else(|| MonolithError::policy_blocked("tool_call payload must be a JSON object"))?;
     let call_obj = match root_obj.get("tool_call") {
         Some(inner) => inner.as_obj().ok_or_else(|| {
             MonolithError::policy_blocked("tool_call field must be a JSON object")
@@ -2011,7 +2037,8 @@ pub fn parse_agent_tool_call(raw: &str) -> Result<Option<AgentToolCall>> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| MonolithError::policy_blocked("tool_call missing tool name"))?;
 
-    if !matches!(tool_name,
+    if !matches!(
+        tool_name,
         "sandbox_list"
             | "sandbox_read"
             | "sandbox_write"
@@ -2051,7 +2078,9 @@ fn optional_str_arg<'a>(
     match obj.get(key) {
         None => Ok(None),
         Some(JsonValue::Str(s)) => Ok(Some(s.as_str())),
-        Some(_) => Err(MonolithError::policy_blocked(format!("{tool} '{key}' parameter must be a string"))),
+        Some(_) => Err(MonolithError::policy_blocked(format!(
+            "{tool} '{key}' parameter must be a string"
+        ))),
     }
 }
 
@@ -2101,7 +2130,9 @@ pub fn execute_allowlisted_tool(
             let path = args_obj
                 .get("path")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| MonolithError::policy_blocked("sandbox_read requires 'path' string"))?;
+                .ok_or_else(|| {
+                    MonolithError::policy_blocked("sandbox_read requires 'path' string")
+                })?;
             let max_bytes = match args_obj.get("max_bytes") {
                 None => None,
                 Some(v) => {
@@ -2137,7 +2168,9 @@ pub fn execute_allowlisted_tool(
             let path = args_obj
                 .get("path")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| MonolithError::policy_blocked("sandbox_write requires 'path' string"))?;
+                .ok_or_else(|| {
+                    MonolithError::policy_blocked("sandbox_write requires 'path' string")
+                })?;
             let content = args_obj
                 .get("content")
                 .and_then(|v| v.as_str())
@@ -2172,7 +2205,9 @@ pub fn execute_allowlisted_tool(
                 })?;
                 for item in slice {
                     let s = item.as_str().ok_or_else(|| {
-                        MonolithError::policy_blocked("sandbox_test 'args' elements must be strings")
+                        MonolithError::policy_blocked(
+                            "sandbox_test 'args' elements must be strings",
+                        )
                     })?;
                     argv.push(s.to_string());
                 }
@@ -2253,7 +2288,9 @@ pub fn execute_allowlisted_tool(
                 None => None,
                 Some(v) => {
                     let n = v.as_i64().filter(|&x| x > 0).ok_or_else(|| {
-                        MonolithError::policy_blocked("memory_search max_results must be positive int")
+                        MonolithError::policy_blocked(
+                            "memory_search max_results must be positive int",
+                        )
                     })?;
                     Some(n as usize)
                 }
@@ -2262,7 +2299,10 @@ pub fn execute_allowlisted_tool(
             Ok(ToolExecutionResult {
                 tool: "memory_search".to_string(),
                 ok: true,
-                summary: format!("searched memory for '{}'", truncate_chars_clean(query.trim(), 48)),
+                summary: format!(
+                    "searched memory for '{}'",
+                    truncate_chars_clean(query.trim(), 48)
+                ),
                 output: sanitize_tool_output_for_prompt(&out, MAX_TOOL_OUTPUT_CHARS),
             })
         }

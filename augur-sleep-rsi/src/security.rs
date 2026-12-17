@@ -1,10 +1,8 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
-//! Fail-closed Plane 1 isolation, O_NOFOLLOW + atomic 0600 + flock I/O,
+//! Fail-closed local state isolation, O_NOFOLLOW + atomic 0600 + flock I/O,
 //! pure-Rust FIPS 180-4 SHA-256 + RFC 2104 HMAC-SHA256, and strict JSON codec.
 
 use crate::{Result, SleepRsiError};
@@ -53,15 +51,39 @@ fn restricted_fragment(text: &str, pins: &[(usize, u32, &str)]) -> bool {
 }
 // SHA-256 deny pins keep private names out of public diagnostics.
 const STORE_DENY: &[(usize, u32, &str)] = &[
-    (7, 786, "b93d1d4b19afbe7d80d0d8fc433d9ca907413336978eac4c3032fcb45c0e019e"),
-    (12, 1315, "26ff8279f1b4972cd457d6b0401f2ca6a5c60672edf3f82c8e338b0c8f2fca32"),
-    (15, 1446, "82aaebbfb2aa4c8915822b263f8709407a5b78956a082a4275f9503ecf2fb3d0"),
+    (
+        7,
+        786,
+        "b93d1d4b19afbe7d80d0d8fc433d9ca907413336978eac4c3032fcb45c0e019e",
+    ),
+    (
+        12,
+        1315,
+        "26ff8279f1b4972cd457d6b0401f2ca6a5c60672edf3f82c8e338b0c8f2fca32",
+    ),
+    (
+        15,
+        1446,
+        "82aaebbfb2aa4c8915822b263f8709407a5b78956a082a4275f9503ecf2fb3d0",
+    ),
 ];
 // SHA-256 deny pins keep private names out of public diagnostics.
 const ROUTE_DENY: &[(usize, u32, &str)] = &[
-    (6, 636, "73a637e5a27c95a1c3909a1c43246d84b8c514d357f179f6588d99bdd5b471b7"),
-    (6, 639, "e1b8e6fc1a4d859b40d7d418b5ed2893410607c46479fcad336168025d32fb80"),
-    (7, 650, "082c23067d409e6450057266b6edda11548cb88aa69cc79e6bdd59a6a3051fcd"),
+    (
+        6,
+        636,
+        "73a637e5a27c95a1c3909a1c43246d84b8c514d357f179f6588d99bdd5b471b7",
+    ),
+    (
+        6,
+        639,
+        "e1b8e6fc1a4d859b40d7d418b5ed2893410607c46479fcad336168025d32fb80",
+    ),
+    (
+        7,
+        650,
+        "082c23067d409e6450057266b6edda11548cb88aa69cc79e6bdd59a6a3051fcd",
+    ),
 ];
 const FORBIDDEN_STORE_FRAGMENTS: &[&str] = &[
     "memory-v3",
@@ -76,7 +98,7 @@ const FORBIDDEN_STORE_FRAGMENTS: &[&str] = &[
 ];
 
 // Cryptographic SHA-256 pins of protected owner live-store directory segments so
-// Plane 1 isolation fails closed without embedding raw owner handles in source.
+// local state isolation fails closed without embedding raw owner handles in source.
 const FORBIDDEN_SEGMENT_SHA256: &[&str] = &[
     "59896a3d5e2de546e513a2714bafeaf58b4d8deaa8c9ecf0a86cc0db63ef9ed2",
     "20c356ce2998c3afcb135ef6d8de07ca01c1b4cf6a05936a063798203e529d34",
@@ -133,7 +155,7 @@ pub fn utc_now_iso() -> String {
 // Read-Only Gate (rc=64)
 // ---------------------------------------------------------------------------
 pub fn is_readonly_gated() -> bool {
-    match std::env::var_os("AUG_READONLY_GATE") {
+    match std::env::var_os("AUGUR_READ_ONLY") {
         None => false,
         Some(v) => !v.is_empty() && v != "0",
     }
@@ -142,15 +164,15 @@ pub fn is_readonly_gated() -> bool {
 pub fn require_write_allowed(op: &str) -> Result<()> {
     if is_readonly_gated() {
         return Err(SleepRsiError::read_only(
-            "aug_readonly_gate",
-            format!("BLOCKED: AUG_READONLY_GATE refuses {op} write (rc=64)"),
+            "augur_read_only",
+            format!("BLOCKED: AUGUR_READ_ONLY refuses {op} write (rc=64)"),
         ));
     }
     Ok(())
 }
 
 // ---------------------------------------------------------------------------
-// Plane 1 Store Isolation & Symlink/Control/Traversal Enforcement (rc=65)
+// local state Store Isolation & Symlink/Control/Traversal Enforcement (rc=65)
 // ---------------------------------------------------------------------------
 fn check_raw_control_and_fragments(raw_bytes: &[u8], label: &str) -> Result<()> {
     if raw_bytes.is_empty() || raw_bytes.iter().any(|&b| b < 32 || b == 127) {
@@ -163,13 +185,16 @@ fn check_raw_control_and_fragments(raw_bytes: &[u8], label: &str) -> Result<()> 
         .to_ascii_lowercase()
         .replace('\\', "/");
     if restricted_fragment(&lossy, STORE_DENY) {
-        return Err(SleepRsiError::security("forbidden_store_path", "protected store refused"));
+        return Err(SleepRsiError::security(
+            "forbidden_store_path",
+            "protected store refused",
+        ));
     }
     for frag in FORBIDDEN_STORE_FRAGMENTS {
         if lossy.contains(frag) {
             return Err(SleepRsiError::security(
                 "forbidden_store_path",
-                format!("Plane 1 isolation refused {label} containing {frag:?}"),
+                format!("local state isolation refused {label} containing {frag:?}"),
             ));
         }
     }
@@ -180,14 +205,14 @@ fn check_raw_control_and_fragments(raw_bytes: &[u8], label: &str) -> Result<()> 
         if seg == "shared" {
             return Err(SleepRsiError::security(
                 "forbidden_shared_segment",
-                format!("Plane 1 isolation refused shared segment in {label}"),
+                format!("local state isolation refused shared segment in {label}"),
             ));
         }
         let seg_hash = sha256_hex(seg.as_bytes());
         if FORBIDDEN_SEGMENT_SHA256.iter().any(|&h| h == seg_hash) {
             return Err(SleepRsiError::security(
                 "forbidden_owner_store_segment",
-                format!("Plane 1 isolation refused protected owner store segment in {label}"),
+                format!("local state isolation refused protected owner store segment in {label}"),
             ));
         }
     }
@@ -222,7 +247,10 @@ pub fn assert_plane1_bridge_dir(target_dir: &Path) -> Result<PathBuf> {
                     if meta.file_type().is_symlink() {
                         return Err(SleepRsiError::security(
                             "symlink_refused",
-                            format!("Refusing symlink in Plane 1 ancestry: {}", cur.display()),
+                            format!(
+                                "Refusing symlink in local state ancestry: {}",
+                                cur.display()
+                            ),
                         ));
                     }
                 }
@@ -268,14 +296,20 @@ pub fn ensure_safe_dir_0700(dir_path: &Path, create: bool) -> Result<PathBuf> {
         if !create {
             return Err(SleepRsiError::security(
                 "missing_state_dir",
-                format!("Missing Plane 1 state dir: {}", checked.display()),
+                format!("Missing local state state dir: {}", checked.display()),
             ));
         }
         fs::create_dir_all(&checked).map_err(|e| {
-            SleepRsiError::io("mkdir_failed", format!("create_dir_all {}: {e}", checked.display()))
+            SleepRsiError::io(
+                "mkdir_failed",
+                format!("create_dir_all {}: {e}", checked.display()),
+            )
         })?;
         fs::set_permissions(&checked, fs::Permissions::from_mode(0o700)).map_err(|e| {
-            SleepRsiError::io("chmod_failed", format!("chmod 0700 {}: {e}", checked.display()))
+            SleepRsiError::io(
+                "chmod_failed",
+                format!("chmod 0700 {}: {e}", checked.display()),
+            )
         })?;
     }
     let meta = fs::symlink_metadata(&checked).map_err(|e| {
@@ -312,7 +346,11 @@ pub fn check_safe_file_meta(path: &Path, meta: &fs::Metadata) -> Result<()> {
     if meta.nlink() != 1 {
         return Err(SleepRsiError::security(
             "hardlink_refused",
-            format!("Refusing hardlinked file (nlink={}): {}", meta.nlink(), path.display()),
+            format!(
+                "Refusing hardlinked file (nlink={}): {}",
+                meta.nlink(),
+                path.display()
+            ),
         ));
     }
     if meta.uid() != proc_euid() {
@@ -332,18 +370,22 @@ pub fn check_safe_file_meta(path: &Path, meta: &fs::Metadata) -> Result<()> {
 
 pub fn read_verified_0600(path: &Path) -> Result<String> {
     let parent = path.parent().ok_or_else(|| {
-        SleepRsiError::security("invalid_file_parent", format!("Missing parent for {}", path.display()))
+        SleepRsiError::security(
+            "invalid_file_parent",
+            format!("Missing parent for {}", path.display()),
+        )
     })?;
     assert_plane1_bridge_dir(parent)?;
-    let lmeta = fs::symlink_metadata(path).map_err(|e| {
-        SleepRsiError::security("missing_file", format!("{}: {e}", path.display()))
-    })?;
+    let lmeta = fs::symlink_metadata(path)
+        .map_err(|e| SleepRsiError::security("missing_file", format!("{}: {e}", path.display())))?;
     check_safe_file_meta(path, &lmeta)?;
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(O_NOFOLLOW_FLAG)
         .open(path)
-        .map_err(|e| SleepRsiError::security("open_nofollow_failed", format!("{}: {e}", path.display())))?;
+        .map_err(|e| {
+            SleepRsiError::security("open_nofollow_failed", format!("{}: {e}", path.display()))
+        })?;
     let fmeta = file
         .metadata()
         .map_err(|e| SleepRsiError::security("fstat_failed", format!("{}: {e}", path.display())))?;
@@ -454,11 +496,17 @@ pub fn recover_jsonl_incomplete_tail(path: &Path) -> Result<bool> {
 
 fn atomic_write_bytes_0600_impl(dst: &Path, data: &[u8], sync: bool) -> Result<()> {
     let parent = dst.parent().ok_or_else(|| {
-        SleepRsiError::security("missing_parent", format!("Missing parent for {}", dst.display()))
+        SleepRsiError::security(
+            "missing_parent",
+            format!("Missing parent for {}", dst.display()),
+        )
     })?;
     let canon_dir = ensure_safe_dir_0700(parent, true)?;
     let name = dst.file_name().ok_or_else(|| {
-        SleepRsiError::security("missing_filename", format!("Missing file name for {}", dst.display()))
+        SleepRsiError::security(
+            "missing_filename",
+            format!("Missing file name for {}", dst.display()),
+        )
     })?;
     let clean_dst = canon_dir.join(name);
     if let Ok(meta) = fs::symlink_metadata(&clean_dst) {
@@ -484,7 +532,9 @@ fn atomic_write_bytes_0600_impl(dst: &Path, data: &[u8], sync: bool) -> Result<(
         .mode(0o600)
         .custom_flags(O_NOFOLLOW_FLAG)
         .open(&tmp_path)
-        .map_err(|e| SleepRsiError::io("create_tmp_failed", format!("{}: {e}", tmp_path.display())))?;
+        .map_err(|e| {
+            SleepRsiError::io("create_tmp_failed", format!("{}: {e}", tmp_path.display()))
+        })?;
 
     let write_res = if sync {
         file.write_all(data).and_then(|()| file.sync_all())
@@ -532,11 +582,17 @@ pub fn atomic_write_json_0600_nosync(dst: &Path, val: &JsonVal) -> Result<()> {
 
 pub fn append_jsonl_0600(ledger: &Path, val: &JsonVal) -> Result<()> {
     let parent = ledger.parent().ok_or_else(|| {
-        SleepRsiError::security("missing_parent", format!("Missing parent for {}", ledger.display()))
+        SleepRsiError::security(
+            "missing_parent",
+            format!("Missing parent for {}", ledger.display()),
+        )
     })?;
     let canon_dir = ensure_safe_dir_0700(parent, true)?;
     let name = ledger.file_name().ok_or_else(|| {
-        SleepRsiError::security("missing_filename", format!("Missing filename for {}", ledger.display()))
+        SleepRsiError::security(
+            "missing_filename",
+            format!("Missing filename for {}", ledger.display()),
+        )
     })?;
     let clean_ledger = canon_dir.join(name);
     if let Ok(meta) = fs::symlink_metadata(&clean_ledger) {
@@ -544,23 +600,33 @@ pub fn append_jsonl_0600(ledger: &Path, val: &JsonVal) -> Result<()> {
     }
 
     let mut file = OpenOptions::new()
-
         .create(true)
         .append(true)
         .mode(0o600)
         .custom_flags(O_NOFOLLOW_FLAG)
         .open(&clean_ledger)
-        .map_err(|e| SleepRsiError::io("open_append_failed", format!("{}: {e}", clean_ledger.display())))?;
-    let fmeta = file
-        .metadata()
-        .map_err(|e| SleepRsiError::security("fstat_append_failed", format!("{}: {e}", clean_ledger.display())))?;
+        .map_err(|e| {
+            SleepRsiError::io(
+                "open_append_failed",
+                format!("{}: {e}", clean_ledger.display()),
+            )
+        })?;
+    let fmeta = file.metadata().map_err(|e| {
+        SleepRsiError::security(
+            "fstat_append_failed",
+            format!("{}: {e}", clean_ledger.display()),
+        )
+    })?;
     check_safe_file_meta(&clean_ledger, &fmeta)?;
 
     let pre_len = fmeta.len();
     let mut line = to_canonical_json(val);
     line.push('\n');
     let _ = file.seek(SeekFrom::End(0));
-    if let Err(e) = file.write_all(line.as_bytes()).and_then(|()| file.sync_all()) {
+    if let Err(e) = file
+        .write_all(line.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
         // Revert partial/unterminated write on failure so no incomplete tail stays active.
         let _ = file.set_len(pre_len);
         let _ = file.sync_all();
@@ -643,12 +709,14 @@ where
             .mode(0o600)
             .custom_flags(O_NOFOLLOW_FLAG)
             .open(&lock_path)
-            .map_err(|e| SleepRsiError::security("open_lock_failed", format!("{}: {e}", lock_path.display())))?
+            .map_err(|e| {
+                SleepRsiError::security("open_lock_failed", format!("{}: {e}", lock_path.display()))
+            })?
     };
 
-    let meta = file
-        .metadata()
-        .map_err(|e| SleepRsiError::security("fstat_lock_failed", format!("{}: {e}", lock_path.display())))?;
+    let meta = file.metadata().map_err(|e| {
+        SleepRsiError::security("fstat_lock_failed", format!("{}: {e}", lock_path.display()))
+    })?;
     check_safe_file_meta(&lock_path, &meta)?;
 
     let op = if shared { LOCK_SH } else { LOCK_EX };
@@ -738,9 +806,15 @@ pub fn check_finite_nonneg(v: f64, label: &str) -> Result<f64> {
 
 fn contains_ascii_email(s: &str) -> bool {
     for tok in s.split_whitespace() {
-        let t = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '@' && c != '.' && c != '_' && c != '-' && c != '+');
+        let t = tok.trim_matches(|c: char| {
+            !c.is_ascii_alphanumeric() && c != '@' && c != '.' && c != '_' && c != '-' && c != '+'
+        });
         if let Some((local, domain)) = t.split_once('@') {
-            if !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') {
+            if !local.is_empty()
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+            {
                 return true;
             }
         }
@@ -751,7 +825,11 @@ fn contains_ascii_email(s: &str) -> bool {
 fn contains_ipv4(s: &str) -> bool {
     for tok in s.split(|c: char| !c.is_ascii_digit() && c != '.') {
         let parts: Vec<&str> = tok.split('.').collect();
-        if parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.parse::<u8>().is_ok()) {
+        if parts.len() == 4
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.parse::<u8>().is_ok())
+        {
             return true;
         }
     }
@@ -827,7 +905,10 @@ pub fn enforce_ns_cap(
 ) -> Result<usize> {
     let ns = check_safe_ns(namespace, "namespace")?;
     if cap == 0 {
-        return Err(SleepRsiError::validation("invalid_cap", "namespace_cap must be >= 1"));
+        return Err(SleepRsiError::validation(
+            "invalid_cap",
+            "namespace_cap must be >= 1",
+        ));
     }
     let rows = read_jsonl_0600(&state_dir.join(ledger_filename))?;
     let existing = rows
@@ -882,8 +963,8 @@ impl Sha256 {
     pub fn new() -> Self {
         Self {
             state: [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-                0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
             ],
             buf: [0u8; 64],
             buf_len: 0,
@@ -926,13 +1007,20 @@ impl Sha256 {
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
-            let temp1 = h.wrapping_add(s1).wrapping_add(ch).wrapping_add(K256[i]).wrapping_add(w[i]);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K256[i])
+                .wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let temp2 = s0.wrapping_add(maj);
@@ -958,7 +1046,11 @@ impl Sha256 {
     pub fn finalize(mut self) -> [u8; 32] {
         let bit_len = self.total_len.wrapping_mul(8);
         self.update(&[0x80]);
-        let zero_pad = if self.buf_len <= 56 { 56 - self.buf_len } else { 64 - self.buf_len + 56 };
+        let zero_pad = if self.buf_len <= 56 {
+            56 - self.buf_len
+        } else {
+            64 - self.buf_len + 56
+        };
         let zeros = [0u8; 64];
         self.update(&zeros[..zero_pad]);
         let len_bytes = bit_len.to_be_bytes();
@@ -1062,31 +1154,48 @@ impl JsonVal {
     pub fn as_obj(&self, ctx: &str) -> Result<&BTreeMap<String, JsonVal>> {
         match self {
             JsonVal::Obj(m) => Ok(m),
-            _ => Err(SleepRsiError::validation("json_type", format!("{ctx}: expected object"))),
+            _ => Err(SleepRsiError::validation(
+                "json_type",
+                format!("{ctx}: expected object"),
+            )),
         }
     }
 
     pub fn as_str(&self, ctx: &str) -> Result<&str> {
         match self {
             JsonVal::Str(s) => Ok(s.as_str()),
-            _ => Err(SleepRsiError::validation("json_type", format!("{ctx}: expected string"))),
+            _ => Err(SleepRsiError::validation(
+                "json_type",
+                format!("{ctx}: expected string"),
+            )),
         }
     }
 
     pub fn as_bool(&self, ctx: &str) -> Result<bool> {
         match self {
             JsonVal::Bool(b) => Ok(*b),
-            _ => Err(SleepRsiError::validation("json_type", format!("{ctx}: expected bool"))),
+            _ => Err(SleepRsiError::validation(
+                "json_type",
+                format!("{ctx}: expected bool"),
+            )),
         }
     }
 
     pub fn as_i64(&self, ctx: &str) -> Result<i64> {
         match self {
             JsonVal::Int(i) => Ok(*i),
-            JsonVal::Num(n) if n.is_finite() && n.fract() == 0.0 && *n >= (i64::MIN as f64) && *n <= (i64::MAX as f64) => {
+            JsonVal::Num(n)
+                if n.is_finite()
+                    && n.fract() == 0.0
+                    && *n >= (i64::MIN as f64)
+                    && *n <= (i64::MAX as f64) =>
+            {
                 Ok(*n as i64)
             }
-            _ => Err(SleepRsiError::validation("json_type", format!("{ctx}: expected integer"))),
+            _ => Err(SleepRsiError::validation(
+                "json_type",
+                format!("{ctx}: expected integer"),
+            )),
         }
     }
 
@@ -1094,7 +1203,10 @@ impl JsonVal {
         match self {
             JsonVal::Int(i) => Ok(*i as f64),
             JsonVal::Num(n) if n.is_finite() => Ok(*n),
-            _ => Err(SleepRsiError::validation("json_type", format!("{ctx}: expected finite number"))),
+            _ => Err(SleepRsiError::validation(
+                "json_type",
+                format!("{ctx}: expected finite number"),
+            )),
         }
     }
 }
@@ -1234,7 +1346,9 @@ impl<'a> JsonParser<'a> {
     }
 
     fn skip_ws(&mut self) {
-        while self.pos < self.src.len() && matches!(self.src[self.pos], b' ' | b'\t' | b'\r' | b'\n') {
+        while self.pos < self.src.len()
+            && matches!(self.src[self.pos], b' ' | b'\t' | b'\r' | b'\n')
+        {
             self.pos += 1;
         }
     }
@@ -1246,7 +1360,10 @@ impl<'a> JsonParser<'a> {
 
     fn parse_val(&mut self) -> Result<JsonVal> {
         let Some(b) = self.peek() else {
-            return Err(SleepRsiError::validation("json_eof", "Unexpected end of JSON"));
+            return Err(SleepRsiError::validation(
+                "json_eof",
+                "Unexpected end of JSON",
+            ));
         };
         match b {
             b'{' => self.parse_obj(),
@@ -1268,13 +1385,19 @@ impl<'a> JsonParser<'a> {
             self.pos += lit.len();
             Ok(val)
         } else {
-            Err(SleepRsiError::validation("json_literal", "Invalid JSON literal"))
+            Err(SleepRsiError::validation(
+                "json_literal",
+                "Invalid JSON literal",
+            ))
         }
     }
 
     fn parse_obj(&mut self) -> Result<JsonVal> {
         if self.depth >= MAX_JSON_DEPTH {
-            return Err(SleepRsiError::validation("json_depth", "JSON depth exceeds 64"));
+            return Err(SleepRsiError::validation(
+                "json_depth",
+                "JSON depth exceeds 64",
+            ));
         }
         self.depth += 1;
         self.pos += 1; // '{'
@@ -1286,11 +1409,17 @@ impl<'a> JsonParser<'a> {
         }
         loop {
             if self.peek() != Some(b'"') {
-                return Err(SleepRsiError::validation("json_obj_key", "Expected string key in JSON object"));
+                return Err(SleepRsiError::validation(
+                    "json_obj_key",
+                    "Expected string key in JSON object",
+                ));
             }
             let key = self.parse_str()?;
             if self.peek() != Some(b':') {
-                return Err(SleepRsiError::validation("json_colon", "Expected ':' after JSON key"));
+                return Err(SleepRsiError::validation(
+                    "json_colon",
+                    "Expected ':' after JSON key",
+                ));
             }
             self.pos += 1;
             let val = self.parse_val()?;
@@ -1306,7 +1435,12 @@ impl<'a> JsonParser<'a> {
                     self.pos += 1;
                     break;
                 }
-                _ => return Err(SleepRsiError::validation("json_obj_sep", "Expected ',' or '}' in JSON object")),
+                _ => {
+                    return Err(SleepRsiError::validation(
+                        "json_obj_sep",
+                        "Expected ',' or '}' in JSON object",
+                    ))
+                }
             }
         }
         self.depth -= 1;
@@ -1315,7 +1449,10 @@ impl<'a> JsonParser<'a> {
 
     fn parse_arr(&mut self) -> Result<JsonVal> {
         if self.depth >= MAX_JSON_DEPTH {
-            return Err(SleepRsiError::validation("json_depth", "JSON depth exceeds 64"));
+            return Err(SleepRsiError::validation(
+                "json_depth",
+                "JSON depth exceeds 64",
+            ));
         }
         self.depth += 1;
         self.pos += 1; // '['
@@ -1333,7 +1470,12 @@ impl<'a> JsonParser<'a> {
                     self.pos += 1;
                     break;
                 }
-                _ => return Err(SleepRsiError::validation("json_arr_sep", "Expected ',' or ']' in JSON array")),
+                _ => {
+                    return Err(SleepRsiError::validation(
+                        "json_arr_sep",
+                        "Expected ',' or ']' in JSON array",
+                    ))
+                }
             }
         }
         self.depth -= 1;
@@ -1366,30 +1508,48 @@ impl<'a> JsonParser<'a> {
                     b't' => out.push('\t'),
                     b'u' => {
                         if self.pos + 4 > self.src.len() {
-                            return Err(SleepRsiError::validation("json_u_escape", "Truncated \\u escape"));
+                            return Err(SleepRsiError::validation(
+                                "json_u_escape",
+                                "Truncated \\u escape",
+                            ));
                         }
-                        let hex = std::str::from_utf8(&self.src[self.pos..self.pos + 4])
-                            .map_err(|_| SleepRsiError::validation("json_utf8", "Invalid \\u bytes"))?;
-                        let code = u32::from_str_radix(hex, 16)
-                            .map_err(|_| SleepRsiError::validation("json_u_hex", "Invalid \\u hex"))?;
-                        let ch = char::from_u32(code)
-                            .ok_or_else(|| SleepRsiError::validation("json_u_char", "Invalid Unicode scalar"))?;
+                        let hex = std::str::from_utf8(&self.src[self.pos..self.pos + 4]).map_err(
+                            |_| SleepRsiError::validation("json_utf8", "Invalid \\u bytes"),
+                        )?;
+                        let code = u32::from_str_radix(hex, 16).map_err(|_| {
+                            SleepRsiError::validation("json_u_hex", "Invalid \\u hex")
+                        })?;
+                        let ch = char::from_u32(code).ok_or_else(|| {
+                            SleepRsiError::validation("json_u_char", "Invalid Unicode scalar")
+                        })?;
                         out.push(ch);
                         self.pos += 4;
                     }
-                    _ => return Err(SleepRsiError::validation("json_bad_esc", "Invalid escape sequence")),
+                    _ => {
+                        return Err(SleepRsiError::validation(
+                            "json_bad_esc",
+                            "Invalid escape sequence",
+                        ))
+                    }
                 }
             } else if b < 0x20 {
-                return Err(SleepRsiError::validation("json_ctrl_char", "Unescaped control char in string"));
+                return Err(SleepRsiError::validation(
+                    "json_ctrl_char",
+                    "Unescaped control char in string",
+                ));
             } else {
-                let s = std::str::from_utf8(&self.src[self.pos..])
-                    .map_err(|_| SleepRsiError::validation("json_utf8", "Invalid UTF-8 in JSON string"))?;
+                let s = std::str::from_utf8(&self.src[self.pos..]).map_err(|_| {
+                    SleepRsiError::validation("json_utf8", "Invalid UTF-8 in JSON string")
+                })?;
                 let ch = s.chars().next().expect("non-empty");
                 out.push(ch);
                 self.pos += ch.len_utf8();
             }
         }
-        Err(SleepRsiError::validation("json_unterminated_str", "Unterminated JSON string"))
+        Err(SleepRsiError::validation(
+            "json_unterminated_str",
+            "Unterminated JSON string",
+        ))
     }
 
     fn parse_num(&mut self) -> Result<JsonVal> {
@@ -1422,11 +1582,14 @@ impl<'a> JsonParser<'a> {
                 return Ok(JsonVal::Int(iv));
             }
         }
-        let fv = slice
-            .parse::<f64>()
-            .map_err(|_| SleepRsiError::validation("json_num_parse", format!("Invalid JSON number: {slice}")))?;
+        let fv = slice.parse::<f64>().map_err(|_| {
+            SleepRsiError::validation("json_num_parse", format!("Invalid JSON number: {slice}"))
+        })?;
         if !fv.is_finite() {
-            return Err(SleepRsiError::validation("json_non_finite", "Non-finite float refused"));
+            return Err(SleepRsiError::validation(
+                "json_non_finite",
+                "Non-finite float refused",
+            ));
         }
         Ok(JsonVal::Num(fv))
     }
@@ -1444,7 +1607,10 @@ fn has_cloud_secret_token(s: &str) -> bool {
         }
         if rest.starts_with(b"AIza") && rest.len() >= 24 {
             let tail = &rest[4..24];
-            if tail.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_') {
+            if tail
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+            {
                 return true;
             }
         }
@@ -1456,7 +1622,10 @@ pub fn parse_json_strict(raw: &str) -> Result<JsonVal> {
     let mut parser = JsonParser::new(raw);
     let val = parser.parse_val()?;
     if parser.peek().is_some() {
-        return Err(SleepRsiError::validation("json_trailing", "Trailing characters after JSON value"));
+        return Err(SleepRsiError::validation(
+            "json_trailing",
+            "Trailing characters after JSON value",
+        ));
     }
     Ok(val)
 }

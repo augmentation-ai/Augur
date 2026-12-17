@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 use augur::security::strict_json_parse;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -31,8 +29,8 @@ fn cli(dir: &Path, gate: &str, args: &[&str], rc: i32) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_augur"))
         .arg("team-bus")
         .args(args)
-        .env("AUGUR_TEAM_BOARD_DIR", dir)
-        .env("AUG_READONLY_GATE", gate)
+        .env("AUGUR_WORKSPACE_BOARD_DIR", dir)
+        .env("AUGUR_READ_ONLY", gate)
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(rc), "{:?}", args.first());
@@ -77,8 +75,8 @@ fn refusals_leave_no_trace() {
         "hold",
         " Changes ",
         "BLOCKED",
-        "seat1",
-        "seat2",
+        "claim seat",
+        "seat 42",
         "post verdict",
         format!("touch xyz{}.lock.zz", "DEPLOY").as_str(),
         "private_memory_ro=false",
@@ -93,7 +91,11 @@ fn refusals_leave_no_trace() {
     for op in ["claim", "verdict", "publish", "write-memory"] {
         cli(&d, "0", &[op, "--go"], 65);
     }
-    for path in ["private-memory", "memory-v3/store", format!("test.{}.lock.xyz", "DEPLOY").as_str()] {
+    for path in [
+        "private-memory",
+        "memory-v3/store",
+        format!("test.{}.lock.xyz", "DEPLOY").as_str(),
+    ] {
         post(&tmp.0.join(path), "ok", "0", 65);
     }
     assert_eq!(fs::read_dir(&tmp.0).unwrap().count(), 0);

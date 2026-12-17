@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 // Verified receipts are the only source of experience. Heartbeats only refresh the projection.
 use crate::security::{
     append_line_nofollow_0600, assert_isolated_store_path, atomic_write_0600, now_unix_s,
@@ -72,7 +70,12 @@ pub(super) fn guard_path(path: &Path) -> Result<()> {
         .to_string_lossy()
         .to_ascii_lowercase()
         .replace("_", "-");
-    require(!crate::security::reserved_lock(&s) && !s.contains("private-memory") && !crate::security::restricted_fragment(&s, crate::security::PRIVATE_STORE_DENY) && !s.contains("memory-v3"))?;
+    require(
+        !crate::security::reserved_lock(&s)
+            && !s.contains("private-memory")
+            && !crate::security::restricted_fragment(&s, crate::security::PRIVATE_STORE_DENY)
+            && !s.contains("memory-v3"),
+    )?;
     assert_isolated_store_path(path)?;
     Ok(())
 }

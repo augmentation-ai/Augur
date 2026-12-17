@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Pure-Rust zero-dependency `GptOssForCausalLM` MXFP4 sparse MoE inference engine
 //! (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`) with O(1) `peak_live_expert_mmaps == 1`
@@ -77,7 +75,6 @@ pub type Result<T> = std::result::Result<T, InferError>;
 
 pub mod kv_page {
 
-
     use crate::model::{GptOssConfig, RopeType};
     use crate::security::{read_regular_nofollow_capped, sha256_bytes};
     use crate::{InferError, Result};
@@ -128,7 +125,9 @@ pub mod kv_page {
                 .checked_mul(header.seq_len as usize)
                 .and_then(|v| v.checked_mul(header.num_kv_heads as usize))
                 .and_then(|v| v.checked_mul(header.head_dim as usize))
-                .ok_or_else(|| InferError::policy("kv_size_overflow", "KV page dimensions overflow"))?;
+                .ok_or_else(|| {
+                    InferError::policy("kv_size_overflow", "KV page dimensions overflow")
+                })?;
             if elems == 0 || k_values.len() != elems || v_values.len() != elems {
                 return Err(InferError::policy(
                     "invalid_kv_page_shape",
@@ -143,9 +142,9 @@ pub mod kv_page {
                     ));
                 }
             }
-            let payload_bytes = elems
-                .checked_mul(8)
-                .ok_or_else(|| InferError::policy("kv_size_overflow", "KV payload size overflow"))?;
+            let payload_bytes = elems.checked_mul(8).ok_or_else(|| {
+                InferError::policy("kv_size_overflow", "KV payload size overflow")
+            })?;
             let total_bytes = KV_PAGE_HEADER_LEN + payload_bytes + KV_PAGE_TRAILER_LEN;
             let mut out = Vec::with_capacity(total_bytes);
             out.extend_from_slice(KV_PAGE_MAGIC);
@@ -217,7 +216,12 @@ pub mod kv_page {
             let head_dim = u32::from_le_bytes(bytes[24..28].try_into().unwrap_or([0; 4]));
             let seq_len = u32::from_le_bytes(bytes[28..32].try_into().unwrap_or([0; 4]));
 
-            if num_layers == 0 || num_kv_heads == 0 || head_dim == 0 || seq_len == 0 || !head_dim.is_multiple_of(2) {
+            if num_layers == 0
+                || num_kv_heads == 0
+                || head_dim == 0
+                || seq_len == 0
+                || !head_dim.is_multiple_of(2)
+            {
                 return Err(InferError::policy(
                     "invalid_kv_page_dims",
                     "KV page dimensions must be positive and head_dim even",
@@ -243,7 +247,9 @@ pub mod kv_page {
                     ));
                 }
                 let cfg_fp = format!("{}:{}", cfg.model_id, cfg.license);
-                if expected_model_fingerprint != cfg.model_id && expected_model_fingerprint != cfg_fp {
+                if expected_model_fingerprint != cfg.model_id
+                    && expected_model_fingerprint != cfg_fp
+                {
                     return Err(InferError::policy(
                         "kv_model_fingerprint_mismatch",
                         "KV page model_fingerprint mismatch",
@@ -291,30 +297,46 @@ pub mod kv_page {
                             let (k, v) = ln.split_once('=').ok_or_else(|| {
                                 InferError::policy("corrupt_kv_manifest", "malformed manifest line")
                             })?;
-                            if m_map.insert(k.trim().to_string(), v.trim().to_string()).is_some() {
+                            if m_map
+                                .insert(k.trim().to_string(), v.trim().to_string())
+                                .is_some()
+                            {
                                 return Err(InferError::policy(
                                     "corrupt_kv_manifest",
                                     format!("duplicate manifest key '{}'", k.trim()),
                                 ));
                             }
                         }
-                        if m_map.get("schema").map(String::as_str) != Some("augur.memcodec.kvpage/1") {
-                            return Err(InferError::policy("corrupt_kv_manifest", "bad manifest schema"));
+                        if m_map.get("schema").map(String::as_str)
+                            != Some("augur.memcodec.kvpage/1")
+                        {
+                            return Err(InferError::policy(
+                                "corrupt_kv_manifest",
+                                "bad manifest schema",
+                            ));
                         }
-                        let m_fp = m_map.get("model_fingerprint").map(String::as_str).unwrap_or("");
+                        let m_fp = m_map
+                            .get("model_fingerprint")
+                            .map(String::as_str)
+                            .unwrap_or("");
                         if m_fp != expected_model_fingerprint {
                             return Err(InferError::policy(
                                 "kv_model_fingerprint_mismatch",
                                 format!("manifest model_fingerprint '{m_fp}' != '{expected_model_fingerprint}'"),
                             ));
                         }
-                        if m_map.get("blob_sha256").map(String::as_str) != Some(file_sha256.as_str()) {
+                        if m_map.get("blob_sha256").map(String::as_str)
+                            != Some(file_sha256.as_str())
+                        {
                             return Err(InferError::policy(
                                 "kv_manifest_digest_mismatch",
                                 "manifest blob_sha256 != .kv.bin SHA-256",
                             ));
                         }
-                        let c_sha = m_map.get("content_sha256").map(String::as_str).unwrap_or("");
+                        let c_sha = m_map
+                            .get("content_sha256")
+                            .map(String::as_str)
+                            .unwrap_or("");
                         let derived_key = sha256_bytes(format!("{c_sha}:{m_fp}").as_bytes());
                         if m_map.get("page_key").map(String::as_str) != Some(derived_key.as_str())
                             || stem != derived_key
@@ -324,11 +346,18 @@ pub mod kv_page {
                                 "manifest page_key mismatch",
                             ));
                         }
-                        if m_map.get("num_layers").and_then(|s| s.parse::<u32>().ok()) != Some(num_layers)
-                            || m_map.get("num_kv_heads").and_then(|s| s.parse::<u32>().ok()) != Some(num_kv_heads)
-                            || m_map.get("head_dim").and_then(|s| s.parse::<u32>().ok()) != Some(head_dim)
-                            || m_map.get("seq_len").and_then(|s| s.parse::<u32>().ok()) != Some(seq_len)
-                            || m_map.get("generation").and_then(|s| s.parse::<u64>().ok()) != Some(generation)
+                        if m_map.get("num_layers").and_then(|s| s.parse::<u32>().ok())
+                            != Some(num_layers)
+                            || m_map
+                                .get("num_kv_heads")
+                                .and_then(|s| s.parse::<u32>().ok())
+                                != Some(num_kv_heads)
+                            || m_map.get("head_dim").and_then(|s| s.parse::<u32>().ok())
+                                != Some(head_dim)
+                            || m_map.get("seq_len").and_then(|s| s.parse::<u32>().ok())
+                                != Some(seq_len)
+                            || m_map.get("generation").and_then(|s| s.parse::<u64>().ok())
+                                != Some(generation)
                         {
                             return Err(InferError::policy(
                                 "kv_manifest_header_mismatch",
@@ -343,13 +372,13 @@ pub mod kv_page {
                 .checked_mul(seq_len as usize)
                 .and_then(|v| v.checked_mul(num_kv_heads as usize))
                 .and_then(|v| v.checked_mul(head_dim as usize))
-                .ok_or_else(|| InferError::policy("kv_size_overflow", "KV page element count overflow"))?;
+                .ok_or_else(|| {
+                    InferError::policy("kv_size_overflow", "KV page element count overflow")
+                })?;
             let expected_len = KV_PAGE_HEADER_LEN
-                .checked_add(
-                    elems
-                        .checked_mul(8)
-                        .ok_or_else(|| InferError::policy("kv_size_overflow", "KV byte size overflow"))?,
-                )
+                .checked_add(elems.checked_mul(8).ok_or_else(|| {
+                    InferError::policy("kv_size_overflow", "KV byte size overflow")
+                })?)
                 .and_then(|v| v.checked_add(KV_PAGE_TRAILER_LEN))
                 .ok_or_else(|| InferError::policy("kv_size_overflow", "KV byte size overflow"))?;
             if bytes.len() != expected_len {
@@ -684,7 +713,6 @@ pub mod kv_page {
 
 pub mod pack_hf {
 
-
     use crate::mmap::MmapFile;
     use crate::model::{expected_expert_pack_bytes, GptOssConfig, GptOssEngine, EXPERT_PACK_MAGIC};
     use crate::mxfp4::encode_mxfp4_row;
@@ -695,9 +723,7 @@ pub mod pack_hf {
     };
     use crate::simd::{bf16_to_f32, f16_to_f32};
     use crate::tokenizer::Tokenizer;
-    use crate::{
-        InferError, Result, SCHEMA_GPT_OSS_EXPERT_PACK, SCHEMA_GPT_OSS_SHARD_MANIFEST,
-    };
+    use crate::{InferError, Result, SCHEMA_GPT_OSS_EXPERT_PACK, SCHEMA_GPT_OSS_SHARD_MANIFEST};
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs::{self, DirBuilder, OpenOptions};
     use std::io::{Seek, SeekFrom, Write};
@@ -909,7 +935,10 @@ pub mod pack_hf {
             if rd.next().is_some() {
                 return Err(InferError::policy(
                     "out_dir_occupied",
-                    format!("--out-dir {} already exists and is non-empty", abs_out.display()),
+                    format!(
+                        "--out-dir {} already exists and is non-empty",
+                        abs_out.display()
+                    ),
                 ));
             }
             out_existed_empty = true;
@@ -939,7 +968,10 @@ pub mod pack_hf {
         let cfg_bytes = read_regular_nofollow_capped(&cfg_path, MAX_TEXT_FILE_BYTES)?;
         if let Some(sums) = &hf_sums {
             let exp = sums.get("config.json").ok_or_else(|| {
-                InferError::policy("model_missing_config_sha256", "config.json missing from input SHA256SUMS")
+                InferError::policy(
+                    "model_missing_config_sha256",
+                    "config.json missing from input SHA256SUMS",
+                )
             })?;
             if &sha256_bytes(&cfg_bytes) != exp {
                 return Err(InferError::policy(
@@ -969,7 +1001,9 @@ pub mod pack_hf {
                         if existing != m_id {
                             return Err(InferError::policy(
                                 "model_id_conflict",
-                                format!("--model-id '{m_id}' conflicts with config.json '{existing}'"),
+                                format!(
+                                    "--model-id '{m_id}' conflicts with config.json '{existing}'"
+                                ),
                             ));
                         }
                     }
@@ -992,7 +1026,9 @@ pub mod pack_hf {
                         if existing != lic {
                             return Err(InferError::policy(
                                 "license_conflict",
-                                format!("--license '{lic}' conflicts with config.json '{existing}'"),
+                                format!(
+                                    "--license '{lic}' conflicts with config.json '{existing}'"
+                                ),
                             ));
                         }
                     }
@@ -1010,7 +1046,10 @@ pub mod pack_hf {
         let tok_bytes = read_regular_nofollow_capped(&tok_path, 64 * 1024 * 1024)?;
         if let Some(sums) = &hf_sums {
             let exp = sums.get("tokenizer.json").ok_or_else(|| {
-                InferError::policy("model_missing_tokenizer_sha256", "tokenizer.json missing from input SHA256SUMS")
+                InferError::policy(
+                    "model_missing_tokenizer_sha256",
+                    "tokenizer.json missing from input SHA256SUMS",
+                )
             })?;
             if &sha256_bytes(&tok_bytes) != exp {
                 return Err(InferError::policy(
@@ -1040,7 +1079,9 @@ pub mod pack_hf {
         }
 
         let index_path = clean_hf.join("model.safetensors.index.json");
-        let expected_index_map: Option<BTreeMap<String, String>> = match fs::symlink_metadata(&index_path) {
+        let expected_index_map: Option<BTreeMap<String, String>> = match fs::symlink_metadata(
+            &index_path,
+        ) {
             Ok(meta) => {
                 if meta.file_type().is_symlink() || !meta.file_type().is_file() {
                     return Err(InferError::policy(
@@ -1080,7 +1121,10 @@ pub mod pack_hf {
                 let mut exp_map = BTreeMap::new();
                 for (tname, shard_val) in wmap {
                     let sname = shard_val.as_str().ok_or_else(|| {
-                        InferError::policy("invalid_index_json", "weight_map values must be strings")
+                        InferError::policy(
+                            "invalid_index_json",
+                            "weight_map values must be strings",
+                        )
                     })?;
                     if !shard_set.contains(sname) {
                         return Err(InferError::policy(
@@ -1182,7 +1226,10 @@ pub mod pack_hf {
                     if let Some(eti) = cfg_obj.get("eos_token_id").cloned() {
                         match eti {
                             JsonValue::Int(n) => {
-                                cfg_obj.insert("eos_token_ids".to_string(), JsonValue::Arr(vec![JsonValue::Int(n)]));
+                                cfg_obj.insert(
+                                    "eos_token_ids".to_string(),
+                                    JsonValue::Arr(vec![JsonValue::Int(n)]),
+                                );
                             }
                             JsonValue::Arr(a) => {
                                 cfg_obj.insert("eos_token_ids".to_string(), JsonValue::Arr(a));
@@ -1215,18 +1262,27 @@ pub mod pack_hf {
         let mut stage_dir = PathBuf::new();
         for _ in 0..64 {
             let seq = STAGE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let cand = clean_parent.join(format!(".aug_gptoss_stage_{}_{}", std::process::id(), seq));
+            let cand =
+                clean_parent.join(format!(".aug_gptoss_stage_{}_{}", std::process::id(), seq));
             match DirBuilder::new().mode(0o700).create(&cand) {
                 Ok(()) => {
                     stage_dir = cand;
                     break;
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(InferError::new("pack_stage_mkdir_failed", format!("{}: {e}", cand.display()))),
+                Err(e) => {
+                    return Err(InferError::new(
+                        "pack_stage_mkdir_failed",
+                        format!("{}: {e}", cand.display()),
+                    ))
+                }
             }
         }
         if stage_dir.as_os_str().is_empty() {
-            return Err(InferError::new("pack_stage_mkdir_failed", "exhausted staging dir attempts"));
+            return Err(InferError::new(
+                "pack_stage_mkdir_failed",
+                "exhausted staging dir attempts",
+            ));
         }
         struct StageCleanup(PathBuf);
         impl Drop for StageCleanup {
@@ -1253,14 +1309,16 @@ pub mod pack_hf {
             let elems = shape
                 .iter()
                 .try_fold(1usize, |acc, &d| acc.checked_mul(d))
-                .ok_or_else(|| InferError::policy("dense_shape_overflow", "dense shape overflow"))?;
+                .ok_or_else(|| {
+                    InferError::policy("dense_shape_overflow", "dense shape overflow")
+                })?;
             let bytes = elems
                 .checked_mul(4)
                 .ok_or_else(|| InferError::policy("dense_byte_overflow", "dense byte overflow"))?;
             dense_offsets.insert(name, (cursor, bytes, shape));
-            cursor = cursor
-                .checked_add(bytes as u64)
-                .ok_or_else(|| InferError::policy("dense_cursor_overflow", "dense cursor overflow"))?;
+            cursor = cursor.checked_add(bytes as u64).ok_or_else(|| {
+                InferError::policy("dense_cursor_overflow", "dense cursor overflow")
+            })?;
             Ok(())
         };
         reg_dense("model.embed_tokens.weight".to_string(), vec![v, h])?;
@@ -1281,11 +1339,20 @@ pub mod pack_hf {
                 reg_dense(format!("{p}.self_attn.o_proj.bias"), vec![h])?;
             }
             if config.has_sinks {
-                reg_dense(format!("{p}.self_attn.sinks"), vec![config.num_attention_heads])?;
+                reg_dense(
+                    format!("{p}.self_attn.sinks"),
+                    vec![config.num_attention_heads],
+                )?;
             }
-            reg_dense(format!("{p}.mlp.router.weight"), vec![config.num_local_experts, h])?;
+            reg_dense(
+                format!("{p}.mlp.router.weight"),
+                vec![config.num_local_experts, h],
+            )?;
             if config.router_bias {
-                reg_dense(format!("{p}.mlp.router.bias"), vec![config.num_local_experts])?;
+                reg_dense(
+                    format!("{p}.mlp.router.bias"),
+                    vec![config.num_local_experts],
+                )?;
             }
         }
 
@@ -1314,12 +1381,21 @@ pub mod pack_hf {
         for shard_name in &shard_names {
             let shard_path = clean_hf.join(shard_name);
             let pre_meta = fs::symlink_metadata(&shard_path).map_err(|e| {
-                InferError::policy("shard_stat_failed", format!("{}: {e}", shard_path.display()))
+                InferError::policy(
+                    "shard_stat_failed",
+                    format!("{}: {e}", shard_path.display()),
+                )
             })?;
-            if !pre_meta.file_type().is_file() || pre_meta.file_type().is_symlink() || pre_meta.nlink() != 1 {
+            if !pre_meta.file_type().is_file()
+                || pre_meta.file_type().is_symlink()
+                || pre_meta.nlink() != 1
+            {
                 return Err(InferError::policy(
                     "shard_nonregular_or_link",
-                    format!("refusing non-regular or linked shard {}", shard_path.display()),
+                    format!(
+                        "refusing non-regular or linked shard {}",
+                        shard_path.display()
+                    ),
                 ));
             }
             let mapped = MmapFile::open_readonly(&shard_path)?;
@@ -1343,7 +1419,8 @@ pub mod pack_hf {
             if shard_bytes.len() < 8 {
                 return Err(InferError::policy("corrupt_safetensors", "shard < 8 bytes"));
             }
-            let header_len = u64::from_le_bytes(shard_bytes[..8].try_into().unwrap_or([0; 8])) as usize;
+            let header_len =
+                u64::from_le_bytes(shard_bytes[..8].try_into().unwrap_or([0; 8])) as usize;
             if header_len == 0
                 || header_len > MAX_SAFETENSORS_HEADER_BYTES
                 || 8usize.saturating_add(header_len) > shard_bytes.len()
@@ -1356,9 +1433,9 @@ pub mod pack_hf {
             let header_str = std::str::from_utf8(&shard_bytes[8..8 + header_len])
                 .map_err(|_| InferError::policy("corrupt_safetensors", "header not UTF-8"))?;
             let header_json = strict_json_parse(header_str)?;
-            let header_obj = header_json
-                .as_obj()
-                .ok_or_else(|| InferError::policy("corrupt_safetensors", "header must be object"))?;
+            let header_obj = header_json.as_obj().ok_or_else(|| {
+                InferError::policy("corrupt_safetensors", "header must be object")
+            })?;
             let data_base = 8 + header_len;
             let mut covered_ranges: Vec<(usize, usize)> = Vec::new();
 
@@ -1366,7 +1443,10 @@ pub mod pack_hf {
                 if tname == "__metadata__" {
                     continue;
                 }
-                if actual_tensor_shards.insert(tname.clone(), shard_name.clone()).is_some() {
+                if actual_tensor_shards
+                    .insert(tname.clone(), shard_name.clone())
+                    .is_some()
+                {
                     return Err(InferError::policy(
                         "duplicate_tensor",
                         format!("tensor '{tname}' appears in multiple shards"),
@@ -1394,9 +1474,14 @@ pub mod pack_hf {
                 let offs = tmeta
                     .get("data_offsets")
                     .and_then(|v| v.as_arr())
-                    .ok_or_else(|| InferError::policy("corrupt_safetensors", "missing data_offsets"))?;
+                    .ok_or_else(|| {
+                        InferError::policy("corrupt_safetensors", "missing data_offsets")
+                    })?;
                 if offs.len() != 2 {
-                    return Err(InferError::policy("corrupt_safetensors", "bad data_offsets"));
+                    return Err(InferError::policy(
+                        "corrupt_safetensors",
+                        "bad data_offsets",
+                    ));
                 }
                 let rel_start_u64 = offs[0].as_u64().ok_or_else(|| {
                     InferError::policy("corrupt_safetensors", "data_offsets[0] not u64")
@@ -1433,7 +1518,10 @@ pub mod pack_hf {
                     if &dims != want_shape {
                         return Err(InferError::policy(
                             "dense_shape_mismatch",
-                            format!("dense tensor '{tname}' shape {:?} != {:?}", dims, want_shape),
+                            format!(
+                                "dense tensor '{tname}' shape {:?} != {:?}",
+                                dims, want_shape
+                            ),
                         ));
                     }
                     let vals = decode_tensor_to_f32(raw, dtype, elems)?;
@@ -1470,9 +1558,15 @@ pub mod pack_hf {
                         let n_blocks_h = h.div_ceil(crate::mxfp4::MXFP4_BLOCK_ELEMS);
                         let n_blocks_i = inter.div_ceil(crate::mxfp4::MXFP4_BLOCK_ELEMS);
                         let checked_prod = |factors: &[usize]| -> Result<usize> {
-                            factors.iter().try_fold(1usize, |acc, &d| acc.checked_mul(d)).ok_or_else(|| {
-                                InferError::policy("safetensors_overflow", "stacked expert shape overflow")
-                            })
+                            factors
+                                .iter()
+                                .try_fold(1usize, |acc, &d| acc.checked_mul(d))
+                                .ok_or_else(|| {
+                                    InferError::policy(
+                                        "safetensors_overflow",
+                                        "stacked expert shape overflow",
+                                    )
+                                })
                         };
                         let two_inter = checked_prod(&[2, inter])?;
                         let gu_blocks_flat = checked_prod(&[n_blocks_h, 16])?;
@@ -1484,23 +1578,41 @@ pub mod pack_hf {
                                 let valid_shape = dims == [e_cnt, two_inter, n_blocks_h, 16]
                                     || dims == [e_cnt, two_inter, gu_blocks_flat];
                                 if dtype != "U8" || !valid_shape || raw.len() != want_len {
-                                    return Err(InferError::policy("expert_shape_or_dup", "invalid gate_up_proj_blocks"));
+                                    return Err(InferError::policy(
+                                        "expert_shape_or_dup",
+                                        "invalid gate_up_proj_blocks",
+                                    ));
                                 }
                                 if stacked.gate_up_blocks.is_some() {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "duplicate gate_up_proj_blocks"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "duplicate gate_up_proj_blocks",
+                                    ));
                                 }
                                 stacked.gate_up_blocks = Some(raw.to_vec());
                             }
                             "gate_up_proj_scales" => {
                                 let want_len = checked_prod(&[e_cnt, two_inter, n_blocks_h])?;
-                                if dtype != "U8" || dims != [e_cnt, two_inter, n_blocks_h] || raw.len() != want_len {
-                                    return Err(InferError::policy("expert_shape_or_dup", "invalid gate_up_proj_scales"));
+                                if dtype != "U8"
+                                    || dims != [e_cnt, two_inter, n_blocks_h]
+                                    || raw.len() != want_len
+                                {
+                                    return Err(InferError::policy(
+                                        "expert_shape_or_dup",
+                                        "invalid gate_up_proj_scales",
+                                    ));
                                 }
                                 if raw.contains(&0xFF) {
-                                    return Err(InferError::policy("mxfp4_nan_scale", "reserved E8M0 scale 0xFF in gate_up_proj_scales"));
+                                    return Err(InferError::policy(
+                                        "mxfp4_nan_scale",
+                                        "reserved E8M0 scale 0xFF in gate_up_proj_scales",
+                                    ));
                                 }
                                 if stacked.gate_up_scales.is_some() {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "duplicate gate_up_proj_scales"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "duplicate gate_up_proj_scales",
+                                    ));
                                 }
                                 stacked.gate_up_scales = Some(raw.to_vec());
                             }
@@ -1509,41 +1621,72 @@ pub mod pack_hf {
                                 let valid_shape = dims == [e_cnt, h, n_blocks_i, 16]
                                     || dims == [e_cnt, h, down_blocks_flat];
                                 if dtype != "U8" || !valid_shape || raw.len() != want_len {
-                                    return Err(InferError::policy("expert_shape_or_dup", "invalid down_proj_blocks"));
+                                    return Err(InferError::policy(
+                                        "expert_shape_or_dup",
+                                        "invalid down_proj_blocks",
+                                    ));
                                 }
                                 if stacked.down_blocks.is_some() {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "duplicate down_proj_blocks"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "duplicate down_proj_blocks",
+                                    ));
                                 }
                                 stacked.down_blocks = Some(raw.to_vec());
                             }
                             "down_proj_scales" => {
                                 let want_len = checked_prod(&[e_cnt, h, n_blocks_i])?;
-                                if dtype != "U8" || dims != [e_cnt, h, n_blocks_i] || raw.len() != want_len {
-                                    return Err(InferError::policy("expert_shape_or_dup", "invalid down_proj_scales"));
+                                if dtype != "U8"
+                                    || dims != [e_cnt, h, n_blocks_i]
+                                    || raw.len() != want_len
+                                {
+                                    return Err(InferError::policy(
+                                        "expert_shape_or_dup",
+                                        "invalid down_proj_scales",
+                                    ));
                                 }
                                 if raw.contains(&0xFF) {
-                                    return Err(InferError::policy("mxfp4_nan_scale", "reserved E8M0 scale 0xFF in down_proj_scales"));
+                                    return Err(InferError::policy(
+                                        "mxfp4_nan_scale",
+                                        "reserved E8M0 scale 0xFF in down_proj_scales",
+                                    ));
                                 }
                                 if stacked.down_scales.is_some() {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "duplicate down_proj_scales"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "duplicate down_proj_scales",
+                                    ));
                                 }
                                 stacked.down_scales = Some(raw.to_vec());
                             }
                             "gate_up_proj_bias" if config.expert_bias => {
                                 if dims != [e_cnt, two_inter] {
-                                    return Err(InferError::policy("expert_shape_or_dup", "invalid gate_up_proj_bias"));
+                                    return Err(InferError::policy(
+                                        "expert_shape_or_dup",
+                                        "invalid gate_up_proj_bias",
+                                    ));
                                 }
                                 if stacked.gate_up_bias.is_some() {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "duplicate gate_up_proj_bias"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "duplicate gate_up_proj_bias",
+                                    ));
                                 }
-                                stacked.gate_up_bias = Some(decode_tensor_to_f32(raw, dtype, elems)?);
+                                stacked.gate_up_bias =
+                                    Some(decode_tensor_to_f32(raw, dtype, elems)?);
                             }
                             "down_proj_bias" if config.expert_bias => {
                                 if dims != [e_cnt, h] {
-                                    return Err(InferError::policy("expert_shape_or_dup", "invalid down_proj_bias"));
+                                    return Err(InferError::policy(
+                                        "expert_shape_or_dup",
+                                        "invalid down_proj_bias",
+                                    ));
                                 }
                                 if stacked.down_bias.is_some() {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "duplicate down_proj_bias"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "duplicate down_proj_bias",
+                                    ));
                                 }
                                 stacked.down_bias = Some(decode_tensor_to_f32(raw, dtype, elems)?);
                             }
@@ -1560,12 +1703,20 @@ pub mod pack_hf {
                             let scales = stacked.gate_up_scales.take().unwrap();
                             for e_idx in 0..e_cnt {
                                 if written_experts.contains_key(&(l_idx, e_idx)) {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "duplicate stacked gate_up expert"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "duplicate stacked gate_up expert",
+                                    ));
                                 }
-                                let (g_mxfp4, u_mxfp4) = interleave_stacked_mxfp4_pair(&blocks, &scales, e_idx, inter, n_blocks_h);
+                                let (g_mxfp4, u_mxfp4) = interleave_stacked_mxfp4_pair(
+                                    &blocks, &scales, e_idx, inter, n_blocks_h,
+                                );
                                 let entry = pending_experts.entry((l_idx, e_idx)).or_default();
                                 if entry.gate.is_some() || entry.up.is_some() {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "mixed stacked/per-expert gate_up"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "mixed stacked/per-expert gate_up",
+                                    ));
                                 }
                                 entry.gate = Some(g_mxfp4);
                                 entry.up = Some(u_mxfp4);
@@ -1576,12 +1727,20 @@ pub mod pack_hf {
                             let scales = stacked.down_scales.take().unwrap();
                             for e_idx in 0..e_cnt {
                                 if written_experts.contains_key(&(l_idx, e_idx)) {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "duplicate stacked down expert"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "duplicate stacked down expert",
+                                    ));
                                 }
-                                let d_mxfp4 = extract_stacked_down_mxfp4(&blocks, &scales, e_idx, h, n_blocks_i);
+                                let d_mxfp4 = extract_stacked_down_mxfp4(
+                                    &blocks, &scales, e_idx, h, n_blocks_i,
+                                );
                                 let entry = pending_experts.entry((l_idx, e_idx)).or_default();
                                 if entry.down.is_some() {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "mixed stacked/per-expert down"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "mixed stacked/per-expert down",
+                                    ));
                                 }
                                 entry.down = Some(d_mxfp4);
                             }
@@ -1589,7 +1748,10 @@ pub mod pack_hf {
                         if let Some(gub) = stacked.gate_up_bias.take() {
                             for e_idx in 0..e_cnt {
                                 if written_experts.contains_key(&(l_idx, e_idx)) {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "duplicate stacked gate_up_bias"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "duplicate stacked gate_up_bias",
+                                    ));
                                 }
                                 let mut g_vals = Vec::with_capacity(inter);
                                 let mut u_vals = Vec::with_capacity(inter);
@@ -1599,7 +1761,10 @@ pub mod pack_hf {
                                 }
                                 let entry = pending_experts.entry((l_idx, e_idx)).or_default();
                                 if entry.gate_bias.is_some() || entry.up_bias.is_some() {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "duplicate gate_up bias"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "duplicate gate_up bias",
+                                    ));
                                 }
                                 entry.gate_bias = Some(f32_slice_to_le_bytes(&g_vals));
                                 entry.up_bias = Some(f32_slice_to_le_bytes(&u_vals));
@@ -1608,13 +1773,20 @@ pub mod pack_hf {
                         if let Some(db) = stacked.down_bias.take() {
                             for e_idx in 0..e_cnt {
                                 if written_experts.contains_key(&(l_idx, e_idx)) {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "duplicate stacked down_bias"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "duplicate stacked down_bias",
+                                    ));
                                 }
                                 let entry = pending_experts.entry((l_idx, e_idx)).or_default();
                                 if entry.down_bias.is_some() {
-                                    return Err(InferError::policy("duplicate_expert_tensor", "duplicate down bias"));
+                                    return Err(InferError::policy(
+                                        "duplicate_expert_tensor",
+                                        "duplicate down bias",
+                                    ));
                                 }
-                                entry.down_bias = Some(f32_slice_to_le_bytes(&db[e_idx * h..(e_idx + 1) * h]));
+                                entry.down_bias =
+                                    Some(f32_slice_to_le_bytes(&db[e_idx * h..(e_idx + 1) * h]));
                             }
                         }
 
@@ -1636,9 +1808,13 @@ pub mod pack_hf {
                                 cube.extend_from_slice(done.up.as_deref().unwrap_or(&[]));
                                 cube.extend_from_slice(done.down.as_deref().unwrap_or(&[]));
                                 if config.expert_bias {
-                                    cube.extend_from_slice(done.gate_bias.as_deref().unwrap_or(&[]));
+                                    cube.extend_from_slice(
+                                        done.gate_bias.as_deref().unwrap_or(&[]),
+                                    );
                                     cube.extend_from_slice(done.up_bias.as_deref().unwrap_or(&[]));
-                                    cube.extend_from_slice(done.down_bias.as_deref().unwrap_or(&[]));
+                                    cube.extend_from_slice(
+                                        done.down_bias.as_deref().unwrap_or(&[]),
+                                    );
                                 }
                                 if cube.len() != expected_exp_len {
                                     return Err(InferError::policy(
@@ -1679,37 +1855,67 @@ pub mod pack_hf {
                         match (parts[4], parts[5]) {
                             ("gate_proj", "weight") => {
                                 if entry.gate.is_some() || dims != [config.intermediate_size, h] {
-                                    return Err(InferError::policy("expert_shape_or_dup", "invalid gate_proj.weight"));
+                                    return Err(InferError::policy(
+                                        "expert_shape_or_dup",
+                                        "invalid gate_proj.weight",
+                                    ));
                                 }
-                                entry.gate = Some(encode_f32_matrix_to_mxfp4(&vals, config.intermediate_size, h)?);
+                                entry.gate = Some(encode_f32_matrix_to_mxfp4(
+                                    &vals,
+                                    config.intermediate_size,
+                                    h,
+                                )?);
                             }
                             ("up_proj", "weight") => {
                                 if entry.up.is_some() || dims != [config.intermediate_size, h] {
-                                    return Err(InferError::policy("expert_shape_or_dup", "invalid up_proj.weight"));
+                                    return Err(InferError::policy(
+                                        "expert_shape_or_dup",
+                                        "invalid up_proj.weight",
+                                    ));
                                 }
-                                entry.up = Some(encode_f32_matrix_to_mxfp4(&vals, config.intermediate_size, h)?);
+                                entry.up = Some(encode_f32_matrix_to_mxfp4(
+                                    &vals,
+                                    config.intermediate_size,
+                                    h,
+                                )?);
                             }
                             ("down_proj", "weight") => {
                                 if entry.down.is_some() || dims != [h, config.intermediate_size] {
-                                    return Err(InferError::policy("expert_shape_or_dup", "invalid down_proj.weight"));
+                                    return Err(InferError::policy(
+                                        "expert_shape_or_dup",
+                                        "invalid down_proj.weight",
+                                    ));
                                 }
-                                entry.down = Some(encode_f32_matrix_to_mxfp4(&vals, h, config.intermediate_size)?);
+                                entry.down = Some(encode_f32_matrix_to_mxfp4(
+                                    &vals,
+                                    h,
+                                    config.intermediate_size,
+                                )?);
                             }
                             ("gate_proj", "bias") if config.expert_bias => {
                                 if entry.gate_bias.is_some() || dims != [config.intermediate_size] {
-                                    return Err(InferError::policy("expert_shape_or_dup", "invalid gate_proj.bias"));
+                                    return Err(InferError::policy(
+                                        "expert_shape_or_dup",
+                                        "invalid gate_proj.bias",
+                                    ));
                                 }
                                 entry.gate_bias = Some(f32_slice_to_le_bytes(&vals));
                             }
                             ("up_proj", "bias") if config.expert_bias => {
                                 if entry.up_bias.is_some() || dims != [config.intermediate_size] {
-                                    return Err(InferError::policy("expert_shape_or_dup", "invalid up_proj.bias"));
+                                    return Err(InferError::policy(
+                                        "expert_shape_or_dup",
+                                        "invalid up_proj.bias",
+                                    ));
                                 }
                                 entry.up_bias = Some(f32_slice_to_le_bytes(&vals));
                             }
                             ("down_proj", "bias") if config.expert_bias => {
                                 if entry.down_bias.is_some() || dims != [h] {
-                                    return Err(InferError::policy("expert_shape_or_dup", "invalid down_proj.bias"));
+                                    return Err(InferError::policy(
+                                        "expert_shape_or_dup",
+                                        "invalid down_proj.bias",
+                                    ));
                                 }
                                 entry.down_bias = Some(f32_slice_to_le_bytes(&vals));
                             }
@@ -1781,17 +1987,15 @@ pub mod pack_hf {
             if expected_cursor != shard_bytes.len() {
                 return Err(InferError::policy(
                     "unconsumed_shard_bytes",
-                    format!("shard '{shard_name}' has {} trailing unconsumed bytes", shard_bytes.len() - expected_cursor),
+                    format!(
+                        "shard '{shard_name}' has {} trailing unconsumed bytes",
+                        shard_bytes.len() - expected_cursor
+                    ),
                 ));
             }
 
             drop(mapped);
-            verified_shard_ids.push((
-                shard_path,
-                pre_meta.dev(),
-                pre_meta.ino(),
-                pre_meta.len(),
-            ));
+            verified_shard_ids.push((shard_path, pre_meta.dev(), pre_meta.ino(), pre_meta.len()));
         }
 
         dense_file
@@ -1837,7 +2041,10 @@ pub mod pack_hf {
                 || s.gate_up_bias.is_some()
                 || s.down_bias.is_some()
         });
-        if has_incomplete_stacked || !pending_experts.is_empty() || written_experts.len() != total_expected_experts {
+        if has_incomplete_stacked
+            || !pending_experts.is_empty()
+            || written_experts.len() != total_expected_experts
+        {
             return Err(InferError::policy(
                 "missing_packed_experts",
                 format!(
@@ -1855,7 +2062,10 @@ pub mod pack_hf {
         );
         manifest_obj.insert("config".to_string(), cfg_json);
         let manifest_str = JsonValue::Obj(manifest_obj).to_json_string();
-        atomic_write_nofollow(&stage_dir.join("shard_manifest.json"), manifest_str.as_bytes())?;
+        atomic_write_nofollow(
+            &stage_dir.join("shard_manifest.json"),
+            manifest_str.as_bytes(),
+        )?;
 
         // Write experts_index.json
         let expert_byte_len = expected_exp_len as i64;
@@ -1904,8 +2114,9 @@ pub mod pack_hf {
         let _ = GptOssEngine::open_bundle(&stage_dir)?;
 
         let _ = out_existed_empty;
-        fs::rename(&stage_dir, &abs_out)
-            .map_err(|e| InferError::new("pack_promote_failed", format!("{}: {e}", abs_out.display())))?;
+        fs::rename(&stage_dir, &abs_out).map_err(|e| {
+            InferError::new("pack_promote_failed", format!("{}: {e}", abs_out.display()))
+        })?;
         let clean_out = validate_dir_nofollow(&abs_out)?;
         let _ = GptOssEngine::open_bundle(&clean_out)?;
 
@@ -1914,7 +2125,10 @@ pub mod pack_hf {
         if delete_verified_shards {
             for (shard_path, pre_dev, pre_ino, pre_len) in &verified_shard_ids {
                 let meta = fs::symlink_metadata(shard_path).map_err(|e| {
-                    InferError::policy("shard_delete_stat_failed", format!("{}: {e}", shard_path.display()))
+                    InferError::policy(
+                        "shard_delete_stat_failed",
+                        format!("{}: {e}", shard_path.display()),
+                    )
                 })?;
                 if !meta.file_type().is_file()
                     || meta.file_type().is_symlink()
@@ -1925,7 +2139,10 @@ pub mod pack_hf {
                 {
                     return Err(InferError::policy(
                         "shard_delete_identity_changed",
-                        format!("refusing to delete changed or linked shard {}", shard_path.display()),
+                        format!(
+                            "refusing to delete changed or linked shard {}",
+                            shard_path.display()
+                        ),
                     ));
                 }
                 if !shard_path.starts_with(&clean_hf) {
@@ -1935,7 +2152,10 @@ pub mod pack_hf {
                     ));
                 }
                 fs::remove_file(shard_path).map_err(|e| {
-                    InferError::new("shard_delete_failed", format!("{}: {e}", shard_path.display()))
+                    InferError::new(
+                        "shard_delete_failed",
+                        format!("{}: {e}", shard_path.display()),
+                    )
                 })?;
                 shards_deleted += 1;
             }

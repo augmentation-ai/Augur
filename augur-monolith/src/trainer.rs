@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Native Rust Pass 1B activation-aware quantizer, GraduationGate, CpuReferenceTrainer,
 //! and feature-gated `LibtorchCudaBackend` dynamic-load seam (`libtorch_cuda.so` / `LIBTORCH_PATH`).
@@ -83,7 +81,9 @@ impl GraduationGate {
                 m.final_loss, self.max_final_loss
             )));
         }
-        if !m.max_repetition_ratio.is_finite() || m.max_repetition_ratio >= self.max_repetition_ratio {
+        if !m.max_repetition_ratio.is_finite()
+            || m.max_repetition_ratio >= self.max_repetition_ratio
+        {
             return Err(MonolithError::policy_blocked(format!(
                 "graduation_gate_repetition_failed: {} >= {}",
                 m.max_repetition_ratio, self.max_repetition_ratio
@@ -141,17 +141,26 @@ pub fn quantize_base_groups_activation_aware(
     group_size: usize,
     base_bits: u8,
 ) -> Result<(Vec<u8>, Vec<f32>, f32)> {
-    let expected_weights = rows.checked_mul(cols).ok_or_else(|| {
-        MonolithError::new("quant_dim_overflow", "rows*cols overflow")
-    })?;
+    let expected_weights = rows
+        .checked_mul(cols)
+        .ok_or_else(|| MonolithError::new("quant_dim_overflow", "rows*cols overflow"))?;
     if rows == 0 || cols == 0 || weights.len() != expected_weights || activations.len() != cols {
-        return Err(MonolithError::new("quant_dim_mismatch", "invalid weights or activations dimensions"));
+        return Err(MonolithError::new(
+            "quant_dim_mismatch",
+            "invalid weights or activations dimensions",
+        ));
     }
     if group_size != 64 && group_size != 128 {
-        return Err(MonolithError::new("quant_bad_group_size", "group_size must be 64 or 128"));
+        return Err(MonolithError::new(
+            "quant_bad_group_size",
+            "group_size must be 64 or 128",
+        ));
     }
     if base_bits != 0 && base_bits != 2 && base_bits != 4 {
-        return Err(MonolithError::new("quant_bad_base_bits", "base_bits must be 0, 2, or 4"));
+        return Err(MonolithError::new(
+            "quant_bad_base_bits",
+            "base_bits must be 0, 2, or 4",
+        ));
     }
     let n_groups = cols.div_ceil(group_size).max(1);
     let cols_padded = n_groups * group_size;
@@ -185,7 +194,11 @@ pub fn quantize_base_groups_activation_aware(
                 weighted_max = weighted_max.max(imp);
             }
             let scale = if base_bits == 4 {
-                if weighted_max > 1e-12 { weighted_max / 7.0 } else { 1.0 }
+                if weighted_max > 1e-12 {
+                    weighted_max / 7.0
+                } else {
+                    1.0
+                }
             } else if weighted_max > 1e-12 {
                 weighted_max / 1.5
             } else {
@@ -215,7 +228,11 @@ pub fn quantize_base_groups_activation_aware(
                     };
                     let shift = 2 * (c % 4);
                     row_p[c / 4] = (row_p[c / 4] & !(0x03u8 << shift)) | ((code & 0x03) << shift);
-                    let recon = if scale > 0.0 { (code as f32 - 1.5) * scale } else { 0.0 };
+                    let recon = if scale > 0.0 {
+                        (code as f32 - 1.5) * scale
+                    } else {
+                        0.0
+                    };
                     max_err = max_err.max((w_row[c] - recon).abs());
                 }
             }
@@ -295,10 +312,22 @@ impl GpuTrainerBackend for CpuReferenceTrainer {
         m_obj.insert("group_size".to_string(), JsonValue::Int(group_size as i64));
         m_obj.insert("base_bits".to_string(), JsonValue::Int(base_bits as i64));
         m_obj.insert("n_groups".to_string(), JsonValue::Int(n_groups as i64));
-        m_obj.insert("packed_offset".to_string(), JsonValue::Int(packed_offset as i64));
-        m_obj.insert("packed_bytes".to_string(), JsonValue::Int(packed_len as i64));
-        m_obj.insert("scales_offset".to_string(), JsonValue::Int(scales_offset as i64));
-        m_obj.insert("scales_bytes".to_string(), JsonValue::Int(scales_len as i64));
+        m_obj.insert(
+            "packed_offset".to_string(),
+            JsonValue::Int(packed_offset as i64),
+        );
+        m_obj.insert(
+            "packed_bytes".to_string(),
+            JsonValue::Int(packed_len as i64),
+        );
+        m_obj.insert(
+            "scales_offset".to_string(),
+            JsonValue::Int(scales_offset as i64),
+        );
+        m_obj.insert(
+            "scales_bytes".to_string(),
+            JsonValue::Int(scales_len as i64),
+        );
         m_obj.insert("packed_sha256".to_string(), JsonValue::Str(packed_sha));
         m_obj.insert("scales_sha256".to_string(), JsonValue::Str(scales_sha));
 
@@ -306,9 +335,15 @@ impl GpuTrainerBackend for CpuReferenceTrainer {
         mats_obj.insert(proj_name.to_string(), JsonValue::Object(m_obj));
 
         let mut row_obj = BTreeMap::new();
-        row_obj.insert("schema_version".to_string(), JsonValue::Str(SCHEMA_LIQUID_BASE_GROUPS.to_string()));
+        row_obj.insert(
+            "schema_version".to_string(),
+            JsonValue::Str(SCHEMA_LIQUID_BASE_GROUPS.to_string()),
+        );
         row_obj.insert("block_id".to_string(), JsonValue::Str(block_id.to_string()));
-        row_obj.insert("layer_index".to_string(), JsonValue::Int(layer_index as i64));
+        row_obj.insert(
+            "layer_index".to_string(),
+            JsonValue::Int(layer_index as i64),
+        );
         row_obj.insert("group_size".to_string(), JsonValue::Int(group_size as i64));
         row_obj.insert("base_bits".to_string(), JsonValue::Int(base_bits as i64));
         row_obj.insert("matrices".to_string(), JsonValue::Object(mats_obj));
@@ -325,13 +360,15 @@ impl GpuTrainerBackend for CpuReferenceTrainer {
         // Mandatory round-trip verification directly through infer.rs!
         let parsed = parse_base_groups_manifest_row(&manifest_line)?;
         let mat_spec: &BaseGroupBlockSpec = &parsed;
-        let spec = mat_spec
-            .matrices
-            .get(proj_name)
-            .ok_or_else(|| MonolithError::new("roundtrip_missing_proj", "missing exported projection"))?;
+        let spec = mat_spec.matrices.get(proj_name).ok_or_else(|| {
+            MonolithError::new("roundtrip_missing_proj", "missing exported projection")
+        })?;
         let recon = dequantize_base_groups_matrix(&bin_bytes, spec)?;
         if recon.len() != rows * cols {
-            return Err(MonolithError::new("roundtrip_len_mismatch", "dequantized len mismatch"));
+            return Err(MonolithError::new(
+                "roundtrip_len_mismatch",
+                "dequantized len mismatch",
+            ));
         }
 
         Ok(ExportedBlockResult {

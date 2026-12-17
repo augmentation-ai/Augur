@@ -1,14 +1,12 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
-//! Strictly read-only `O_NOFOLLOW` team-board learning tap & deterministic distiller,
-//! plus bounded `AUG_READONLY_GATE`-guarded Plane 1 `distill_corpus.jsonl` appender.
+//! Strictly read-only `O_NOFOLLOW` workspace-board learning tap & deterministic distiller,
+//! plus bounded `AUGUR_READ_ONLY`-guarded local state `distill_corpus.jsonl` appender.
 //! Scrubs ALL cursor, workstream, summary, and corpus strings (secrets, IPv4/loopback,
 //! IPv6 literals, URLs, emails, local paths) BEFORE clean-payload validation so real
-//! live `team-board/board.jsonl` entries never crash the distiller.
+//! live `workspace-board/board.jsonl` entries never crash the distiller.
 
 use crate::security::{
     append_line_nofollow_0600, atomic_write_0600, now_unix_s, read_regular_nofollow,
@@ -27,7 +25,7 @@ pub struct DistilledLesson {
     pub lesson_id: String,
     pub seq: u64,
     pub cursor: String,
-    pub polarity: &'static str, // "avoid" or "prefer"
+    pub polarity: &'static str,       // "avoid" or "prefer"
     pub approval_scope: &'static str, // distinguishes single-seat verdicts from verified 2/2 orders
     pub workstream: String,
     pub summary: String,
@@ -41,17 +39,29 @@ impl DistilledLesson {
             JsonValue::Str(self.approval_scope.to_string()),
         );
         obj.insert("cursor".to_string(), JsonValue::Str(self.cursor.clone()));
-        obj.insert("lesson_id".to_string(), JsonValue::Str(self.lesson_id.clone()));
-        obj.insert("polarity".to_string(), JsonValue::Str(self.polarity.to_string()));
-        obj.insert("schema".to_string(), JsonValue::Str(SCHEMA_BUS_LESSON.to_string()));
+        obj.insert(
+            "lesson_id".to_string(),
+            JsonValue::Str(self.lesson_id.clone()),
+        );
+        obj.insert(
+            "polarity".to_string(),
+            JsonValue::Str(self.polarity.to_string()),
+        );
+        obj.insert(
+            "schema".to_string(),
+            JsonValue::Str(SCHEMA_BUS_LESSON.to_string()),
+        );
         obj.insert("seq".to_string(), JsonValue::Int(self.seq as i64));
         obj.insert("summary".to_string(), JsonValue::Str(self.summary.clone()));
-        obj.insert("workstream".to_string(), JsonValue::Str(self.workstream.clone()));
+        obj.insert(
+            "workstream".to_string(),
+            JsonValue::Str(self.workstream.clone()),
+        );
         JsonValue::Object(obj).to_json_string()
     }
 }
 
-/// Canonical Plane 1 `distill_corpus.jsonl` record matching the exact live 11-key schema.
+/// Canonical local state `distill_corpus.jsonl` record matching the exact live 11-key schema.
 #[derive(Debug, Clone)]
 pub struct DistillCorpusRecord {
     pub cycle: i64,
@@ -71,17 +81,35 @@ impl DistillCorpusRecord {
     pub fn to_json_line(&self) -> String {
         let mut obj = BTreeMap::new();
         obj.insert("cycle".to_string(), JsonValue::Int(self.cycle));
-        obj.insert("kv_prefix_sha256".to_string(), JsonValue::Str(self.kv_prefix_sha256.clone()));
-        obj.insert("logical_ts".to_string(), JsonValue::Int(self.logical_ts as i64));
+        obj.insert(
+            "kv_prefix_sha256".to_string(),
+            JsonValue::Str(self.kv_prefix_sha256.clone()),
+        );
+        obj.insert(
+            "logical_ts".to_string(),
+            JsonValue::Int(self.logical_ts as i64),
+        );
         obj.insert("prompt".to_string(), JsonValue::Str(self.prompt.clone()));
-        obj.insert("schema_version".to_string(), JsonValue::Str(self.schema_version.clone()));
-        obj.insert("secrets_redacted".to_string(), JsonValue::Int(self.secrets_redacted));
+        obj.insert(
+            "schema_version".to_string(),
+            JsonValue::Str(self.schema_version.clone()),
+        );
+        obj.insert(
+            "secrets_redacted".to_string(),
+            JsonValue::Int(self.secrets_redacted),
+        );
         obj.insert(
             "sovereign_state".to_string(),
             JsonValue::Object(self.sovereign_state.clone()),
         );
-        obj.insert("spoken_reply".to_string(), JsonValue::Str(self.spoken_reply.clone()));
-        obj.insert("startup_model_id".to_string(), JsonValue::Str(self.startup_model_id.clone()));
+        obj.insert(
+            "spoken_reply".to_string(),
+            JsonValue::Str(self.spoken_reply.clone()),
+        );
+        obj.insert(
+            "startup_model_id".to_string(),
+            JsonValue::Str(self.startup_model_id.clone()),
+        );
         obj.insert(
             "thinking_text".to_string(),
             match &self.thinking_text {
@@ -175,7 +203,14 @@ pub fn scrub_bus_text(raw: &str) -> (String, usize, usize) {
     let mut step1 = String::with_capacity(after_sec.len());
     let b1 = after_sec.as_bytes();
     let mut i = 0usize;
-    let schemes: &[&[u8]] = &[b"https://", b"http://", b"ssh://", b"file://", b"wss://", b"ws://"];
+    let schemes: &[&[u8]] = &[
+        b"https://",
+        b"http://",
+        b"ssh://",
+        b"file://",
+        b"wss://",
+        b"ws://",
+    ];
     while i < b1.len() {
         let mut matched_scheme = false;
         for &sch in schemes {
@@ -209,7 +244,10 @@ pub fn scrub_bus_text(raw: &str) -> (String, usize, usize) {
         if b2[i] == b'[' {
             if let Some(end_rel) = step1[i..].find(']') {
                 let inner = &step1[i + 1..i + end_rel];
-                if inner.contains(':') && inner.len() <= 64 && !inner.chars().any(|c| c.is_whitespace()) {
+                if inner.contains(':')
+                    && inner.len() <= 64
+                    && !inner.chars().any(|c| c.is_whitespace())
+                {
                     step2.push_str("[REDACTED_IP]");
                     net_count += 1;
                     i += end_rel + 1;
@@ -293,7 +331,7 @@ pub fn scrub_bus_text(raw: &str) -> (String, usize, usize) {
 
     let normalized = step4.split_whitespace().collect::<Vec<_>>().join(" ");
     // Ensure short/edge-case tokens matching clean-payload guard (`sk-`, `ghp_`, `auth `, `-----begin `)
-    // cannot survive into validate_clean_payload and fail tap_bus_jsonl_readonly rc=65 (Carbon P1-5).
+    // cannot survive into validate_clean_payload and fail tap_bus_jsonl_readonly rc=65.
     let mut final_clean = normalized;
     let mut extra_redactions = 0usize;
     for tok in ["-----begin ", bearer_prefix().as_str(), "sk-", "ghp_"] {
@@ -306,7 +344,10 @@ pub fn scrub_bus_text(raw: &str) -> (String, usize, usize) {
             let pos = cursor + rel;
             let mut vend = pos + tok.len();
             let fb = final_clean.as_bytes();
-            while vend < fb.len() && !fb[vend].is_ascii_whitespace() && !matches!(fb[vend], b'"' | b'\'' | b',' | b')' | b']' | b'>' | b';') {
+            while vend < fb.len()
+                && !fb[vend].is_ascii_whitespace()
+                && !matches!(fb[vend], b'"' | b'\'' | b',' | b')' | b']' | b'>' | b';')
+            {
                 vend += 1;
             }
             final_clean.replace_range(pos..vend, "[REDACTED_SECRET]");
@@ -332,7 +373,10 @@ pub fn validate_clean_payload(label: &str, text: &str) -> Result<()> {
     }
     let low = text.to_ascii_lowercase();
     let paths = ["srv", "home", "users"].map(|root| format!("/{root}/"));
-    for pat in [bearer_prefix().as_str(), "sk-", "ghp_", "-----begin "].into_iter().chain(paths.iter().map(String::as_str)) {
+    for pat in [bearer_prefix().as_str(), "sk-", "ghp_", "-----begin "]
+        .into_iter()
+        .chain(paths.iter().map(String::as_str))
+    {
         if low.contains(pat) {
             return Err(MonolithError::policy_blocked(format!(
                 "unscrubbed sensitive pattern ({pat}) in {label}"
@@ -391,13 +435,14 @@ pub fn tap_bus_jsonl_readonly_with_cursor(
 
         let verdict_raw = val.get("verdict").and_then(|v| v.as_str()).unwrap_or("");
         let upper = verdict_raw.trim().to_ascii_uppercase();
-        let (polarity, approval_scope) = if upper == "CHANGES" || upper == "HOLD" || upper == "REQUEST CHANGES" {
-            ("avoid", "single_seat_verdict")
-        } else if upper == "APPROVE" {
-            ("prefer", "single_seat_verdict")
-        } else {
-            continue;
-        };
+        let (polarity, approval_scope) =
+            if upper == "CHANGES" || upper == "HOLD" || upper == "REQUEST CHANGES" {
+                ("avoid", "single_seat_verdict")
+            } else if upper == "APPROVE" {
+                ("prefer", "single_seat_verdict")
+            } else {
+                continue;
+            };
 
         let raw_cursor = val
             .get("event_id")
@@ -453,7 +498,10 @@ pub fn tap_bus_jsonl_readonly_with_cursor(
 }
 
 /// Strictly read-only parse and deterministic distillation of `board.jsonl` lines (zero bus writes).
-pub fn tap_bus_jsonl_readonly(board_path: &Path, max_events: usize) -> Result<Vec<DistilledLesson>> {
+pub fn tap_bus_jsonl_readonly(
+    board_path: &Path,
+    max_events: usize,
+) -> Result<Vec<DistilledLesson>> {
     let (lessons, _high_seq) = tap_bus_jsonl_readonly_with_cursor(board_path, 0, max_events)?;
     Ok(lessons)
 }
@@ -599,9 +647,15 @@ fn reconcile_corpus_under_lock(
             if let Some((cursor_path, after_seq_before)) = conservative_cursor {
                 if after_seq_before > state.max_committed_seq {
                     let mut cur_obj = BTreeMap::new();
-                    cur_obj.insert("after_seq".to_string(), JsonValue::Int(state.max_committed_seq as i64));
+                    cur_obj.insert(
+                        "after_seq".to_string(),
+                        JsonValue::Int(state.max_committed_seq as i64),
+                    );
                     cur_obj.insert("appended_last".to_string(), JsonValue::Int(0));
-                    atomic_write_0600(cursor_path, JsonValue::Object(cur_obj).to_json_string().as_bytes())?;
+                    atomic_write_0600(
+                        cursor_path,
+                        JsonValue::Object(cur_obj).to_json_string().as_bytes(),
+                    )?;
                 }
             }
             repair_file_tail_nofollow_0600(corpus_path, Some(valid_prefix_len as u64), &[])?;
@@ -630,7 +684,8 @@ fn append_distill_corpus_unlocked(
     record.spoken_reply = clean_reply.chars().take(800).collect();
     record.turn_id = clean_turn.chars().take(120).collect();
     record.thinking_text = clean_think;
-    record.secrets_redacted += (p_sec + r_sec + t_sec + th_sec + p_net + r_net + t_net + th_net) as i64;
+    record.secrets_redacted +=
+        (p_sec + r_sec + t_sec + th_sec + p_net + r_net + t_net + th_net) as i64;
     if record.kv_prefix_sha256.is_empty() {
         record.kv_prefix_sha256 = STATIC_KV_SYSTEM_PREFIX_SHA256.to_string();
     }
@@ -654,7 +709,7 @@ fn append_distill_corpus_unlocked(
 }
 
 /// Append a bounded, secret/IP-scrubbed record to `<plane1_state_dir>/distill_corpus.jsonl`
-/// under `SovereignFileLock` (`O_NOFOLLOW`, mode `0600`, blocked fail-closed `rc=64` under `AUG_READONLY_GATE`).
+/// under `SovereignFileLock` (`O_NOFOLLOW`, mode `0600`, blocked fail-closed `rc=64` under `AUGUR_READ_ONLY`).
 pub fn append_distill_corpus(
     plane1_state_dir: &Path,
     record: DistillCorpusRecord,
@@ -666,7 +721,7 @@ pub fn append_distill_corpus(
 
 /// Cursor-aware bus distillation from `board_path` into `<plane1_state_dir>/distill_corpus.jsonl`
 /// and `<plane1_state_dir>/bus_tap_cursor.json`. Never fabricates dummy records and fails closed
-/// on missing/symlink boards or when `AUG_READONLY_GATE` is active (`rc=64`).
+/// on missing/symlink boards or when `AUGUR_READ_ONLY` is active (`rc=64`).
 pub fn distill_board_to_corpus_dir(
     board_path: &Path,
     plane1_state_dir: &Path,
@@ -683,33 +738,42 @@ pub fn distill_board_to_corpus_dir(
 
     let _lock = SovereignFileLock::acquire(plane1_state_dir, false)?;
     let cursor_path = plane1_state_dir.join("bus_tap_cursor.json");
-    let after_seq_before = if cursor_path.exists() || std::fs::symlink_metadata(&cursor_path).is_ok() {
-        let raw = read_regular_nofollow(&cursor_path)?;
-        let txt = String::from_utf8(raw)
-            .map_err(|e| MonolithError::with_exit("cursor_utf8_invalid", 65, format!("bad cursor utf8: {e}")))?;
-        let val = strict_json_parse(&txt)?;
-        val.get("after_seq")
-            .and_then(|v| v.as_i64())
-            .filter(|&s| s >= 0)
-            .map(|s| s as u64)
-            .unwrap_or(0)
-    } else {
-        0
-    };
+    let after_seq_before =
+        if cursor_path.exists() || std::fs::symlink_metadata(&cursor_path).is_ok() {
+            let raw = read_regular_nofollow(&cursor_path)?;
+            let txt = String::from_utf8(raw).map_err(|e| {
+                MonolithError::with_exit("cursor_utf8_invalid", 65, format!("bad cursor utf8: {e}"))
+            })?;
+            let val = strict_json_parse(&txt)?;
+            val.get("after_seq")
+                .and_then(|v| v.as_i64())
+                .filter(|&s| s >= 0)
+                .map(|s| s as u64)
+                .unwrap_or(0)
+        } else {
+            0
+        };
 
     // Crash/interruption tail validation & reconciliation under exclusive lock:
     // fail closed on malformed committed rows, durably newline-terminate valid unterminated tails,
     // and truncate partial short-write fragments back to the last complete newline boundary.
     let corpus_path = plane1_state_dir.join("distill_corpus.jsonl");
-    let corpus_state = reconcile_corpus_under_lock(&corpus_path, Some((&cursor_path, after_seq_before)))?;
+    let corpus_state =
+        reconcile_corpus_under_lock(&corpus_path, Some((&cursor_path, after_seq_before)))?;
     let mut committed_turn_ids = corpus_state.committed_turn_ids;
     let mut committed_event_keys = corpus_state.committed_event_keys;
     let effective_after_seq = after_seq_before.min(corpus_state.max_committed_seq);
     if effective_after_seq < after_seq_before {
         let mut cur_obj = BTreeMap::new();
-        cur_obj.insert("after_seq".to_string(), JsonValue::Int(effective_after_seq as i64));
+        cur_obj.insert(
+            "after_seq".to_string(),
+            JsonValue::Int(effective_after_seq as i64),
+        );
         cur_obj.insert("appended_last".to_string(), JsonValue::Int(0));
-        atomic_write_0600(&cursor_path, JsonValue::Object(cur_obj).to_json_string().as_bytes())?;
+        atomic_write_0600(
+            &cursor_path,
+            JsonValue::Object(cur_obj).to_json_string().as_bytes(),
+        )?;
     }
 
     let (lessons, _scan_high_seq) =
@@ -732,9 +796,18 @@ pub fn distill_board_to_corpus_dir(
         let mut sov_state = BTreeMap::new();
         sov_state.insert("seq".to_string(), JsonValue::Int(lesson.seq as i64));
         sov_state.insert("cursor".to_string(), JsonValue::Str(lesson.cursor.clone()));
-        sov_state.insert("lesson_id".to_string(), JsonValue::Str(lesson.lesson_id.clone()));
-        sov_state.insert("workstream".to_string(), JsonValue::Str(lesson.workstream.clone()));
-        sov_state.insert("polarity".to_string(), JsonValue::Str(lesson.polarity.to_string()));
+        sov_state.insert(
+            "lesson_id".to_string(),
+            JsonValue::Str(lesson.lesson_id.clone()),
+        );
+        sov_state.insert(
+            "workstream".to_string(),
+            JsonValue::Str(lesson.workstream.clone()),
+        );
+        sov_state.insert(
+            "polarity".to_string(),
+            JsonValue::Str(lesson.polarity.to_string()),
+        );
         sov_state.insert(
             "approval_scope".to_string(),
             JsonValue::Str(lesson.approval_scope.to_string()),
@@ -766,15 +839,27 @@ pub fn distill_board_to_corpus_dir(
         // Persist incremental cursor atomically per durable append so crashes mid-batch commit progress.
         let mut cur_obj = BTreeMap::new();
         cur_obj.insert("after_seq".to_string(), JsonValue::Int(high_seq as i64));
-        cur_obj.insert("appended_last".to_string(), JsonValue::Int(records.len() as i64));
-        atomic_write_0600(&cursor_path, JsonValue::Object(cur_obj).to_json_string().as_bytes())?;
+        cur_obj.insert(
+            "appended_last".to_string(),
+            JsonValue::Int(records.len() as i64),
+        );
+        atomic_write_0600(
+            &cursor_path,
+            JsonValue::Object(cur_obj).to_json_string().as_bytes(),
+        )?;
     }
 
     if high_seq != after_seq_before {
         let mut cur_obj = BTreeMap::new();
         cur_obj.insert("after_seq".to_string(), JsonValue::Int(high_seq as i64));
-        cur_obj.insert("appended_last".to_string(), JsonValue::Int(records.len() as i64));
-        atomic_write_0600(&cursor_path, JsonValue::Object(cur_obj).to_json_string().as_bytes())?;
+        cur_obj.insert(
+            "appended_last".to_string(),
+            JsonValue::Int(records.len() as i64),
+        );
+        atomic_write_0600(
+            &cursor_path,
+            JsonValue::Object(cur_obj).to_json_string().as_bytes(),
+        )?;
     }
 
     Ok(BusDistillRunResult {

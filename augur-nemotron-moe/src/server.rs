@@ -19,9 +19,8 @@ use crate::model::{context_error, NemotronModel, PackIndex, SimpleTokenizer};
 use crate::nvfp4::{default_threads, MAX_THREADS};
 use crate::security::{
     acquire_flock_nonblocking_preserve, enforce_readonly_gate,
-    expected_license_for_nemotron_origin, resolve_abs_path,
-    validate_nvidia_nemotron_provenance, validate_path_nofollow, FlockGuard, InferError, Result,
-    O_NOFOLLOW_FLAG,
+    expected_license_for_nemotron_origin, resolve_abs_path, validate_nvidia_nemotron_provenance,
+    validate_path_nofollow, FlockGuard, InferError, Result, O_NOFOLLOW_FLAG,
 };
 
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024; // 1 MiB
@@ -521,7 +520,10 @@ fn handle_http_client(
                 &mut stream,
                 "413 Payload Too Large",
                 "payload_too_large",
-                &format!("total request bytes {} + {len} exceeds {MAX_REQUEST_BYTES}", hend),
+                &format!(
+                    "total request bytes {} + {len} exceeds {MAX_REQUEST_BYTES}",
+                    hend
+                ),
             );
             return;
         }
@@ -601,7 +603,12 @@ fn handle_http_client(
         return;
     }
 
-    http_json_error(&mut stream, "404 Not Found", "not_found", "unknown endpoint");
+    http_json_error(
+        &mut stream,
+        "404 Not Found",
+        "not_found",
+        "unknown endpoint",
+    );
 }
 
 pub fn serve_http_once_or_loop(
@@ -733,7 +740,10 @@ pub fn bind_atomic_0600_unix_socket(sock_path: &Path) -> Result<(UnixListener, U
         .create(&stage_dir)
         .map_err(|e| InferError::io("stage_mkdir_failed", e.to_string()))?;
 
-    let proc_bind_path = PathBuf::from(format!("/proc/self/fd/{}/{stage_name}/s", dir_file.as_raw_fd()));
+    let proc_bind_path = PathBuf::from(format!(
+        "/proc/self/fd/{}/{stage_name}/s",
+        dir_file.as_raw_fd()
+    ));
     let listener = match UnixListener::bind(&proc_bind_path) {
         Ok(l) => l,
         Err(e) => {

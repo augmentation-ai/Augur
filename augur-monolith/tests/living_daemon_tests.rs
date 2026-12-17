@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 use augur::daemon::progression::*;
 use augur::security::{strict_json_parse, JsonValue as J, Sha256};
 use augur::trainer::quantize_base_groups_activation_aware;
@@ -12,27 +10,11 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-struct Lab(PathBuf);
-impl Lab {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let p = std::env::temp_dir().join(format!("ld-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&p).unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
-        Self(p)
-    }
-}
-impl Drop for Lab {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+#[path = "../../tests/socket_dir.rs"]
+mod socket_dir;
+use socket_dir::SocketDir as Lab;
 struct Guard(Child);
 impl Drop for Guard {
     fn drop(&mut self) {
@@ -46,7 +28,7 @@ fn cli(root: &Path) -> Command {
         .arg(root.join("state"))
         .arg("--spine-dir")
         .arg(root.join("spine"))
-        .env("AUG_READONLY_GATE", "0");
+        .env("AUGUR_READ_ONLY", "0");
     cmd
 }
 fn mode(path: &Path) {
@@ -74,12 +56,12 @@ fn receipt(path: &Path, kind: &str, id: &str, who: &str) -> augur::Result<J> {
     )
 }
 fn isolated(name: &str, gate: &str) -> bool {
-    if std::env::var("AUG_READONLY_GATE").as_deref() == Ok(gate) {
+    if std::env::var("AUGUR_READ_ONLY").as_deref() == Ok(gate) {
         return false;
     }
     assert!(Command::new(std::env::current_exe().unwrap())
         .args(["--exact", name])
-        .env("AUG_READONLY_GATE", gate)
+        .env("AUGUR_READ_ONLY", gate)
         .status()
         .unwrap()
         .success());
@@ -101,7 +83,7 @@ fn gate() {
     assert_eq!(refresh(&dir).unwrap_err().exit_code, 64);
     assert_eq!(
         cli(&lab.0)
-            .env("AUG_READONLY_GATE", "1")
+            .env("AUGUR_READ_ONLY", "1")
             .output()
             .unwrap()
             .status
@@ -289,6 +271,22 @@ fn heartbeat() {
     let sock = dir.join("daemon.sock");
     let state = dir.join("daemon_state.json");
     wait(|| state.exists() && num(&read(&state), "tick_count") >= 2);
+    // The idle job can legitimately defer when the host is busy. Check
+    // the daemon's receipt before clients preempt that job.
+    let receipt = dir.join("sleep_cycle_last.json");
+    wait(|| receipt.exists());
+    let cycle = read(&receipt);
+    if cycle.get("sleep_status").and_then(J::as_str) == Some("shadow_deferred") {
+        let cpus = std::thread::available_parallelism().map_or(4, |n| n.get());
+        assert!(cycle.get("loadavg1").and_then(J::as_f64).unwrap() > cpus.max(4) as f64);
+        assert_eq!(cycle.get("evaluated"), Some(&J::Bool(true)));
+        assert_eq!(num(&cycle, "lessons_tapped"), 1);
+        assert_eq!(num(&cycle, "after_seq_after"), 0);
+        assert_eq!(num(&cycle, "corpus_appended"), 0);
+    } else {
+        assert_eq!(num(&cycle, "after_seq_after"), 1);
+        assert!(dir.join("distill_corpus.jsonl").exists());
+    }
     mode(&sock);
     let slow = UnixStream::connect(&sock).unwrap();
     let start = Instant::now();
@@ -298,7 +296,7 @@ fn heartbeat() {
     eprintln!("wake latency {elapsed:?}");
     assert!(elapsed < Duration::from_millis(50));
     drop(slow);
-    wait(|| num(&read(&state), "preemptions") >= 1 && dir.join("distill_corpus.jsonl").exists());
+    wait(|| num(&read(&state), "preemptions") >= 1);
     let current = read(&state);
     assert_eq!(current.get("allow_paid_api"), Some(&J::Bool(false)));
     assert!(num(&current, "last_preempt_ms") < 50);

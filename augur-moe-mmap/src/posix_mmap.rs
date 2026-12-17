@@ -1,12 +1,10 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-copy POSIX `mmap` + `madvise` wrapper enforced with `O_RDONLY | O_NOFOLLOW`,
 //! `nlink == 1`, ancestor symlink refusal, Android Bionic vs glibc `_SC_PAGESIZE`,
-//! page-aligned span math, and strict `AUG_READONLY_GATE` + atomic 0600 write rails.
+//! page-aligned span math, and strict `AUGUR_READ_ONLY` + atomic 0600 write rails.
 
 use crate::{MoeMmapError, Result, Sha256};
 use std::ffi::{c_void, OsStr};
@@ -68,7 +66,7 @@ pub fn system_page_size() -> usize {
 }
 
 pub fn is_readonly_gated() -> bool {
-    match std::env::var_os("AUG_READONLY_GATE") {
+    match std::env::var_os("AUGUR_READ_ONLY") {
         None => false,
         Some(v) => !v.is_empty() && v != OsStr::new("0"),
     }
@@ -77,8 +75,8 @@ pub fn is_readonly_gated() -> bool {
 pub fn require_write_allowed(op: &str) -> Result<()> {
     if is_readonly_gated() {
         return Err(MoeMmapError::read_only(
-            "aug_readonly_gate",
-            format!("BLOCKED: AUG_READONLY_GATE refuses {op} write (rc=64)"),
+            "augur_read_only",
+            format!("BLOCKED: AUGUR_READ_ONLY refuses {op} write (rc=64)"),
         ));
     }
     Ok(())
@@ -159,7 +157,10 @@ pub fn open_verified_readonly(path: &Path, require_non_empty: bool) -> Result<(F
     if lmeta.file_type().is_symlink() || !lmeta.file_type().is_file() {
         return Err(MoeMmapError::security(
             "non_regular_file_refused",
-            format!("Refusing non-regular or symlink file: {}", clean_path.display()),
+            format!(
+                "Refusing non-regular or symlink file: {}",
+                clean_path.display()
+            ),
         ));
     }
 
@@ -168,7 +169,10 @@ pub fn open_verified_readonly(path: &Path, require_non_empty: bool) -> Result<(F
         .custom_flags(O_NOFOLLOW_FLAG)
         .open(&clean_path)
         .map_err(|e| {
-            MoeMmapError::security("open_nofollow_failed", format!("{}: {e}", clean_path.display()))
+            MoeMmapError::security(
+                "open_nofollow_failed",
+                format!("{}: {e}", clean_path.display()),
+            )
         })?;
 
     let meta = file.metadata().map_err(|e| {
@@ -229,13 +233,18 @@ pub fn sha256_file_streaming(path: &Path) -> Result<String> {
 pub fn atomic_write_bytes_0600(dst: &Path, data: &[u8]) -> Result<()> {
     let clean_dst = assert_no_symlink_ancestors(dst)?;
     let parent = clean_dst.parent().ok_or_else(|| {
-        MoeMmapError::security("missing_parent", format!("Missing parent for {}", dst.display()))
+        MoeMmapError::security(
+            "missing_parent",
+            format!("Missing parent for {}", dst.display()),
+        )
     })?;
-    fs::create_dir_all(parent).map_err(|e| {
-        MoeMmapError::io("mkdir_failed", format!("{}: {e}", parent.display()))
-    })?;
+    fs::create_dir_all(parent)
+        .map_err(|e| MoeMmapError::io("mkdir_failed", format!("{}: {e}", parent.display())))?;
     let name = clean_dst.file_name().ok_or_else(|| {
-        MoeMmapError::security("missing_filename", format!("Missing filename for {}", dst.display()))
+        MoeMmapError::security(
+            "missing_filename",
+            format!("Missing filename for {}", dst.display()),
+        )
     })?;
     if let Ok(meta) = fs::symlink_metadata(&clean_dst) {
         if meta.file_type().is_symlink() {
@@ -259,11 +268,16 @@ pub fn atomic_write_bytes_0600(dst: &Path, data: &[u8]) -> Result<()> {
         .mode(0o600)
         .custom_flags(O_NOFOLLOW_FLAG)
         .open(&tmp_path)
-        .map_err(|e| MoeMmapError::io("create_tmp_failed", format!("{}: {e}", tmp_path.display())))?;
+        .map_err(|e| {
+            MoeMmapError::io("create_tmp_failed", format!("{}: {e}", tmp_path.display()))
+        })?;
 
     if let Err(e) = file.write_all(data).and_then(|()| file.sync_all()) {
         let _ = fs::remove_file(&tmp_path);
-        return Err(MoeMmapError::io("write_tmp_failed", format!("{}: {e}", tmp_path.display())));
+        return Err(MoeMmapError::io(
+            "write_tmp_failed",
+            format!("{}: {e}", tmp_path.display()),
+        ));
     }
     drop(file);
     fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600)).map_err(|e| {
@@ -339,7 +353,16 @@ impl MmapRegion {
         let (file, len) = open_verified_readonly(path, true)?;
         let page_size = system_page_size();
         // SAFETY: `file.as_raw_fd()` is an open regular descriptor of exact size `len > 0`.
-        let raw_ptr = unsafe { mmap(ptr::null_mut(), len, PROT_READ, MAP_SHARED, file.as_raw_fd(), 0) };
+        let raw_ptr = unsafe {
+            mmap(
+                ptr::null_mut(),
+                len,
+                PROT_READ,
+                MAP_SHARED,
+                file.as_raw_fd(),
+                0,
+            )
+        };
         if raw_ptr == MAP_FAILED || raw_ptr.is_null() {
             let err = std::io::Error::last_os_error();
             return Err(MoeMmapError::io(
@@ -373,13 +396,16 @@ impl MmapRegion {
     }
 
     pub fn slice(&self, offset: usize, size: usize) -> Result<&[u8]> {
-        let end = offset.checked_add(size).ok_or_else(|| {
-            MoeMmapError::format("span_overflow", "offset + size overflow")
-        })?;
+        let end = offset
+            .checked_add(size)
+            .ok_or_else(|| MoeMmapError::format("span_overflow", "offset + size overflow"))?;
         if end > self.len {
             return Err(MoeMmapError::format(
                 "span_out_of_bounds",
-                format!("Requested [{offset}..{end}) exceeds mapped len {}", self.len),
+                format!(
+                    "Requested [{offset}..{end}) exceeds mapped len {}",
+                    self.len
+                ),
             ));
         }
         Ok(&self.as_slice()[offset..end])
@@ -387,15 +413,21 @@ impl MmapRegion {
 
     fn page_aligned_span(&self, offset: usize, size: usize) -> Result<(usize, usize)> {
         if size == 0 {
-            return Err(MoeMmapError::format("empty_madvise_span", "madvise size must be > 0"));
+            return Err(MoeMmapError::format(
+                "empty_madvise_span",
+                "madvise size must be > 0",
+            ));
         }
-        let raw_end = offset.checked_add(size).ok_or_else(|| {
-            MoeMmapError::format("madvise_overflow", "offset + size overflow")
-        })?;
+        let raw_end = offset
+            .checked_add(size)
+            .ok_or_else(|| MoeMmapError::format("madvise_overflow", "offset + size overflow"))?;
         if raw_end > self.len {
             return Err(MoeMmapError::format(
                 "madvise_out_of_bounds",
-                format!("madvise span [{offset}..{raw_end}) exceeds mapped len {}", self.len),
+                format!(
+                    "madvise span [{offset}..{raw_end}) exceeds mapped len {}",
+                    self.len
+                ),
             ));
         }
         let ps = self.page_size;
@@ -421,10 +453,17 @@ impl MmapRegion {
         };
         if rc != 0 {
             let err = std::io::Error::last_os_error();
-            return Err(MoeMmapError::io("madvise_willneed_failed", format!("madvise: {err}")));
+            return Err(MoeMmapError::io(
+                "madvise_willneed_failed",
+                format!("madvise: {err}"),
+            ));
         }
-        self.telemetry.willneed_calls.fetch_add(1, Ordering::Relaxed);
-        self.telemetry.willneed_bytes.fetch_add(aligned_len as u64, Ordering::Relaxed);
+        self.telemetry
+            .willneed_calls
+            .fetch_add(1, Ordering::Relaxed);
+        self.telemetry
+            .willneed_bytes
+            .fetch_add(aligned_len as u64, Ordering::Relaxed);
         Ok(aligned_len)
     }
 
@@ -440,10 +479,17 @@ impl MmapRegion {
         };
         if rc != 0 {
             let err = std::io::Error::last_os_error();
-            return Err(MoeMmapError::io("madvise_dontneed_failed", format!("madvise: {err}")));
+            return Err(MoeMmapError::io(
+                "madvise_dontneed_failed",
+                format!("madvise: {err}"),
+            ));
         }
-        self.telemetry.dontneed_calls.fetch_add(1, Ordering::Relaxed);
-        self.telemetry.dontneed_bytes.fetch_add(aligned_len as u64, Ordering::Relaxed);
+        self.telemetry
+            .dontneed_calls
+            .fetch_add(1, Ordering::Relaxed);
+        self.telemetry
+            .dontneed_bytes
+            .fetch_add(aligned_len as u64, Ordering::Relaxed);
         Ok(aligned_len)
     }
 

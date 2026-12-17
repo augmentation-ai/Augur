@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Multi-MoE HotExpertRegistry and Remote Mesh Expert Routing Hook:
 //! - Hot-mount and hot-unmount multiple HMAC-SHA256-signed, SHA-256-verified MoE GGUF banks
@@ -96,7 +94,11 @@ pub fn check_safe_identifier(raw: &str, label: &str) -> Result<String> {
 
 pub fn check_hex64_str(raw: &str, label: &str) -> Result<String> {
     let trimmed = raw.trim();
-    if trimmed.len() != 64 || !trimmed.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+    if trimmed.len() != 64
+        || !trimmed
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return Err(MoeMmapError::security(
             "invalid_sha256_hex",
             format!("{label} must be 64 lowercase hex chars"),
@@ -114,7 +116,8 @@ pub fn validate_mesh_addr(raw: &str) -> Result<()> {
         || s.contains("://")
         || s.contains('/')
         || s.contains("..")
-        || s.bytes().any(|b| b < 32 || b == 127 || b.is_ascii_whitespace())
+        || s.bytes()
+            .any(|b| b < 32 || b == 127 || b.is_ascii_whitespace())
     {
         return Err(MoeMmapError::security(
             "untrusted_mesh_addr",
@@ -124,12 +127,18 @@ pub fn validate_mesh_addr(raw: &str) -> Result<()> {
 
     let (host, port_str) = if s.starts_with('[') {
         let Some((h, p)) = s.rsplit_once("]:") else {
-            return Err(MoeMmapError::security("untrusted_mesh_addr", "Invalid bracketed IPv6 endpoint"));
+            return Err(MoeMmapError::security(
+                "untrusted_mesh_addr",
+                "Invalid bracketed IPv6 endpoint",
+            ));
         };
         (&h[1..], p)
     } else {
         let Some((h, p)) = s.rsplit_once(':') else {
-            return Err(MoeMmapError::security("untrusted_mesh_addr", "Endpoint must include :port"));
+            return Err(MoeMmapError::security(
+                "untrusted_mesh_addr",
+                "Endpoint must include :port",
+            ));
         };
         (h, p)
     };
@@ -138,7 +147,10 @@ pub fn validate_mesh_addr(raw: &str) -> Result<()> {
         .parse()
         .map_err(|_| MoeMmapError::security("untrusted_mesh_addr", "Invalid endpoint port"))?;
     if port == 0 {
-        return Err(MoeMmapError::security("untrusted_mesh_addr", "Endpoint port must be >= 1"));
+        return Err(MoeMmapError::security(
+            "untrusted_mesh_addr",
+            "Endpoint port must be >= 1",
+        ));
     }
 
     if s.starts_with('[') {
@@ -154,9 +166,12 @@ pub fn validate_mesh_addr(raw: &str) -> Result<()> {
         return Ok(());
     }
 
-    let v4: Ipv4Addr = host
-        .parse()
-        .map_err(|_| MoeMmapError::security("untrusted_mesh_addr", format!("Host {host:?} must be numeric VPQN/loopback IP")))?;
+    let v4: Ipv4Addr = host.parse().map_err(|_| {
+        MoeMmapError::security(
+            "untrusted_mesh_addr",
+            format!("Host {host:?} must be numeric VPQN/loopback IP"),
+        )
+    })?;
     let oct = v4.octets();
     let is_vpqn_cgnat = oct[0] == 100 && (64..=127).contains(&oct[1]);
     let is_loopback = v4.is_loopback();
@@ -276,7 +291,13 @@ pub struct PinnedRouterGate {
 }
 
 impl PinnedRouterGate {
-    pub fn from_raw(layer: usize, ggml_type: GgmlType, rows: usize, cols: usize, bytes: Vec<u8>) -> Self {
+    pub fn from_raw(
+        layer: usize,
+        ggml_type: GgmlType,
+        rows: usize,
+        cols: usize,
+        bytes: Vec<u8>,
+    ) -> Self {
         let tensor_sha256_hex = sha256_hex(&bytes);
         Self {
             layer,
@@ -292,7 +313,10 @@ impl PinnedRouterGate {
         if self.layer >= layer_count {
             return Err(MoeMmapError::format(
                 "unsupported_routing_policy",
-                format!("Pinned router layer {} >= layer_count {}", self.layer, layer_count),
+                format!(
+                    "Pinned router layer {} >= layer_count {}",
+                    self.layer, layer_count
+                ),
             ));
         }
         if self.rows < expert_count || self.cols == 0 || self.bytes.is_empty() {
@@ -347,7 +371,10 @@ impl RemoteRoutingPolicy {
                             let cols = t.dims.first().copied().unwrap_or(0) as usize;
                             let rows = t.dims.get(1).copied().unwrap_or(1) as usize;
                             let raw = model.tensor_slice(t)?.to_vec();
-                            gates.insert(layer, PinnedRouterGate::from_raw(layer, t.ggml_type, rows, cols, raw));
+                            gates.insert(
+                                layer,
+                                PinnedRouterGate::from_raw(layer, t.ggml_type, rows, cols, raw),
+                            );
                         }
                     }
                 }
@@ -415,7 +442,10 @@ impl PeerDeviceEndpoint {
         if !trusted_keys.contains_key(&self.expected_signer_key_id) {
             return Err(MoeMmapError::security(
                 "untrusted_peer_signer",
-                format!("Peer {} signer {} not trusted", self.peer_id, self.expected_signer_key_id),
+                format!(
+                    "Peer {} signer {} not trusted",
+                    self.peer_id, self.expected_signer_key_id
+                ),
             ));
         }
         Ok(())
@@ -508,7 +538,8 @@ impl RemoteExpertResponse {
             hmac_sha256_hex: String::new(),
             rtt_ms,
         };
-        resp.hmac_sha256_hex = hmac_sha256_hex(signing_key, resp.canonical_sig_payload().as_bytes());
+        resp.hmac_sha256_hex =
+            hmac_sha256_hex(signing_key, resp.canonical_sig_payload().as_bytes());
         resp
     }
 }
@@ -606,7 +637,8 @@ impl RemoteLayerResponse {
             hmac_sha256_hex: String::new(),
             rtt_ms,
         };
-        resp.hmac_sha256_hex = hmac_sha256_hex(signing_key, resp.canonical_sig_payload().as_bytes());
+        resp.hmac_sha256_hex =
+            hmac_sha256_hex(signing_key, resp.canonical_sig_payload().as_bytes());
         resp
     }
 }
@@ -625,7 +657,10 @@ pub trait RemoteMeshExpertClient {
     ) -> Result<RemoteLayerResponse> {
         Err(MoeMmapError::format(
             "peer_layer_dispatch_unsupported",
-            format!("Peer {} client does not implement full-layer delegation", peer.peer_id),
+            format!(
+                "Peer {} client does not implement full-layer delegation",
+                peer.peer_id
+            ),
         ))
     }
 }
@@ -702,11 +737,17 @@ impl HotExpertRegistry {
     }
 
     pub fn total_pinned_bytes(&self) -> usize {
-        self.banks.values().map(|b| b.streamer.pinned_spine_bytes).sum()
+        self.banks
+            .values()
+            .map(|b| b.streamer.pinned_spine_bytes)
+            .sum()
     }
 
     pub fn total_expert_bytes(&self) -> usize {
-        self.banks.values().map(|b| b.streamer.resident_expert_bytes()).sum()
+        self.banks
+            .values()
+            .map(|b| b.streamer.resident_expert_bytes())
+            .sum()
     }
 
     pub fn mounted_bank_ids(&self) -> Vec<String> {
@@ -779,9 +820,14 @@ impl HotExpertRegistry {
             ));
         }
 
-        let tensor_span = model.mmap.len().saturating_sub(model.arch.tensor_data_offset);
+        let tensor_span = model
+            .mmap
+            .len()
+            .saturating_sub(model.arch.tensor_data_offset);
         if tensor_span > 0 {
-            let _ = model.mmap.advise_dontneed(model.arch.tensor_data_offset, tensor_span);
+            let _ = model
+                .mmap
+                .advise_dontneed(model.arch.tensor_data_offset, tensor_span);
         }
 
         let streamer = MoeExpertFrustumStreamer::new(model, self.global_profile)?;
@@ -818,7 +864,10 @@ impl HotExpertRegistry {
     /// Hot-unmount an active MoE bank at runtime, issuing MADV_DONTNEED and freeing RAM ceiling.
     pub fn hot_unmount_bank(&mut self, bank_id: &str) -> Result<usize> {
         let mut bank = self.banks.remove(bank_id).ok_or_else(|| {
-            MoeMmapError::format("bank_not_mounted", format!("Unknown mounted bank: {bank_id}"))
+            MoeMmapError::format(
+                "bank_not_mounted",
+                format!("Unknown mounted bank: {bank_id}"),
+            )
         })?;
         let freed_experts = bank.streamer.evict_all_experts()?;
         let freed_total = freed_experts + bank.streamer.pinned_spine_bytes;
@@ -841,17 +890,25 @@ impl HotExpertRegistry {
         while self
             .total_expert_bytes()
             .checked_add(extra_bytes)
-            .ok_or_else(|| MoeMmapError::budget("expert_bytes_overflow", "Global expert sum overflow"))?
+            .ok_or_else(|| {
+                MoeMmapError::budget("expert_bytes_overflow", "Global expert sum overflow")
+            })?
             > budget
         {
-            let pos = self.global_expert_lru.iter().position(|k| !protected.contains(k));
+            let pos = self
+                .global_expert_lru
+                .iter()
+                .position(|k| !protected.contains(k));
             let Some(victim_idx) = pos else {
                 return Err(MoeMmapError::budget(
                     "global_eviction_exhausted",
                     "Cannot reclaim non-active global expert RAM across mounted banks",
                 ));
             };
-            let (old_bank, old_layer, old_eid) = self.global_expert_lru.remove(victim_idx).expect("valid idx");
+            let (old_bank, old_layer, old_eid) = self
+                .global_expert_lru
+                .remove(victim_idx)
+                .expect("valid idx");
             if let Some(b) = self.banks.get_mut(&old_bank) {
                 let freed = b.streamer.evict_expert(old_layer, old_eid)?;
                 if freed > 0 {
@@ -882,12 +939,19 @@ impl HotExpertRegistry {
             for rt in &selected {
                 protected.insert((bank_id.to_string(), rt.layer, rt.expert_id));
                 if let Some(sz) = bank.streamer.expert_bytes(rt.layer, rt.expert_id) {
-                    total_selected_bytes = total_selected_bytes.checked_add(sz).ok_or_else(|| {
-                        MoeMmapError::budget("expert_bytes_overflow", "Selected expert bytes overflow")
-                    })?;
+                    total_selected_bytes =
+                        total_selected_bytes.checked_add(sz).ok_or_else(|| {
+                            MoeMmapError::budget(
+                                "expert_bytes_overflow",
+                                "Selected expert bytes overflow",
+                            )
+                        })?;
                     if !bank.streamer.is_expert_resident(rt.layer, rt.expert_id) {
                         missing_bytes = missing_bytes.checked_add(sz).ok_or_else(|| {
-                            MoeMmapError::budget("expert_bytes_overflow", "Missing expert bytes overflow")
+                            MoeMmapError::budget(
+                                "expert_bytes_overflow",
+                                "Missing expert bytes overflow",
+                            )
                         })?;
                     }
                 }
@@ -948,10 +1012,16 @@ impl HotExpertRegistry {
     ) -> Result<HybridRouteOutcome> {
         check_finite_f32(hidden, "mesh.hidden")?;
         if hidden.is_empty() {
-            return Err(MoeMmapError::format("empty_hidden", "Hidden vector cannot be empty"));
+            return Err(MoeMmapError::format(
+                "empty_hidden",
+                "Hidden vector cannot be empty",
+            ));
         }
         if top_k == 0 || top_k > RECALL_K {
-            return Err(MoeMmapError::format("invalid_top_k", format!("Invalid top_k={top_k}")));
+            return Err(MoeMmapError::format(
+                "invalid_top_k",
+                format!("Invalid top_k={top_k}"),
+            ));
         }
 
         if self.banks.contains_key(bank_id) {
@@ -967,17 +1037,15 @@ impl HotExpertRegistry {
             ));
         }
 
-        let peer = self
-            .mesh_peers
-            .get(bank_id)
-            .cloned()
-            .ok_or_else(|| {
-                self.remote_rejections += 1;
-                MoeMmapError::security(
-                    "unregistered_mesh_bank",
-                    format!("Bank {bank_id} neither mounted locally nor registered on any trusted peer"),
-                )
-            })?;
+        let peer = self.mesh_peers.get(bank_id).cloned().ok_or_else(|| {
+            self.remote_rejections += 1;
+            MoeMmapError::security(
+                "unregistered_mesh_bank",
+                format!(
+                    "Bank {bank_id} neither mounted locally nor registered on any trusted peer"
+                ),
+            )
+        })?;
 
         if let Err(e) = peer.validate(&self.trusted_keys) {
             self.remote_rejections += 1;
@@ -987,7 +1055,10 @@ impl HotExpertRegistry {
             self.remote_rejections += 1;
             return Err(MoeMmapError::format(
                 "no_experts_for_layer",
-                format!("Layer {layer} out of range for peer {} (layers={})", peer.peer_id, peer.layer_count),
+                format!(
+                    "Layer {layer} out of range for peer {} (layers={})",
+                    peer.peer_id, peer.layer_count
+                ),
             ));
         }
 
@@ -1043,26 +1114,38 @@ impl HotExpertRegistry {
                 self.remote_rejections += 1;
                 return Err(MoeMmapError::security(
                     "untrusted_peer_digest",
-                    format!("Remote peer {} layer response failed identity/SHA-256 pin check", peer.peer_id),
+                    format!(
+                        "Remote peer {} layer response failed identity/SHA-256 pin check",
+                        peer.peer_id
+                    ),
                 ));
             }
             if resp.signer_key_id != peer.expected_signer_key_id {
                 self.remote_rejections += 1;
                 return Err(MoeMmapError::security(
                     "peer_signer_mismatch",
-                    format!("Expected signer {}, got {}", peer.expected_signer_key_id, resp.signer_key_id),
+                    format!(
+                        "Expected signer {}, got {}",
+                        peer.expected_signer_key_id, resp.signer_key_id
+                    ),
                 ));
             }
-            let key = self.trusted_keys.get(&peer.expected_signer_key_id).ok_or_else(|| {
-                self.remote_rejections += 1;
-                MoeMmapError::security("untrusted_signer_key", "Missing trusted peer key")
-            })?;
+            let key = self
+                .trusted_keys
+                .get(&peer.expected_signer_key_id)
+                .ok_or_else(|| {
+                    self.remote_rejections += 1;
+                    MoeMmapError::security("untrusted_signer_key", "Missing trusted peer key")
+                })?;
             let expected_sig = hmac_sha256_hex(key, resp.canonical_sig_payload().as_bytes());
             if !constant_time_eq(&expected_sig, &resp.hmac_sha256_hex) {
                 self.remote_rejections += 1;
                 return Err(MoeMmapError::security(
                     "invalid_remote_layer_sig",
-                    format!("Remote layer response HMAC failed from peer {}", peer.peer_id),
+                    format!(
+                        "Remote layer response HMAC failed from peer {}",
+                        peer.peer_id
+                    ),
                 ));
             }
             let want_routes = top_k.min(peer.expert_count);
@@ -1090,7 +1173,10 @@ impl HotExpertRegistry {
                     self.remote_rejections += 1;
                     return Err(MoeMmapError::security(
                         "invalid_remote_route",
-                        format!("Invalid remote route entry {:?} from peer {}", rt, peer.peer_id),
+                        format!(
+                            "Invalid remote route entry {:?} from peer {}",
+                            rt, peer.peer_id
+                        ),
                     ));
                 }
                 w_sum += rt.weight;
@@ -1148,7 +1234,8 @@ impl HotExpertRegistry {
                         ),
                     ));
                 }
-                let all_scores = eval_tensor_matvec(gate.ggml_type, &gate.bytes, gate.rows, gate.cols, hidden)?;
+                let all_scores =
+                    eval_tensor_matvec(gate.ggml_type, &gate.bytes, gate.rows, gate.cols, hidden)?;
                 avail
                     .iter()
                     .map(|&eid| (eid, *all_scores.get(eid).unwrap_or(&0.0)))
@@ -1224,19 +1311,28 @@ impl HotExpertRegistry {
                 self.remote_rejections += 1;
                 return Err(MoeMmapError::security(
                     "peer_signer_mismatch",
-                    format!("Expected signer {}, got {}", peer.expected_signer_key_id, resp.signer_key_id),
+                    format!(
+                        "Expected signer {}, got {}",
+                        peer.expected_signer_key_id, resp.signer_key_id
+                    ),
                 ));
             }
-            let key = self.trusted_keys.get(&peer.expected_signer_key_id).ok_or_else(|| {
-                self.remote_rejections += 1;
-                MoeMmapError::security("untrusted_signer_key", "Missing trusted peer key")
-            })?;
+            let key = self
+                .trusted_keys
+                .get(&peer.expected_signer_key_id)
+                .ok_or_else(|| {
+                    self.remote_rejections += 1;
+                    MoeMmapError::security("untrusted_signer_key", "Missing trusted peer key")
+                })?;
             let expected_sig = hmac_sha256_hex(key, resp.canonical_sig_payload().as_bytes());
             if !constant_time_eq(&expected_sig, &resp.hmac_sha256_hex) {
                 self.remote_rejections += 1;
                 return Err(MoeMmapError::security(
                     "invalid_remote_expert_sig",
-                    format!("Remote expert response HMAC failed from peer {}", peer.peer_id),
+                    format!(
+                        "Remote expert response HMAC failed from peer {}",
+                        peer.peer_id
+                    ),
                 ));
             }
             if resp.output.len() != hidden.len() {

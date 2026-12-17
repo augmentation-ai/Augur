@@ -121,7 +121,8 @@ fn validate_rope_params(
                     "invalid YaRN/proportional RoPE parameters",
                 ));
             }
-            let rope_angles = (((head_dim as f64) * partial_rotary_factor).floor() as usize / 2).min(half);
+            let rope_angles =
+                (((head_dim as f64) * partial_rotary_factor).floor() as usize / 2).min(half);
             let yarn = if factor > 1.0 {
                 Some((4096.0, 32.0, 1.0, false))
             } else {
@@ -184,8 +185,7 @@ fn compute_cos_sin_tables(spec: &ResolvedRopeSpec, delta_pos: i64) -> (Vec<f64>,
 
     if let Some((ompe, beta_fast, beta_slow, truncate)) = spec.yarn {
         let find_correction_dim = |num_rotations: f64| -> f64 {
-            (denom_dim * (ompe / (num_rotations * 2.0 * PI)).ln())
-                / (2.0 * spec.theta_base.ln())
+            (denom_dim * (ompe / (num_rotations * 2.0 * PI)).ln()) / (2.0 * spec.theta_base.ln())
         };
         let mut low = find_correction_dim(beta_fast);
         let mut high = find_correction_dim(beta_slow);
@@ -411,14 +411,8 @@ pub fn rebase_k_cache(
             Ok((out, backend))
         }
         _ => {
-            let scalar = rebase_k_cache_scalar(
-                k_cache,
-                seq_len,
-                num_kv_heads,
-                head_dim,
-                delta_pos,
-                mode,
-            )?;
+            let scalar =
+                rebase_k_cache_scalar(k_cache, seq_len, num_kv_heads, head_dim, delta_pos, mode)?;
             Ok((scalar, SimdBackend::Scalar))
         }
     }

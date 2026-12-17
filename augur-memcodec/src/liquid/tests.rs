@@ -22,7 +22,11 @@ fn policy() {
         "[::]:0",
         format!("{}:53", std::net::Ipv4Addr::new(8, 8, 8, 8)).as_str(),
         "example.org:80",
-        format!("[{}]:53", std::net::Ipv4Addr::new(8,8,8,8).to_ipv6_mapped()).as_str(),
+        format!(
+            "[{}]:53",
+            std::net::Ipv4Addr::new(8, 8, 8, 8).to_ipv6_mapped()
+        )
+        .as_str(),
     ] {
         assert!(address(raw).is_err());
     }
@@ -322,7 +326,9 @@ fn explicit_model() {
 #[test]
 fn scoped_address() {
     assert!(address(format!("[{}%1]:0", std::net::Ipv6Addr::from(0x1u128)).as_str()).is_err());
-    assert!(endpoint(format!("http://[{}%1]:80", std::net::Ipv6Addr::from(0x1u128)).as_str()).is_err());
+    assert!(
+        endpoint(format!("http://[{}%1]:80", std::net::Ipv6Addr::from(0x1u128)).as_str()).is_err()
+    );
 }
 #[test]
 fn signed_chunk() {

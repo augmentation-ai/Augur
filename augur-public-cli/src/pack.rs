@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use crate::ed25519::{decode_ed25519_public_key_bytes, verify_ed25519};
 use crate::security::{
@@ -56,9 +54,8 @@ pub struct LoadedLiquidPack {
 }
 
 fn parse_pubkey_hex_32(hex_str: &str, label: &str) -> Result<[u8; 32], PublicRuntimeError> {
-    let raw = decode_hex(hex_str).map_err(|_| {
-        PublicRuntimeError::SignatureInvalid(format!("invalid hex in {label}"))
-    })?;
+    let raw = decode_hex(hex_str)
+        .map_err(|_| PublicRuntimeError::SignatureInvalid(format!("invalid hex in {label}")))?;
     decode_ed25519_public_key_bytes(&raw)
 }
 
@@ -114,10 +111,9 @@ pub fn verify_and_load_pack_with_roots(
         PublicRuntimeError::InvalidPack("manifest.json is not valid utf-8".to_string())
     })?;
     let manifest_json = strict_json_parse(manifest_text)?;
-    let mut manifest_map = manifest_json
-        .as_object()
-        .cloned()
-        .ok_or_else(|| PublicRuntimeError::InvalidPack("manifest must be JSON object".to_string()))?;
+    let mut manifest_map = manifest_json.as_object().cloned().ok_or_else(|| {
+        PublicRuntimeError::InvalidPack("manifest must be JSON object".to_string())
+    })?;
 
     let sig_hex = manifest_map
         .remove("ed25519_sig_hex")
@@ -234,9 +230,7 @@ pub fn verify_and_load_pack_with_roots(
     let expected_bin_sha_opt = match manifest_map.get("base_groups_bin_sha256") {
         Some(v) => {
             let s = v.as_str().ok_or_else(|| {
-                PublicRuntimeError::InvalidPack(
-                    "base_groups_bin_sha256 must be string".to_string(),
-                )
+                PublicRuntimeError::InvalidPack("base_groups_bin_sha256 must be string".to_string())
             })?;
             Some(validate_sha256_hex(s, "base_groups_bin_sha256")?)
         }
@@ -336,9 +330,9 @@ pub fn verify_and_load_pack_with_roots(
 }
 
 fn parse_slice(rec: &JsonValue, bin_bytes: &[u8]) -> Result<BaseGroupSlice, PublicRuntimeError> {
-    let map = rec
-        .as_object()
-        .ok_or_else(|| PublicRuntimeError::InvalidPack("slice record must be object".to_string()))?;
+    let map = rec.as_object().ok_or_else(|| {
+        PublicRuntimeError::InvalidPack("slice record must be object".to_string())
+    })?;
     let schema = map
         .get("schema")
         .and_then(|v| v.as_str())
@@ -495,7 +489,9 @@ pub fn infer_pack(
                 && matrix_name.is_none_or(|m| s.matrix_name == m)
         })
         .ok_or_else(|| {
-            PublicRuntimeError::InvalidPack("requested slice not found in verified pack".to_string())
+            PublicRuntimeError::InvalidPack(
+                "requested slice not found in verified pack".to_string(),
+            )
         })?;
     if input.len() != slice.cols {
         return Err(PublicRuntimeError::InvalidPack(format!(

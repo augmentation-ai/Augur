@@ -1,15 +1,15 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-//! Instant Multi-Weight / Multi-Model Registry & Router enforcing #30579
-//! Western-only origin allowlist, verified license provenance, and canonical manifest hashing.
+//! Instant Multi-Weight / Multi-Model Registry & Router enforcing the
+//! model allowlist, verified license provenance, and canonical manifest hashing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::security::{MemCodecError, Result};
 use crate::sha256::sha256_hex;
 
-const WESTERN_ORGS: &[&str] = &[
+const ALLOWED_ORGS: &[&str] = &[
     "google",
     "openai",
     "augmentation-ai",
@@ -53,10 +53,26 @@ fn restricted_fragment(text: &str, pins: &[(usize, u32, &str)]) -> bool {
 }
 // SHA-256 deny pins keep private names out of public diagnostics.
 const ROUTE_DENY: &[(usize, u32, &str)] = &[
-    (7, 736, "a282e0b70814f477de08fe0aa1218a7743e7beacd442f0f8068ceb66b8eff367"),
-    (4, 365, "ebf5594a0e0a6432bf87e691f298418495e457f9b6660bc8fc50b75762466418"),
-    (6, 636, "73a637e5a27c95a1c3909a1c43246d84b8c514d357f179f6588d99bdd5b471b7"),
-    (6, 639, "e1b8e6fc1a4d859b40d7d418b5ed2893410607c46479fcad336168025d32fb80"),
+    (
+        7,
+        736,
+        "a282e0b70814f477de08fe0aa1218a7743e7beacd442f0f8068ceb66b8eff367",
+    ),
+    (
+        4,
+        365,
+        "ebf5594a0e0a6432bf87e691f298418495e457f9b6660bc8fc50b75762466418",
+    ),
+    (
+        6,
+        636,
+        "73a637e5a27c95a1c3909a1c43246d84b8c514d357f179f6588d99bdd5b471b7",
+    ),
+    (
+        6,
+        639,
+        "e1b8e6fc1a4d859b40d7d418b5ed2893410607c46479fcad336168025d32fb80",
+    ),
 ];
 const BANNED_MODEL_ROUTE_TOKENS: &[&str] = &[
     "deepseek",
@@ -130,24 +146,25 @@ fn validate_origin(origin: &str) -> Result<(String, String)> {
     {
         return Err(MemCodecError::policy(
             "invalid_origin_repo",
-            format!("#30579 refusal: invalid/empty model segment in origin {origin:?}"),
+            format!("invalid/empty model segment in origin {origin:?}"),
         ));
     }
     let org_lower = org.to_ascii_lowercase();
-    if !WESTERN_ORGS.contains(&org_lower.as_str()) {
+    if !ALLOWED_ORGS.contains(&org_lower.as_str()) {
         return Err(MemCodecError::policy(
-            "non_western_origin_refused",
-            format!("#30579 refusal: origin {origin:?} is not in Western-only allowlist"),
+            "unlisted_origin_refused",
+            format!("origin {origin:?} is not in the model allowlist"),
         ));
     }
     let repo_lower = repo.to_ascii_lowercase();
-    if restricted_fragment(&repo_lower, ROUTE_DENY) || BANNED_MODEL_ROUTE_TOKENS
-        .iter()
-        .any(|tok| repo_lower.contains(tok))
+    if restricted_fragment(&repo_lower, ROUTE_DENY)
+        || BANNED_MODEL_ROUTE_TOKENS
+            .iter()
+            .any(|tok| repo_lower.contains(tok))
     {
         return Err(MemCodecError::policy(
             "banned_origin_model_token",
-            format!("#30579 refusal: origin {origin:?} contains banned model/route token"),
+            format!("origin {origin:?} contains a token outside the model allowlist"),
         ));
     }
     Ok((org_lower, repo_lower))
@@ -172,7 +189,7 @@ fn validate_license(license: &str, org: &str, repo: &str, pack_id: &str) -> Resu
     if trimmed != license || trimmed.is_empty() {
         return Err(MemCodecError::policy(
             "missing_or_fabricated_license",
-            format!("#30579 refusal: pack '{pack_id}' empty license"),
+            format!("pack '{pack_id}' empty license"),
         ));
     }
     let lower = trimmed.to_ascii_lowercase();
@@ -181,34 +198,39 @@ fn validate_license(license: &str, org: &str, repo: &str, pack_id: &str) -> Resu
     {
         return Err(MemCodecError::policy(
             "non_string_license",
-            format!("#30579 refusal: pack '{pack_id}' non-string license {license:?}"),
+            format!("pack '{pack_id}' non-string license {license:?}"),
         ));
     }
     // Private domain packs retain their original terms. Never infer a new license.
     if org == "augmentation-ai" && matches!(repo, "domain-pack-1" | "domain-pack-2") {
-        return if crate::sha256::sha256_hex(lower.as_bytes()) == "9049697da52b7e0efb06ef942d752352a8336c4cc657b095b882a63495d75d51" {
+        return if crate::sha256::sha256_hex(lower.as_bytes())
+            == "9049697da52b7e0efb06ef942d752352a8336c4cc657b095b882a63495d75d51"
+        {
             Ok(())
         } else {
-            Err(MemCodecError::policy("license_provenance_mismatch", "domain license mismatch"))
+            Err(MemCodecError::policy(
+                "license_provenance_mismatch",
+                "domain license mismatch",
+            ))
         };
     }
     if !VERIFIED_LICENSES.contains(&lower.as_str()) {
         return Err(MemCodecError::policy(
             "unverified_license",
-            format!("#30579 refusal: pack '{pack_id}' unrecognized license {license:?}"),
+            format!("pack '{pack_id}' unrecognized license {license:?}"),
         ));
     }
     let expected = expected_license_for_known_origin(org, repo).ok_or_else(|| {
         MemCodecError::policy(
             "unknown_model_provenance",
-            format!("#30579 refusal: pack '{pack_id}' ({org}/{repo}) has no trusted provenance binding"),
+            format!("pack '{pack_id}' ({org}/{repo}) has no trusted provenance binding"),
         )
     })?;
     if lower != expected {
         return Err(MemCodecError::policy(
             "license_provenance_mismatch",
             format!(
-                "#30579 refusal: pack '{pack_id}' ({org}/{repo}) requires license '{expected}', got {license:?}"
+                "pack '{pack_id}' ({org}/{repo}) requires license '{expected}', got {license:?}"
             ),
         ));
     }
@@ -216,20 +238,21 @@ fn validate_license(license: &str, org: &str, repo: &str, pack_id: &str) -> Resu
 }
 
 fn validate_clean_token(val: &str, field: &str) -> Result<()> {
-    if val.is_empty()
-        || val.trim() != val
-        || val.bytes().any(|b| b < 32 || b == 127)
-    {
+    if val.is_empty() || val.trim() != val || val.bytes().any(|b| b < 32 || b == 127) {
         return Err(MemCodecError::policy(
             "invalid_pack_field",
             format!("{field} must be non-empty, control-free, without surrounding whitespace"),
         ));
     }
     let lower = val.to_ascii_lowercase();
-    if restricted_fragment(&lower, ROUTE_DENY) || BANNED_MODEL_ROUTE_TOKENS.iter().any(|tok| lower.contains(tok)) {
+    if restricted_fragment(&lower, ROUTE_DENY)
+        || BANNED_MODEL_ROUTE_TOKENS
+            .iter()
+            .any(|tok| lower.contains(tok))
+    {
         return Err(MemCodecError::policy(
             "banned_pack_token",
-            format!("#30579 refusal: {field} contains banned model/route token"),
+            format!("{field} contains a token outside the model allowlist"),
         ));
     }
     Ok(())
@@ -306,7 +329,7 @@ impl WeightRegistry {
                 return Err(MemCodecError::policy(
                     "conflicting_license_for_weights",
                     format!(
-                        "#30579 refusal: weights_sha256 {} already bound to license '{prev_lic}', got '{lic_lower}'",
+                        "weights_sha256 {} already bound to license '{prev_lic}', got '{lic_lower}'",
                         pack.weights_sha256
                     ),
                 ));

@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use std::collections::BTreeSet;
 use std::io::{self, BufRead, Read, Write};
@@ -21,8 +19,8 @@ use crate::live_spine::{
 };
 use crate::outreach::TurnCheckpointEmitter;
 use crate::sandbox::{
-    execute_allowlisted_tool, parse_agent_tool_call, resolve_sandbox_root,
-    DEFAULT_AGENT_MAX_STEPS, HARD_CAP_AGENT_MAX_STEPS,
+    execute_allowlisted_tool, parse_agent_tool_call, resolve_sandbox_root, DEFAULT_AGENT_MAX_STEPS,
+    HARD_CAP_AGENT_MAX_STEPS,
 };
 use crate::security::{
     is_readonly_gated, now_unix_s, require_writable_gate, strict_json_parse, JsonValue, Sha256,
@@ -83,7 +81,9 @@ pub fn parse_worker_args(args: &[String]) -> Result<WorkerConfig> {
             "--inference-socket" => {
                 i += 1;
                 if i >= args.len() {
-                    return Err(MonolithError::invalid_input("missing --inference-socket value"));
+                    return Err(MonolithError::invalid_input(
+                        "missing --inference-socket value",
+                    ));
                 }
                 cfg.inference_socket = Some(PathBuf::from(&args[i]));
             }
@@ -100,7 +100,10 @@ pub fn parse_worker_args(args: &[String]) -> Result<WorkerConfig> {
                     return Err(MonolithError::policy_blocked("missing --max-steps value"));
                 }
                 let parsed = args[i].trim().parse::<usize>().map_err(|_| {
-                    MonolithError::policy_blocked(format!("invalid --max-steps integer: {}", args[i]))
+                    MonolithError::policy_blocked(format!(
+                        "invalid --max-steps integer: {}",
+                        args[i]
+                    ))
                 })?;
                 cfg.max_steps = Some(validate_max_steps_val(parsed)?);
             }
@@ -134,7 +137,9 @@ impl WorkerServer {
             Some(Arc::new(verify_pass1b_bundle(sd)?))
         } else if let Ok(env_sd) = std::env::var(crate::live_spine::ENV_SPINE_BUNDLE_DIR) {
             if !env_sd.trim().is_empty() {
-                Some(Arc::new(verify_pass1b_bundle(std::path::Path::new(env_sd.trim()))?))
+                Some(Arc::new(verify_pass1b_bundle(std::path::Path::new(
+                    env_sd.trim(),
+                ))?))
             } else {
                 None
             }
@@ -166,11 +171,7 @@ impl WorkerServer {
     pub fn run_check(&self) -> Result<String> {
         let sandbox_ok = resolve_sandbox_root(self.cfg.sandbox_dir.as_deref())?.is_some();
         let max_steps = self.cfg.max_steps.unwrap_or(DEFAULT_AGENT_MAX_STEPS);
-        let spine_run = self
-            .spine
-            .as_ref()
-            .map(|s| s.run_id.as_str())
-            .unwrap_or("");
+        let spine_run = self.spine.as_ref().map(|s| s.run_id.as_str()).unwrap_or("");
         Ok(format!(
             "{{\"ok\":true,\"schema\":\"{}\",\"runtime\":\"rust-monolith\",\"python_runtime_deps\":0,\"readonly_gated\":{},\"persist\":{},\"stream_events\":{},\"sandbox_configured\":{},\"max_steps\":{},\"spine_verified\":{},\"spine_run_id\":\"{}\"}}",
             SCHEMA_MONOLITH,
@@ -317,7 +318,9 @@ impl WorkerServer {
                 on_line(rpc_error(
                     id_raw,
                     -32065,
-                    &format!("invalid non-integer max_steps (must be 1..={HARD_CAP_AGENT_MAX_STEPS})"),
+                    &format!(
+                        "invalid non-integer max_steps (must be 1..={HARD_CAP_AGENT_MAX_STEPS})"
+                    ),
                 ));
                 return;
             }
@@ -341,7 +344,7 @@ impl WorkerServer {
             on_line(rpc_error(
                 id_raw,
                 -32064,
-                "refused write/persist while AUG_READONLY_GATE is active (exit 64)",
+                "refused write/persist while AUGUR_READ_ONLY is active (exit 64)",
             ));
             return;
         }
@@ -397,10 +400,7 @@ impl WorkerServer {
             .or_else(|| obj.get("reasoning_level"))
             .and_then(|v| v.as_str())
             .unwrap_or("medium");
-        let force_heavy = obj
-            .get("heavy")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let force_heavy = obj.get("heavy").and_then(|v| v.as_bool()).unwrap_or(false);
         let stream_events = obj
             .get("stream_events")
             .and_then(|v| v.as_bool())
@@ -419,11 +419,7 @@ impl WorkerServer {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
-        let effective_sock = self
-            .cfg
-            .inference_socket
-            .as_deref()
-            .or(env_sock.as_deref());
+        let effective_sock = self.cfg.inference_socket.as_deref().or(env_sock.as_deref());
 
         let preflight = if persist_req {
             match preflight_existing_turn_commit_readonly(
@@ -452,7 +448,9 @@ impl WorkerServer {
         let mut last_streamed_text = String::new();
         let mut tool_history: Vec<(String, String, String)> = Vec::new();
         let (built, mut reply, offload, backend_used, steps_taken) = match &preflight {
-            TurnPreflightStatus::AlreadyCommitted { reply: cached_reply } => {
+            TurnPreflightStatus::AlreadyCommitted {
+                reply: cached_reply,
+            } => {
                 if stream_events {
                     let mut emitter = TurnCheckpointEmitter::new(&turn_id, 0, 4);
                     if let Ok(Some(cp)) =
@@ -597,7 +595,9 @@ impl WorkerServer {
                     }
                     if stream_events {
                         if let Ok(Some(cp)) = emitter.emit(
-                            &format!("Agent step {step} of {max_steps}: querying sovereign runtime"),
+                            &format!(
+                                "Agent step {step} of {max_steps}: querying sovereign runtime"
+                            ),
                             now_unix_s(),
                         ) {
                             on_line(cp.to_ndjson_event());
@@ -708,7 +708,9 @@ impl WorkerServer {
                     on_line(rpc_error(
                         id_raw,
                         -32065,
-                        &format!("agent_max_steps_exceeded: no final answer within {max_steps} step(s)"),
+                        &format!(
+                            "agent_max_steps_exceeded: no final answer within {max_steps} step(s)"
+                        ),
                     ));
                     return;
                 };
@@ -746,7 +748,11 @@ impl WorkerServer {
                 steps_taken
             ));
             if !streamed_deltas || last_streamed_text != reply {
-                let rep_field = if streamed_deltas { ",\"replace\":true" } else { "" };
+                let rep_field = if streamed_deltas {
+                    ",\"replace\":true"
+                } else {
+                    ""
+                };
                 on_line(format!(
                     "{{\"jsonrpc\":\"2.0\",\"method\":\"turn/delta\",\"params\":{{\"turn_id\":\"{}\",\"delta\":\"{}\",\"text\":\"{}\"{}}}}}",
                     esc(&turn_id),
@@ -766,11 +772,7 @@ impl WorkerServer {
                 .collect(),
         )
         .to_json_string();
-        let spine_run_id = self
-            .spine
-            .as_ref()
-            .map(|s| s.run_id.as_str())
-            .unwrap_or("");
+        let spine_run_id = self.spine.as_ref().map(|s| s.run_id.as_str()).unwrap_or("");
         on_line(rpc_ok(
             id_raw,
             &format!(
@@ -836,7 +838,11 @@ impl WorkerServer {
             let line = match String::from_utf8(buf) {
                 Ok(s) => s,
                 Err(_) => {
-                    writeln!(out, "{}", rpc_error("null", -32700, "invalid UTF-8 RPC line"))?;
+                    writeln!(
+                        out,
+                        "{}",
+                        rpc_error("null", -32700, "invalid UTF-8 RPC line")
+                    )?;
                     out.flush()?;
                     continue;
                 }

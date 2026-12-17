@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 #[path = "progression.rs"]
 pub mod progression;
@@ -114,7 +112,7 @@ impl DaemonCoordinator {
     }
 }
 
-/// Bind `daemon.sock` in an isolated Plane 1 directory while holding `SovereignFileLock` (0600 / RO-gated).
+/// Bind `daemon.sock` in an isolated local state directory while holding `SovereignFileLock` (0600 / RO-gated).
 pub fn serve_unix_socket_once_or_until_stop(
     state_dir: &Path,
     coord: Arc<DaemonCoordinator>,
@@ -238,8 +236,8 @@ impl Default for ResidentDaemonConfig {
 pub const ENV_ENABLE_SLEEP_RSI: &str = "AUGUR_ENABLE_SLEEP_RSI";
 pub const ENV_SLEEP_RSI_BOARD_PATH: &str = "AUGUR_SLEEP_RSI_BOARD_PATH";
 
-/// Config-gated, non-overlapping, zero-LLM continual-learning tick (`team-board` -> `augur-sleep-rsi`).
-/// OFF by default; fails closed under `AUG_READONLY_GATE=1`.
+/// Config-gated, non-overlapping, zero-LLM continual-learning tick (`workspace-board` -> `augur-sleep-rsi`).
+/// OFF by default; fails closed under `AUGUR_READ_ONLY=1`.
 pub fn run_sleep_rsi_daemon_tick(
     cfg: &ResidentDaemonConfig,
     busy_flag: &AtomicBool,
@@ -249,7 +247,7 @@ pub fn run_sleep_rsi_daemon_tick(
     }
     if is_readonly_gated() {
         return Err(MonolithError::readonly_blocked(
-            "refusing sleep-rsi continual-learning tick while AUG_READONLY_GATE is active",
+            "refusing sleep-rsi continual-learning tick while AUGUR_READ_ONLY is active",
         ));
     }
     if busy_flag
@@ -275,7 +273,7 @@ pub fn run_sleep_rsi_daemon_tick(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| clean_state.join("team_board.jsonl")),
+            .unwrap_or_else(|| clean_state.join("workspace_board.jsonl")),
     };
     let bounded_limit = cfg.sleep_rsi_limit.clamp(1, 200);
     let outcome = run_spine_learning_cycle(&SpineCycleConfig {
@@ -809,9 +807,9 @@ pub fn run_resident_daemon(cfg: ResidentDaemonConfig) -> Result<JsonValue> {
     let sock_path = match cfg.sock_path {
         Some(ref sp) => {
             assert_isolated_store_path(sp)?;
-            require(
-                !crate::security::reserved_lock(&sp.to_string_lossy().to_ascii_lowercase()),
-            )?;
+            require(!crate::security::reserved_lock(
+                &sp.to_string_lossy().to_ascii_lowercase(),
+            ))?;
             if let Some(p) = sp.parent() {
                 fs::DirBuilder::new()
                     .recursive(true)

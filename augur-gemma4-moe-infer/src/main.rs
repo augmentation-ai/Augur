@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 use augur_gemma4_moe_infer::liquid::{DEFAULT_EXPERT_PREFETCH_K, MAX_EXPERT_PREFETCH_K};
 use augur_gemma4_moe_infer::model::{
@@ -21,7 +19,10 @@ use std::path::PathBuf;
 use std::process;
 
 fn err_exit(err: InferError) -> ! {
-    eprintln!("augur-gemma4-moe-infer error: [{}] {}", err.code, err.message);
+    eprintln!(
+        "augur-gemma4-moe-infer error: [{}] {}",
+        err.code, err.message
+    );
     process::exit(err.exit_code);
 }
 
@@ -36,13 +37,22 @@ fn require_val(args: &[String], idx: usize, flag: &str) -> String {
 fn cmd_health() {
     let mut obj = BTreeMap::new();
     obj.insert("ok".to_string(), JsonValue::Bool(true));
-    obj.insert("crate".to_string(), JsonValue::Str("augur_gemma4_moe_infer".to_string()));
+    obj.insert(
+        "crate".to_string(),
+        JsonValue::Str("augur_gemma4_moe_infer".to_string()),
+    );
     obj.insert(
         "runtime".to_string(),
         JsonValue::Str("pure-rust-cpu-moe-mmap-streaming".to_string()),
     );
-    obj.insert("readonly_gated".to_string(), JsonValue::Bool(is_readonly_gated()));
-    obj.insert("readonly_inference_allowed".to_string(), JsonValue::Bool(true));
+    obj.insert(
+        "readonly_gated".to_string(),
+        JsonValue::Bool(is_readonly_gated()),
+    );
+    obj.insert(
+        "readonly_inference_allowed".to_string(),
+        JsonValue::Bool(true),
+    );
     obj.insert(
         "schemas".to_string(),
         JsonValue::Arr(vec![
@@ -51,7 +61,10 @@ fn cmd_health() {
             JsonValue::Str(SCHEMA_LIQUID_BLOCK.to_string()),
         ]),
     );
-    obj.insert("origin_policy".to_string(), JsonValue::Str("enforced".to_string()));
+    obj.insert(
+        "origin_policy".to_string(),
+        JsonValue::Str("enforced".to_string()),
+    );
     println!("{}", JsonValue::Obj(obj).to_json_string());
 }
 
@@ -180,7 +193,10 @@ fn cmd_serve(args: &[String]) -> ! {
                 threads = parsed;
                 i += 2;
             }
-            flag @ ("--packed-shortlist" | "--draft-k" | "--exact-head" | "--active-budget-bytes") => {
+            flag @ ("--packed-shortlist"
+            | "--draft-k"
+            | "--exact-head"
+            | "--active-budget-bytes") => {
                 i += shortlist.parse(flag, args.get(i + 1));
             }
             "--dense-quant-cache" => {
@@ -363,7 +379,10 @@ fn main() {
                 threads = parsed;
                 i += 2;
             }
-            flag @ ("--packed-shortlist" | "--draft-k" | "--exact-head" | "--active-budget-bytes") => {
+            flag @ ("--packed-shortlist"
+            | "--draft-k"
+            | "--exact-head"
+            | "--active-budget-bytes") => {
                 i += shortlist.parse(flag, args.get(i + 1));
             }
             "--dense-quant-cache" => {

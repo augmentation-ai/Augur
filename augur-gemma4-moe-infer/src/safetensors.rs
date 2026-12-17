@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! Zero-copy memory-mapped SafeTensors reader (single-file or `model.safetensors.index.json` sharded)
 //! supporting `F32`, `F16`, and `BF16`, plus Gemma-4 `model.language_model.*` / `model.*` lookup.
@@ -35,7 +33,10 @@ impl DType {
             "F32" => Ok(DType::F32),
             "F16" => Ok(DType::F16),
             "BF16" => Ok(DType::BF16),
-            other => Err(InferError::new("unsupported_dtype", format!("unsupported SafeTensors dtype: {other}"))),
+            other => Err(InferError::new(
+                "unsupported_dtype",
+                format!("unsupported SafeTensors dtype: {other}"),
+            )),
         }
     }
 }
@@ -116,7 +117,9 @@ impl SafeTensorsStore {
             vec!["model.safetensors".to_string()]
         } else if path_exists_nofollow(&index)? {
             let raw = String::from_utf8(read_regular_nofollow_capped(&index, 32 * 1024 * 1024)?)
-                .map_err(|_| InferError::new("index_utf8", "model.safetensors.index.json not UTF-8"))?;
+                .map_err(|_| {
+                    InferError::new("index_utf8", "model.safetensors.index.json not UTF-8")
+                })?;
             let parsed = strict_json_parse(&raw)?;
             let wm = parsed
                 .get("weight_map")
@@ -128,7 +131,10 @@ impl SafeTensorsStore {
                     .as_str()
                     .ok_or_else(|| InferError::new("index_bad_shard", "non-string shard name"))?;
                 if s.contains('/') || s.contains("..") {
-                    return Err(InferError::policy("index_unsafe_shard", format!("unsafe shard name: {s}")));
+                    return Err(InferError::policy(
+                        "index_unsafe_shard",
+                        format!("unsafe shard name: {s}"),
+                    ));
                 }
                 set.insert(s.to_string());
             }
@@ -139,7 +145,10 @@ impl SafeTensorsStore {
         } else {
             return Err(InferError::new(
                 "missing_safetensors",
-                format!("neither model.safetensors nor model.safetensors.index.json found in {}", dir.display()),
+                format!(
+                    "neither model.safetensors nor model.safetensors.index.json found in {}",
+                    dir.display()
+                ),
             ));
         };
 
@@ -150,79 +159,104 @@ impl SafeTensorsStore {
             let mmap = MmapFile::open_readonly(&dir.join(rel))?;
             let bytes = mmap.as_slice();
             if bytes.len() < 8 {
-                return Err(InferError::new("safetensors_short", format!("{rel}: < 8 bytes")));
+                return Err(InferError::new(
+                    "safetensors_short",
+                    format!("{rel}: < 8 bytes"),
+                ));
             }
             let hdr_len_u64 = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
             let hdr_len = usize::try_from(hdr_len_u64)
                 .map_err(|_| InferError::new("safetensors_hdr_overflow", "header len overflow"))?;
-            let data_base = 8usize
-                .checked_add(hdr_len)
-                .ok_or_else(|| InferError::new("safetensors_hdr_overflow", "header end overflow"))?;
+            let data_base = 8usize.checked_add(hdr_len).ok_or_else(|| {
+                InferError::new("safetensors_hdr_overflow", "header end overflow")
+            })?;
             if data_base > bytes.len() || hdr_len > 64 * 1024 * 1024 {
-                return Err(InferError::new("safetensors_bad_hdr_len", format!("{rel}: invalid header len {hdr_len}")));
+                return Err(InferError::new(
+                    "safetensors_bad_hdr_len",
+                    format!("{rel}: invalid header len {hdr_len}"),
+                ));
             }
-            let hdr_str = std::str::from_utf8(&bytes[8..data_base])
-                .map_err(|_| InferError::new("safetensors_hdr_utf8", format!("{rel}: header not UTF-8")))?;
+            let hdr_str = std::str::from_utf8(&bytes[8..data_base]).map_err(|_| {
+                InferError::new("safetensors_hdr_utf8", format!("{rel}: header not UTF-8"))
+            })?;
             let hdr_json = strict_json_parse(hdr_str)?;
-            let obj = hdr_json
-                .as_obj()
-                .ok_or_else(|| InferError::new("safetensors_hdr_not_obj", "header must be JSON object"))?;
+            let obj = hdr_json.as_obj().ok_or_else(|| {
+                InferError::new("safetensors_hdr_not_obj", "header must be JSON object")
+            })?;
 
             for (name, val) in obj {
                 if name == "__metadata__" {
                     continue;
                 }
-                let dtype_s = val
-                    .get("dtype")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| InferError::new("safetensors_missing_dtype", format!("{name}: missing dtype")))?;
+                let dtype_s = val.get("dtype").and_then(|v| v.as_str()).ok_or_else(|| {
+                    InferError::new(
+                        "safetensors_missing_dtype",
+                        format!("{name}: missing dtype"),
+                    )
+                })?;
                 let dtype = DType::from_str(dtype_s)?;
-                let shape_arr = val
-                    .get("shape")
-                    .and_then(|v| v.as_arr())
-                    .ok_or_else(|| InferError::new("safetensors_missing_shape", format!("{name}: missing shape")))?;
+                let shape_arr = val.get("shape").and_then(|v| v.as_arr()).ok_or_else(|| {
+                    InferError::new(
+                        "safetensors_missing_shape",
+                        format!("{name}: missing shape"),
+                    )
+                })?;
                 let mut shape = Vec::with_capacity(shape_arr.len());
                 let mut elems: usize = 1;
                 for dim_v in shape_arr {
-                    let d = dim_v
-                        .as_u64()
-                        .ok_or_else(|| InferError::new("safetensors_bad_dim", format!("{name}: invalid dim")))?
-                        as usize;
-                    elems = elems
-                        .checked_mul(d)
-                        .ok_or_else(|| InferError::new("safetensors_shape_overflow", format!("{name}: shape overflow")))?;
+                    let d = dim_v.as_u64().ok_or_else(|| {
+                        InferError::new("safetensors_bad_dim", format!("{name}: invalid dim"))
+                    })? as usize;
+                    elems = elems.checked_mul(d).ok_or_else(|| {
+                        InferError::new(
+                            "safetensors_shape_overflow",
+                            format!("{name}: shape overflow"),
+                        )
+                    })?;
                     shape.push(d);
                 }
                 let offs = val
                     .get("data_offsets")
                     .and_then(|v| v.as_arr())
-                    .ok_or_else(|| InferError::new("safetensors_missing_offsets", format!("{name}: missing data_offsets")))?;
+                    .ok_or_else(|| {
+                        InferError::new(
+                            "safetensors_missing_offsets",
+                            format!("{name}: missing data_offsets"),
+                        )
+                    })?;
                 if offs.len() != 2 {
-                    return Err(InferError::new("safetensors_bad_offsets", format!("{name}: data_offsets len != 2")));
+                    return Err(InferError::new(
+                        "safetensors_bad_offsets",
+                        format!("{name}: data_offsets len != 2"),
+                    ));
                 }
-                let start = offs[0]
-                    .as_u64()
-                    .ok_or_else(|| InferError::new("safetensors_bad_offsets", format!("{name}: bad start")))?
-                    as usize;
-                let end = offs[1]
-                    .as_u64()
-                    .ok_or_else(|| InferError::new("safetensors_bad_offsets", format!("{name}: bad end")))?
-                    as usize;
-                let expected_bytes = elems
-                    .checked_mul(dtype.elem_bytes())
-                    .ok_or_else(|| InferError::new("safetensors_bytes_overflow", format!("{name}: bytes overflow")))?;
+                let start = offs[0].as_u64().ok_or_else(|| {
+                    InferError::new("safetensors_bad_offsets", format!("{name}: bad start"))
+                })? as usize;
+                let end = offs[1].as_u64().ok_or_else(|| {
+                    InferError::new("safetensors_bad_offsets", format!("{name}: bad end"))
+                })? as usize;
+                let expected_bytes = elems.checked_mul(dtype.elem_bytes()).ok_or_else(|| {
+                    InferError::new(
+                        "safetensors_bytes_overflow",
+                        format!("{name}: bytes overflow"),
+                    )
+                })?;
                 if end < start || end - start != expected_bytes {
                     return Err(InferError::new(
                         "safetensors_size_mismatch",
-                        format!("{name}: offset span {} != expected {expected_bytes}", end.saturating_sub(start)),
+                        format!(
+                            "{name}: offset span {} != expected {expected_bytes}",
+                            end.saturating_sub(start)
+                        ),
                     ));
                 }
-                let abs_start = data_base
-                    .checked_add(start)
-                    .ok_or_else(|| InferError::new("safetensors_offset_overflow", "abs_start overflow"))?;
-                let abs_end = data_base
-                    .checked_add(end)
-                    .ok_or_else(|| InferError::new("safetensors_offset_overflow", "abs_end overflow"))?;
+                let abs_start = data_base.checked_add(start).ok_or_else(|| {
+                    InferError::new("safetensors_offset_overflow", "abs_start overflow")
+                })?;
+                let abs_end = data_base.checked_add(end).ok_or_else(|| {
+                    InferError::new("safetensors_offset_overflow", "abs_end overflow")
+                })?;
                 if abs_end > bytes.len() {
                     return Err(InferError::new(
                         "safetensors_oob",
@@ -792,7 +826,10 @@ pub fn dot_f32_bytes(row: &[u8], x: &[f32]) -> f32 {
 
 #[inline]
 pub fn dot_bf16_bytes_scalar(row: &[u8], x: &[f32]) -> f32 {
-    let expected = x.len().checked_mul(2).expect("dot_bf16_bytes size overflow");
+    let expected = x
+        .len()
+        .checked_mul(2)
+        .expect("dot_bf16_bytes size overflow");
     assert_eq!(
         row.len(),
         expected,
@@ -813,12 +850,12 @@ fn dot_bf16_bytes_scalar_unchecked(row: &[u8], x: &[f32]) -> f32 {
         let c = i * 4;
         let b = c * 2;
         a0 += (bf16_to_f32(u16::from_le_bytes([row[b], row[b + 1]])) as f64) * (x[c] as f64);
-        a1 += (bf16_to_f32(u16::from_le_bytes([row[b + 2], row[b + 3]])) as f64)
-            * (x[c + 1] as f64);
-        a2 += (bf16_to_f32(u16::from_le_bytes([row[b + 4], row[b + 5]])) as f64)
-            * (x[c + 2] as f64);
-        a3 += (bf16_to_f32(u16::from_le_bytes([row[b + 6], row[b + 7]])) as f64)
-            * (x[c + 3] as f64);
+        a1 +=
+            (bf16_to_f32(u16::from_le_bytes([row[b + 2], row[b + 3]])) as f64) * (x[c + 1] as f64);
+        a2 +=
+            (bf16_to_f32(u16::from_le_bytes([row[b + 4], row[b + 5]])) as f64) * (x[c + 2] as f64);
+        a3 +=
+            (bf16_to_f32(u16::from_le_bytes([row[b + 6], row[b + 7]])) as f64) * (x[c + 3] as f64);
     }
     let mut acc = (a0 + a1) + (a2 + a3);
     for (c, &xv) in x.iter().enumerate().skip(chunks * 4) {
@@ -830,7 +867,10 @@ fn dot_bf16_bytes_scalar_unchecked(row: &[u8], x: &[f32]) -> f32 {
 
 #[inline]
 pub fn dot_bf16_bytes(row: &[u8], x: &[f32]) -> f32 {
-    let expected = x.len().checked_mul(2).expect("dot_bf16_bytes size overflow");
+    let expected = x
+        .len()
+        .checked_mul(2)
+        .expect("dot_bf16_bytes size overflow");
     assert_eq!(
         row.len(),
         expected,
@@ -878,12 +918,9 @@ fn dot_f16_bytes_scalar_unchecked(row: &[u8], x: &[f32]) -> f32 {
         let c = i * 4;
         let b = c * 2;
         a0 += (f16_to_f32(u16::from_le_bytes([row[b], row[b + 1]])) as f64) * (x[c] as f64);
-        a1 +=
-            (f16_to_f32(u16::from_le_bytes([row[b + 2], row[b + 3]])) as f64) * (x[c + 1] as f64);
-        a2 +=
-            (f16_to_f32(u16::from_le_bytes([row[b + 4], row[b + 5]])) as f64) * (x[c + 2] as f64);
-        a3 +=
-            (f16_to_f32(u16::from_le_bytes([row[b + 6], row[b + 7]])) as f64) * (x[c + 3] as f64);
+        a1 += (f16_to_f32(u16::from_le_bytes([row[b + 2], row[b + 3]])) as f64) * (x[c + 1] as f64);
+        a2 += (f16_to_f32(u16::from_le_bytes([row[b + 4], row[b + 5]])) as f64) * (x[c + 2] as f64);
+        a3 += (f16_to_f32(u16::from_le_bytes([row[b + 6], row[b + 7]])) as f64) * (x[c + 3] as f64);
     }
     let mut acc = (a0 + a1) + (a2 + a3);
     for (c, &xv) in x.iter().enumerate().skip(chunks * 4) {
@@ -935,7 +972,10 @@ pub fn dot_f32_bytes_avx2_checked(row: &[u8], x: &[f32]) -> Option<f32> {
 
 #[cfg(target_arch = "x86_64")]
 pub fn dot_bf16_bytes_avx2_checked(row: &[u8], x: &[f32]) -> Option<f32> {
-    let expected = x.len().checked_mul(2).expect("dot_bf16_bytes size overflow");
+    let expected = x
+        .len()
+        .checked_mul(2)
+        .expect("dot_bf16_bytes size overflow");
     assert_eq!(row.len(), expected);
     if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
         Some(unsafe { dot_bf16_bytes_avx2(row, x) })
@@ -971,9 +1011,13 @@ pub fn dot_f32_bytes_avx512_checked(row: &[u8], x: &[f32]) -> Option<f32> {
 
 #[cfg(target_arch = "x86_64")]
 pub fn dot_bf16_bytes_avx512_checked(row: &[u8], x: &[f32]) -> Option<f32> {
-    let expected = x.len().checked_mul(2).expect("dot_bf16_bytes size overflow");
+    let expected = x
+        .len()
+        .checked_mul(2)
+        .expect("dot_bf16_bytes size overflow");
     assert_eq!(row.len(), expected);
-    if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2") {
+    if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2")
+    {
         Some(unsafe { dot_bf16_bytes_avx512(row, x) })
     } else {
         None
@@ -1200,11 +1244,17 @@ fn decode_slice_to_f32(raw: &[u8], dtype: DType) -> Result<Vec<f32>> {
         }
         DType::BF16 => {
             let (chunks, _) = raw.as_chunks::<2>();
-            Ok(chunks.iter().map(|ch| bf16_to_f32(u16::from_le_bytes(*ch))).collect())
+            Ok(chunks
+                .iter()
+                .map(|ch| bf16_to_f32(u16::from_le_bytes(*ch)))
+                .collect())
         }
         DType::F16 => {
             let (chunks, _) = raw.as_chunks::<2>();
-            Ok(chunks.iter().map(|ch| f16_to_f32(u16::from_le_bytes(*ch))).collect())
+            Ok(chunks
+                .iter()
+                .map(|ch| f16_to_f32(u16::from_le_bytes(*ch)))
+                .collect())
         }
     }
 }

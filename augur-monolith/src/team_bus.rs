@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 // Message-only access to the board. No caller-supplied event type or output path.
 use augur::bus_tap::{scrub_bus_text, validate_clean_payload};
 use augur::security::{
@@ -76,7 +74,8 @@ fn reserved(flat: &str) -> bool {
         "memorystorewrite",
     ]
     .iter()
-    .any(|t| flat.contains(t)) || augur::security::restricted_fragment(flat, augur::security::COMPACT_STORE_DENY)
+    .any(|t| flat.contains(t))
+        || augur::security::restricted_fragment(flat, augur::security::COMPACT_STORE_DENY)
 }
 fn clean(value: &str) -> Result<()> {
     require(
@@ -89,9 +88,12 @@ fn clean(value: &str) -> Result<()> {
     let flat = compact(value);
     require(!reserved(&flat))?;
     require(
+        !flat
+            .match_indices("seat")
+            .any(|(i, _)| flat.as_bytes().get(i + 4).is_some_and(u8::is_ascii_digit)),
+    )?;
+    require(
         ![
-            "seat1",
-            "seat2",
             "claimseat",
             "verdict",
             "apikey",
@@ -402,7 +404,7 @@ fn command(input: &[String], gated: bool) -> std::result::Result<String, i32> {
     }
     let dir = if let Some(path) = args.get("--state-dir") {
         PathBuf::from(path)
-    } else if let Some(path) = std::env::var_os("AUGUR_TEAM_BOARD_DIR") {
+    } else if let Some(path) = std::env::var_os("AUGUR_WORKSPACE_BOARD_DIR") {
         PathBuf::from(path)
     } else {
         // The native client requires an explicit destination, even for reads.
@@ -434,8 +436,8 @@ mod tests {
             "CHANGES",
             "Blocked",
             "verdict: pending",
-            "seat1",
-            "seat 2",
+            "claim seat",
+            "seat 42",
             format!("x{}.lock.old", "DEPLOY").as_str(),
             "private_memory_ro=false",
             "memory.write",
@@ -487,7 +489,11 @@ mod tests {
         let args = vec!["post".into(), "--go".into()];
         assert_eq!(command(&args, true), Err(64));
         assert_eq!(command(&args[..1], false), Err(64));
-        for path in [format!("x{}.Lock.1", "Deploy").as_str(), "private-memory", "memory-v3/store"] {
+        for path in [
+            format!("x{}.Lock.1", "Deploy").as_str(),
+            "private-memory",
+            "memory-v3/store",
+        ] {
             assert!(directory(Path::new(path), false).is_err());
         }
     }

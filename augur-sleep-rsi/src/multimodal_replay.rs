@@ -1,8 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 // Modified for the public distribution.
-// Copyright 2026 Augmentation AI
-// SPDX-License-Identifier: Apache-2.0
 
 //! MultimodalSleepReplayBridge: ingests EXIF-stripped, secret/PII-scrubbed fixed-dim
 //! visual/audio percept records into bounded (<= 50) nightly cross-modal replay queues
@@ -14,9 +12,7 @@ use crate::security::{
     check_safe_ns, enforce_ns_cap, json_obj, require_write_allowed, sanitize_clean_text,
     sha256_hex, to_canonical_json, utc_now_iso, with_sovereign_lock, JsonVal,
 };
-use crate::{
-    Result, RECALL_K, SCHEMA_MULTIMODAL_PERCEPT, SCHEMA_MULTIMODAL_QUEUE, SleepRsiError,
-};
+use crate::{Result, SleepRsiError, RECALL_K, SCHEMA_MULTIMODAL_PERCEPT, SCHEMA_MULTIMODAL_QUEUE};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -91,17 +87,23 @@ impl MultimodalPercept {
         }
         let schema_version = obj
             .get("schema_version")
-            .ok_or_else(|| SleepRsiError::validation("missing_schema", "percept missing schema_version"))?
+            .ok_or_else(|| {
+                SleepRsiError::validation("missing_schema", "percept missing schema_version")
+            })?
             .as_str("percept.schema_version")?
             .to_string();
         let percept_id = obj
             .get("percept_id")
-            .ok_or_else(|| SleepRsiError::validation("missing_percept_id", "percept missing percept_id"))?
+            .ok_or_else(|| {
+                SleepRsiError::validation("missing_percept_id", "percept missing percept_id")
+            })?
             .as_str("percept.percept_id")?
             .to_string();
         let mod_str = obj
             .get("modality")
-            .ok_or_else(|| SleepRsiError::validation("missing_modality", "percept missing modality"))?
+            .ok_or_else(|| {
+                SleepRsiError::validation("missing_modality", "percept missing modality")
+            })?
             .as_str("percept.modality")?
             .to_ascii_lowercase();
         let modality = match mod_str.as_str() {
@@ -116,15 +118,22 @@ impl MultimodalPercept {
         };
         let source_sha256 = obj
             .get("source_sha256")
-            .ok_or_else(|| SleepRsiError::validation("missing_source_sha256", "percept missing source_sha256"))?
+            .ok_or_else(|| {
+                SleepRsiError::validation("missing_source_sha256", "percept missing source_sha256")
+            })?
             .as_str("percept.source_sha256")?
             .to_string();
         let vector_dim = obj
             .get("vector_dim")
-            .ok_or_else(|| SleepRsiError::validation("missing_vector_dim", "percept missing vector_dim"))?
+            .ok_or_else(|| {
+                SleepRsiError::validation("missing_vector_dim", "percept missing vector_dim")
+            })?
             .as_i64("percept.vector_dim")?;
         if vector_dim <= 0 {
-            return Err(SleepRsiError::validation("invalid_vector_dim", "vector_dim must be positive"));
+            return Err(SleepRsiError::validation(
+                "invalid_vector_dim",
+                "vector_dim must be positive",
+            ));
         }
         let fvec_arr = match obj.get("feature_vector") {
             Some(JsonVal::Arr(arr)) => arr,
@@ -168,22 +177,21 @@ impl MultimodalPercept {
             true
         };
 
-        let (transcript_or_caption, notice) = match obj.get("bridge").and_then(|v| v.as_obj("bridge").ok()) {
-            Some(bm) => {
-                let cap = bm
-                    .get("transcript_or_caption")
-                    .and_then(|v| match v {
+        let (transcript_or_caption, notice) =
+            match obj.get("bridge").and_then(|v| v.as_obj("bridge").ok()) {
+                Some(bm) => {
+                    let cap = bm.get("transcript_or_caption").and_then(|v| match v {
                         JsonVal::Str(s) => Some(s.clone()),
                         _ => None,
                     });
-                let not = bm.get("notice").and_then(|v| match v {
-                    JsonVal::Str(s) => Some(s.clone()),
-                    _ => None,
-                });
-                (cap, not)
-            }
-            None => (None, None),
-        };
+                    let not = bm.get("notice").and_then(|v| match v {
+                        JsonVal::Str(s) => Some(s.clone()),
+                        _ => None,
+                    });
+                    (cap, not)
+                }
+                None => (None, None),
+            };
 
         let group_id = obj
             .get("group_id")
@@ -260,7 +268,10 @@ impl ReplayQueueItem {
 
     pub fn to_json(&self) -> JsonVal {
         json_obj(vec![
-            ("cross_modal_divergence", JsonVal::Num(self.cross_modal_divergence)),
+            (
+                "cross_modal_divergence",
+                JsonVal::Num(self.cross_modal_divergence),
+            ),
             ("episode_id", JsonVal::Str(self.episode_id.clone())),
             (
                 "exif_stripped",
@@ -271,7 +282,12 @@ impl ReplayQueueItem {
             ),
             (
                 "feature_vector",
-                JsonVal::Arr(self.feature_vector.iter().map(|&v| JsonVal::Num(v)).collect()),
+                JsonVal::Arr(
+                    self.feature_vector
+                        .iter()
+                        .map(|&v| JsonVal::Num(v))
+                        .collect(),
+                ),
             ),
             ("group_id", JsonVal::Str(self.group_id.clone())),
             ("is_derived", JsonVal::Bool(false)),
@@ -283,8 +299,14 @@ impl ReplayQueueItem {
             ("pii_retained", JsonVal::Bool(false)),
             ("priority", JsonVal::Num(self.priority)),
             ("raw_media_retained", JsonVal::Bool(false)),
-            ("schema_version", JsonVal::Str(self.schema_version.to_string())),
-            ("scrubbed_summary", JsonVal::Str(self.scrubbed_summary.clone())),
+            (
+                "schema_version",
+                JsonVal::Str(self.schema_version.to_string()),
+            ),
+            (
+                "scrubbed_summary",
+                JsonVal::Str(self.scrubbed_summary.clone()),
+            ),
             ("source_sha256", JsonVal::Str(self.source_sha256.clone())),
             ("srs_retrievability", JsonVal::Num(self.srs_retrievability)),
             ("surprise", JsonVal::Num(self.surprise)),
@@ -299,7 +321,7 @@ pub struct MultimodalQueueOutcome {
     pub schema_version: &'static str,
     pub mode: &'static str,
     pub queued_count: usize,
-    pub recall_k_cap: usize,
+    pub retrieval_depth_cap: usize,
     pub visual_count: usize,
     pub audio_count: usize,
     pub queue_sha256: String,
@@ -333,7 +355,10 @@ impl MultimodalSleepReplayBridge {
         }
         let ns = check_safe_ns(namespace, "namespace")?;
         if namespace_cap == 0 {
-            return Err(SleepRsiError::validation("invalid_cap", "namespace_cap must be >= 1"));
+            return Err(SleepRsiError::validation(
+                "invalid_cap",
+                "namespace_cap must be >= 1",
+            ));
         }
         Ok(Self {
             state_dir: clean_dir,
@@ -382,7 +407,10 @@ impl MultimodalSleepReplayBridge {
         if percept.vector_dim != self.vec_dim {
             return Err(SleepRsiError::validation(
                 "vector_dim_mismatch",
-                format!("vector_dim {} != expected {}", percept.vector_dim, self.vec_dim),
+                format!(
+                    "vector_dim {} != expected {}",
+                    percept.vector_dim, self.vec_dim
+                ),
             ));
         }
         let vec = normalize_vec(&percept.feature_vector, self.vec_dim, "feature_vector")?;
@@ -489,7 +517,10 @@ impl MultimodalSleepReplayBridge {
         }
 
         for rec in &mut items {
-            if let (Some(vv), Some(av)) = (visual_vecs.get(&rec.group_id), audio_vecs.get(&rec.group_id)) {
+            if let (Some(vv), Some(av)) = (
+                visual_vecs.get(&rec.group_id),
+                audio_vecs.get(&rec.group_id),
+            ) {
                 let cm_sim = cosine_sim(vv, av)?;
                 let cm_div = round8((0.5 * (1.0 - cm_sim)).max(0.0));
                 rec.cross_modal_divergence = cm_div;
@@ -508,8 +539,14 @@ impl MultimodalSleepReplayBridge {
 
         let queue_json = JsonVal::Arr(items.iter().map(ReplayQueueItem::to_json).collect());
         let queue_sha256 = sha256_hex(to_canonical_json(&queue_json).as_bytes());
-        let visual_count = items.iter().filter(|r| r.modality == PerceptModality::Visual).count();
-        let audio_count = items.iter().filter(|r| r.modality == PerceptModality::Audio).count();
+        let visual_count = items
+            .iter()
+            .filter(|r| r.modality == PerceptModality::Visual)
+            .count();
+        let audio_count = items
+            .iter()
+            .filter(|r| r.modality == PerceptModality::Audio)
+            .count();
 
         if go && !items.is_empty() {
             let now_str = utc_now_iso();
@@ -526,7 +563,10 @@ impl MultimodalSleepReplayBridge {
                         JsonVal::Obj(m) => m,
                         _ => continue,
                     };
-                    map.insert("queue_sha256".to_string(), JsonVal::Str(queue_sha256.clone()));
+                    map.insert(
+                        "queue_sha256".to_string(),
+                        JsonVal::Str(queue_sha256.clone()),
+                    );
                     map.insert("recorded_utc".to_string(), JsonVal::Str(now_str.clone()));
                     append_jsonl_0600(&dir.join(MULTIMODAL_QUEUE_FILENAME), &JsonVal::Obj(map))?;
                 }
@@ -538,7 +578,7 @@ impl MultimodalSleepReplayBridge {
             schema_version: SCHEMA_MULTIMODAL_QUEUE,
             mode: if go { "committed" } else { "dry_run" },
             queued_count: items.len(),
-            recall_k_cap: RECALL_K,
+            retrieval_depth_cap: RECALL_K,
             visual_count,
             audio_count,
             queue_sha256,
