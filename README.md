@@ -23,3 +23,13 @@ cargo run --offline --locked --release -p augur --bin augur -- daemon start \
 ```
 
 See [LICENSE](LICENSE), [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md).
+
+## Local GPT-OSS server
+
+Build with `cargo build --release --workspace --bins --locked --offline`. Set `AUGUR_MODEL_DIR` to a compatible packed model directory and run `./run-augur.sh`. The launcher verifies the bundle before starting. It defaults to HTTP on `127.0.0.1:18441` and prints a private Unix socket path. Set `AUGUR_SOCKET` to use your own path in a private directory. Set `AUGUR_THREADS` to limit CPU use.
+
+For read-only operation set `AUGUR_READ_ONLY=1` before invoking the tools. Update existing startup configurations to use this variable before upgrading. In read-only mode the launcher and quickstart refuse to start because both need to write files.
+
+## License
+
+Augur source and binaries built from this tree are licensed under [Apache-2.0](LICENSE). Model weights are distributed separately under their own terms. See the [release guide](RELEASE.md) for packaging and verification.
