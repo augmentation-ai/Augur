@@ -74,7 +74,9 @@ impl NemotronConfig {
             num_key_value_heads: 2,
             head_dim: 8,
             max_position_embeddings: 1024,
-            rope: RopeScaling::Standard { theta_base: 10_000.0 },
+            rope: RopeScaling::Standard {
+                theta_base: 10_000.0,
+            },
             num_experts: 4,
             num_experts_per_tok: 2,
             moe_intermediate_size: 32,
@@ -85,7 +87,10 @@ impl NemotronConfig {
         if self.model_type != "nemotron_h" {
             return Err(InferError::policy(
                 "invalid_model_type",
-                format!("expected model_type='nemotron_h', got '{}'", self.model_type),
+                format!(
+                    "expected model_type='nemotron_h', got '{}'",
+                    self.model_type
+                ),
             ));
         }
         if self.hybrid_override_pattern.is_empty() {
@@ -131,7 +136,9 @@ impl NemotronConfig {
         }
         if self.num_attention_heads == 0
             || self.num_key_value_heads == 0
-            || !self.num_attention_heads.is_multiple_of(self.num_key_value_heads)
+            || !self
+                .num_attention_heads
+                .is_multiple_of(self.num_key_value_heads)
             || self.head_dim == 0
             || !self.head_dim.is_multiple_of(2)
             || self.num_attention_heads.checked_mul(self.head_dim) != Some(self.hidden_size)
@@ -241,7 +248,8 @@ impl Nvfp4Linear {
         let rb = nvfp4_row_bytes(self.cols)?;
         let mut out = Vec::with_capacity(self.rows);
         for r in 0..self.rows {
-            let row = dequantize_nvfp4_row(&self.packed[r * rb..(r + 1) * rb], self.cols, self.scale)?;
+            let row =
+                dequantize_nvfp4_row(&self.packed[r * rb..(r + 1) * rb], self.cols, self.scale)?;
             let mut acc = 0.0_f64;
             for (&w, &xv) in row.iter().zip(x.iter()) {
                 acc += f64::from(w) * f64::from(xv);
@@ -479,7 +487,13 @@ fn compute_rope_cos_sin(head_dim: usize, pos: usize, rope: RopeScaling) -> (Vec<
     (cos_v, sin_v)
 }
 
-fn apply_rope_inplace(vec: &mut [f32], num_heads: usize, head_dim: usize, pos: usize, rope: RopeScaling) {
+fn apply_rope_inplace(
+    vec: &mut [f32],
+    num_heads: usize,
+    head_dim: usize,
+    pos: usize,
+    rope: RopeScaling,
+) {
     let half = head_dim / 2;
     let (cos_v, sin_v) = compute_rope_cos_sin(head_dim, pos, rope);
     for h in 0..num_heads {
@@ -523,7 +537,10 @@ fn softmax_f64(logits: &[f32]) -> Vec<f64> {
 /// Centered f64 sampling: handles ultra-small temperatures (T=1e-38 / 1e-39) cleanly without Inf/NaN.
 pub fn sample_token_centered(logits: &[f32], temperature: f64, u_unit: f64) -> Result<usize> {
     if logits.is_empty() {
-        return Err(InferError::policy("empty_logits", "cannot sample from empty logits"));
+        return Err(InferError::policy(
+            "empty_logits",
+            "cannot sample from empty logits",
+        ));
     }
     if !temperature.is_finite() || temperature < 0.0 {
         return Err(InferError::policy(
@@ -778,7 +795,10 @@ pub fn encode_f32_vec_into(buf: &mut Vec<u8>, v: &[f32]) {
 }
 
 impl NemotronModel {
-    pub fn load_verified_pack(pack_dir: &Path, expected_model: &str) -> Result<(Self, SimpleTokenizer)> {
+    pub fn load_verified_pack(
+        pack_dir: &Path,
+        expected_model: &str,
+    ) -> Result<(Self, SimpleTokenizer)> {
         let mut reg = ExpertMmapRegistry::open(pack_dir)?;
         let (cfg, block_kinds, tokenizer) =
             reg.with_verified_expert("manifest.json", |manifest_bytes| {
@@ -862,7 +882,11 @@ impl NemotronModel {
                 if vocab_arr.len() != cfg.vocab_size {
                     return Err(InferError::policy(
                         "vocab_size_mismatch",
-                        format!("vocab len {} != vocab_size {}", vocab_arr.len(), cfg.vocab_size),
+                        format!(
+                            "vocab len {} != vocab_size {}",
+                            vocab_arr.len(),
+                            cfg.vocab_size
+                        ),
                     ));
                 }
                 let mut vocab = Vec::with_capacity(vocab_arr.len());
@@ -1316,9 +1340,9 @@ impl NemotronModel {
         for (idx, block) in self.blocks.iter().enumerate() {
             match block {
                 BlockWeights::Mamba2(_) => {
-                    let st = state.mamba_states[idx]
-                        .as_ref()
-                        .ok_or_else(|| InferError::policy("state_mismatch", "missing mamba state"))?;
+                    let st = state.mamba_states[idx].as_ref().ok_or_else(|| {
+                        InferError::policy("state_mismatch", "missing mamba state")
+                    })?;
                     if st.conv_buf.len() != self.cfg.mamba_d_conv * self.cfg.hidden_size
                         || st.b_conv_buf.len() != self.cfg.mamba_d_conv * self.cfg.mamba_d_state
                         || st.c_conv_buf.len() != self.cfg.mamba_d_conv * self.cfg.mamba_d_state
@@ -1354,9 +1378,9 @@ impl NemotronModel {
                 let normed = rms_norm(&x, &self.norm_weights[idx], self.cfg.rms_norm_eps);
                 let delta = match &self.blocks[idx] {
                     BlockWeights::Mamba2(m) => {
-                        let st = state.mamba_states[idx]
-                            .as_mut()
-                            .ok_or_else(|| InferError::io("state_mismatch", "missing mamba state"))?;
+                        let st = state.mamba_states[idx].as_mut().ok_or_else(|| {
+                            InferError::io("state_mismatch", "missing mamba state")
+                        })?;
                         Self::forward_mamba2_block(&self.cfg, m, &normed, st, threads, naive_ref)?
                     }
                     BlockWeights::Attention(a) => {
@@ -1479,10 +1503,8 @@ impl NemotronModel {
             st.conv_buf.copy_within(src_off..src_off + d, dst_off);
             let s_dst = slot * d_state;
             let s_src = (slot + 1) * d_state;
-            st.b_conv_buf
-                .copy_within(s_src..s_src + d_state, s_dst);
-            st.c_conv_buf
-                .copy_within(s_src..s_src + d_state, s_dst);
+            st.b_conv_buf.copy_within(s_src..s_src + d_state, s_dst);
+            st.c_conv_buf.copy_within(s_src..s_src + d_state, s_dst);
         }
         st.conv_buf[(d_conv - 1) * d..d_conv * d].copy_from_slice(u_cur);
         st.b_conv_buf[(d_conv - 1) * d_state..d_conv * d_state].copy_from_slice(&b_cur);
@@ -1503,7 +1525,10 @@ impl NemotronModel {
             let c_start = b_start + d_state * d_conv;
             (&w.conv_weight[b_start..c_start], &w.conv_weight[c_start..])
         } else {
-            (&w.conv_weight[..d_state * d_conv], &w.conv_weight[..d_state * d_conv])
+            (
+                &w.conv_weight[..d_state * d_conv],
+                &w.conv_weight[..d_state * d_conv],
+            )
         };
         let mut b_act = vec![0.0_f32; d_state];
         let mut c_act = vec![0.0_f32; d_state];
@@ -1511,10 +1536,10 @@ impl NemotronModel {
             let mut b_acc = 0.0_f64;
             let mut c_acc = 0.0_f64;
             for k in 0..d_conv {
-                b_acc += f64::from(st.b_conv_buf[k * d_state + s])
-                    * f64::from(b_conv_w[s * d_conv + k]);
-                c_acc += f64::from(st.c_conv_buf[k * d_state + s])
-                    * f64::from(c_conv_w[s * d_conv + k]);
+                b_acc +=
+                    f64::from(st.b_conv_buf[k * d_state + s]) * f64::from(b_conv_w[s * d_conv + k]);
+                c_acc +=
+                    f64::from(st.c_conv_buf[k * d_state + s]) * f64::from(c_conv_w[s * d_conv + k]);
             }
             b_act[s] = silu(b_acc as f32);
             c_act[s] = silu(c_acc as f32);
@@ -1754,7 +1779,10 @@ impl NemotronModel {
 
         // Top-k mmap-streamed routed experts (peak_live_expert_mmaps == 1)
         let reg = expert_reg.ok_or_else(|| {
-            InferError::policy("missing_expert_registry", "MoE block requires ExpertMmapRegistry")
+            InferError::policy(
+                "missing_expert_registry",
+                "MoE block requires ExpertMmapRegistry",
+            )
         })?;
         let up_bytes = nvfp4_row_bytes(latent_dim)? * inter;
         let down_bytes = nvfp4_row_bytes(inter)? * latent_dim;
@@ -1768,7 +1796,10 @@ impl NemotronModel {
                 if bytes.len() != expected_expert_bytes {
                     return Err(InferError::policy(
                         "expert_blob_size_mismatch",
-                        format!("{rel} len {} != expected {expected_expert_bytes}", bytes.len()),
+                        format!(
+                            "{rel} len {} != expected {expected_expert_bytes}",
+                            bytes.len()
+                        ),
                     ));
                 }
                 let up_scale = f32::from_le_bytes(bytes[0..4].try_into().unwrap_or([0; 4]));

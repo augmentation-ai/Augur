@@ -74,7 +74,8 @@ fn reserved(flat: &str) -> bool {
         "memorystorewrite",
     ]
     .iter()
-    .any(|t| flat.contains(t)) || augur::security::restricted_fragment(flat, augur::security::COMPACT_STORE_DENY)
+    .any(|t| flat.contains(t))
+        || augur::security::restricted_fragment(flat, augur::security::COMPACT_STORE_DENY)
 }
 fn clean(value: &str) -> Result<()> {
     require(
@@ -484,7 +485,11 @@ mod tests {
         let args = vec!["post".into(), "--go".into()];
         assert_eq!(command(&args, true), Err(64));
         assert_eq!(command(&args[..1], false), Err(64));
-        for path in [format!("x{}.Lock.1", "Deploy").as_str(), "private-memory", "memory-v3/store"] {
+        for path in [
+            format!("x{}.Lock.1", "Deploy").as_str(),
+            "private-memory",
+            "memory-v3/store",
+        ] {
             assert!(directory(Path::new(path), false).is_err());
         }
     }

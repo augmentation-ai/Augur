@@ -24,7 +24,14 @@ struct Timespec {
 }
 
 extern "C" {
-    fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut c_void;
+    fn mmap(
+        addr: *mut c_void,
+        len: usize,
+        prot: i32,
+        flags: i32,
+        fd: i32,
+        offset: i64,
+    ) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> i32;
     fn clock_gettime(clk_id: i32, tp: *mut Timespec) -> i32;
 }
@@ -78,7 +85,10 @@ pub fn stat_regular_nofollow(path: &Path) -> Result<FileStatFingerprint> {
     if !meta.is_file() || meta.nlink() != 1 {
         return Err(InferError::policy(
             "mmap_nonregular_or_hardlink",
-            format!("{}: packed file must be regular with nlink == 1", path.display()),
+            format!(
+                "{}: packed file must be regular with nlink == 1",
+                path.display()
+            ),
         ));
     }
     Ok(fingerprint_from_meta(&meta))
@@ -96,13 +106,16 @@ unsafe impl Sync for MmapFile {}
 impl MmapFile {
     pub fn open_readonly(path: &Path) -> Result<Self> {
         let file = open_regular_nofollow(path)?;
-        let pre_meta = file
-            .metadata()
-            .map_err(|e| InferError::policy("mmap_stat_failed", format!("{}: {e}", path.display())))?;
+        let pre_meta = file.metadata().map_err(|e| {
+            InferError::policy("mmap_stat_failed", format!("{}: {e}", path.display()))
+        })?;
         if !pre_meta.is_file() || pre_meta.nlink() != 1 {
             return Err(InferError::policy(
                 "mmap_nonregular_or_hardlink",
-                format!("{}: packed file must be regular with nlink == 1", path.display()),
+                format!(
+                    "{}: packed file must be regular with nlink == 1",
+                    path.display()
+                ),
             ));
         }
         let fingerprint = fingerprint_from_meta(&pre_meta);
@@ -116,11 +129,24 @@ impl MmapFile {
             });
         }
         // SAFETY: `file` is an open regular file descriptor; `len > 0`; `offset = 0`.
-        let mapped = unsafe { mmap(ptr::null_mut(), len, PROT_READ, MAP_SHARED, file.as_raw_fd(), 0) };
+        let mapped = unsafe {
+            mmap(
+                ptr::null_mut(),
+                len,
+                PROT_READ,
+                MAP_SHARED,
+                file.as_raw_fd(),
+                0,
+            )
+        };
         if mapped == usize::MAX as *mut c_void {
             return Err(InferError::policy(
                 "mmap_failed",
-                format!("mmap failed on {}: {}", path.display(), std::io::Error::last_os_error()),
+                format!(
+                    "mmap failed on {}: {}",
+                    path.display(),
+                    std::io::Error::last_os_error()
+                ),
             ));
         }
         let post_meta = file.metadata().map_err(|e| {

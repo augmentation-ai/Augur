@@ -84,7 +84,12 @@ fn extract_single_string_pattern<'a>(node: &'a JsonValue, ctx: &str) -> Result<&
     let pat_obj = node
         .get("pattern")
         .and_then(|p| p.as_obj())
-        .ok_or_else(|| InferError::policy("unsupported_tokenizer_config", format!("{ctx} requires pattern object")))?;
+        .ok_or_else(|| {
+            InferError::policy(
+                "unsupported_tokenizer_config",
+                format!("{ctx} requires pattern object"),
+            )
+        })?;
     if pat_obj.len() != 1 {
         return Err(InferError::policy(
             "unsupported_tokenizer_config",
@@ -94,23 +99,32 @@ fn extract_single_string_pattern<'a>(node: &'a JsonValue, ctx: &str) -> Result<&
     pat_obj
         .get("String")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| InferError::policy("unsupported_tokenizer_config", format!("{ctx} requires pattern.String")))
+        .ok_or_else(|| {
+            InferError::policy(
+                "unsupported_tokenizer_config",
+                format!("{ctx} requires pattern.String"),
+            )
+        })
 }
 
 fn validate_normalizer(node: &JsonValue, steps: &mut Vec<NormalizerStep>) -> Result<()> {
     if matches!(node, JsonValue::Null) {
         return Ok(());
     }
-    let ntype = node
-        .get("type")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| InferError::policy("unsupported_tokenizer_config", "normalizer missing type"))?;
+    let ntype = node.get("type").and_then(|v| v.as_str()).ok_or_else(|| {
+        InferError::policy("unsupported_tokenizer_config", "normalizer missing type")
+    })?;
     match ntype {
         "Sequence" => {
             let arr = node
                 .get("normalizers")
                 .and_then(|v| v.as_arr())
-                .ok_or_else(|| InferError::policy("unsupported_tokenizer_config", "Sequence normalizer missing normalizers"))?;
+                .ok_or_else(|| {
+                    InferError::policy(
+                        "unsupported_tokenizer_config",
+                        "Sequence normalizer missing normalizers",
+                    )
+                })?;
             for item in arr {
                 validate_normalizer(item, steps)?;
             }
@@ -132,7 +146,12 @@ fn validate_normalizer(node: &JsonValue, steps: &mut Vec<NormalizerStep>) -> Res
             let content = node
                 .get("content")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| InferError::policy("unsupported_tokenizer_config", "Replace normalizer missing content"))?;
+                .ok_or_else(|| {
+                    InferError::policy(
+                        "unsupported_tokenizer_config",
+                        "Replace normalizer missing content",
+                    )
+                })?;
             if pat != " " || content != "\u{2581}" {
                 return Err(InferError::policy(
                     "unsupported_tokenizer_config",
@@ -160,30 +179,40 @@ fn validate_pre_tokenizer(node: &JsonValue, steps: &mut Vec<PreTokenizerStep>) -
     if matches!(node, JsonValue::Null) {
         return Ok(());
     }
-    let ptype = node
-        .get("type")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| InferError::policy("unsupported_tokenizer_config", "pre_tokenizer missing type"))?;
+    let ptype = node.get("type").and_then(|v| v.as_str()).ok_or_else(|| {
+        InferError::policy("unsupported_tokenizer_config", "pre_tokenizer missing type")
+    })?;
     match ptype {
         "Sequence" => {
             let arr = node
                 .get("pretokenizers")
                 .and_then(|v| v.as_arr())
-                .ok_or_else(|| InferError::policy("unsupported_tokenizer_config", "Sequence pre_tokenizer missing pretokenizers"))?;
+                .ok_or_else(|| {
+                    InferError::policy(
+                        "unsupported_tokenizer_config",
+                        "Sequence pre_tokenizer missing pretokenizers",
+                    )
+                })?;
             for item in arr {
                 validate_pre_tokenizer(item, steps)?;
             }
             Ok(())
         }
         "Metaspace" => {
-            let replacement = node.get("replacement").and_then(|v| v.as_str()).unwrap_or("\u{2581}");
+            let replacement = node
+                .get("replacement")
+                .and_then(|v| v.as_str())
+                .unwrap_or("\u{2581}");
             if replacement != "\u{2581}" {
                 return Err(InferError::policy(
                     "unsupported_tokenizer_config",
                     format!("unsupported Metaspace replacement={replacement:?}"),
                 ));
             }
-            let prepend_scheme = node.get("prepend_scheme").and_then(|v| v.as_str()).unwrap_or("always");
+            let prepend_scheme = node
+                .get("prepend_scheme")
+                .and_then(|v| v.as_str())
+                .unwrap_or("always");
             if !matches!(prepend_scheme, "always" | "first" | "never") {
                 return Err(InferError::policy(
                     "unsupported_tokenizer_config",
@@ -255,16 +284,20 @@ fn validate_decoder(node: &JsonValue, steps: &mut Vec<DecoderStep>) -> Result<()
     if matches!(node, JsonValue::Null) {
         return Ok(());
     }
-    let dtype = node
-        .get("type")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| InferError::policy("unsupported_tokenizer_config", "decoder missing type"))?;
+    let dtype = node.get("type").and_then(|v| v.as_str()).ok_or_else(|| {
+        InferError::policy("unsupported_tokenizer_config", "decoder missing type")
+    })?;
     match dtype {
         "Sequence" => {
             let arr = node
                 .get("decoders")
                 .and_then(|v| v.as_arr())
-                .ok_or_else(|| InferError::policy("unsupported_tokenizer_config", "Sequence decoder missing decoders"))?;
+                .ok_or_else(|| {
+                    InferError::policy(
+                        "unsupported_tokenizer_config",
+                        "Sequence decoder missing decoders",
+                    )
+                })?;
             for item in arr {
                 validate_decoder(item, steps)?;
             }
@@ -274,7 +307,12 @@ fn validate_decoder(node: &JsonValue, steps: &mut Vec<DecoderStep>) -> Result<()
             let content = node
                 .get("content")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| InferError::policy("unsupported_tokenizer_config", "Strip decoder missing content"))?;
+                .ok_or_else(|| {
+                    InferError::policy(
+                        "unsupported_tokenizer_config",
+                        "Strip decoder missing content",
+                    )
+                })?;
             let start = node.get("start").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
             let stop = node.get("stop").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
             steps.push(DecoderStep::Strip {
@@ -285,8 +323,14 @@ fn validate_decoder(node: &JsonValue, steps: &mut Vec<DecoderStep>) -> Result<()
             Ok(())
         }
         "Metaspace" => {
-            let replacement = node.get("replacement").and_then(|v| v.as_str()).unwrap_or("\u{2581}");
-            let scheme = node.get("prepend_scheme").and_then(|v| v.as_str()).unwrap_or("always");
+            let replacement = node
+                .get("replacement")
+                .and_then(|v| v.as_str())
+                .unwrap_or("\u{2581}");
+            let scheme = node
+                .get("prepend_scheme")
+                .and_then(|v| v.as_str())
+                .unwrap_or("always");
             if !matches!(scheme, "always" | "first" | "never") {
                 return Err(InferError::policy(
                     "unsupported_tokenizer_config",
@@ -304,7 +348,12 @@ fn validate_decoder(node: &JsonValue, steps: &mut Vec<DecoderStep>) -> Result<()
             let content = node
                 .get("content")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| InferError::policy("unsupported_tokenizer_config", "Replace decoder missing content"))?;
+                .ok_or_else(|| {
+                    InferError::policy(
+                        "unsupported_tokenizer_config",
+                        "Replace decoder missing content",
+                    )
+                })?;
             steps.push(DecoderStep::Replace {
                 pattern: pat.to_string(),
                 content: content.to_string(),
@@ -348,9 +397,14 @@ fn expect_colon(p: &mut JsonParser<'_>) -> Result<()> {
     Ok(())
 }
 
-fn stream_vocab_object(p: &mut JsonParser<'_>) -> Result<(HashMap<String, u32>, usize, Option<InferError>)> {
+fn stream_vocab_object(
+    p: &mut JsonParser<'_>,
+) -> Result<(HashMap<String, u32>, usize, Option<InferError>)> {
     if p.depth > 128 {
-        return Err(InferError::policy("json_depth", "JSON nesting depth exceeded"));
+        return Err(InferError::policy(
+            "json_depth",
+            "JSON nesting depth exceeded",
+        ));
     }
     p.pos += 1; // '{'
     p.depth += 1;
@@ -364,7 +418,10 @@ fn stream_vocab_object(p: &mut JsonParser<'_>) -> Result<(HashMap<String, u32>, 
     }
     loop {
         if p.peek() != Some(b'"') {
-            return Err(InferError::policy("json_parse", "expected object key string"));
+            return Err(InferError::policy(
+                "json_parse",
+                "expected object key string",
+            ));
         }
         let key = p.parse_string()?;
         expect_colon(p)?;
@@ -443,7 +500,12 @@ fn stream_vocab_object(p: &mut JsonParser<'_>) -> Result<(HashMap<String, u32>, 
                 p.depth -= 1;
                 return Ok((vocab, max_id, deferred_err.map(|(_, e)| e)));
             }
-            _ => return Err(InferError::policy("json_parse", "expected ',' or '}' in object")),
+            _ => {
+                return Err(InferError::policy(
+                    "json_parse",
+                    "expected ',' or '}' in object",
+                ))
+            }
         }
     }
 }
@@ -452,7 +514,10 @@ type StreamMergesResult = Result<(Vec<(String, String)>, Option<InferError>)>;
 
 fn stream_merges_array(p: &mut JsonParser<'_>) -> StreamMergesResult {
     if p.depth > 128 {
-        return Err(InferError::policy("json_depth", "JSON nesting depth exceeded"));
+        return Err(InferError::policy(
+            "json_depth",
+            "JSON nesting depth exceeded",
+        ));
     }
     p.pos += 1; // '['
     p.depth += 1;
@@ -512,7 +577,10 @@ fn stream_merges_array(p: &mut JsonParser<'_>) -> StreamMergesResult {
                     Some(false) => {}
                 }
                 if p.depth > 128 {
-                    return Err(InferError::policy("json_depth", "JSON nesting depth exceeded"));
+                    return Err(InferError::policy(
+                        "json_depth",
+                        "JSON nesting depth exceeded",
+                    ));
                 }
                 p.pos += 1;
                 p.depth += 1;
@@ -608,7 +676,12 @@ fn stream_merges_array(p: &mut JsonParser<'_>) -> StreamMergesResult {
                                 }
                             }
                         }
-                        _ => return Err(InferError::policy("json_parse", "expected ',' or ']' in array")),
+                        _ => {
+                            return Err(InferError::policy(
+                                "json_parse",
+                                "expected ',' or ']' in array",
+                            ))
+                        }
                     }
                 }
             }
@@ -629,7 +702,12 @@ fn stream_merges_array(p: &mut JsonParser<'_>) -> StreamMergesResult {
                 p.depth -= 1;
                 return Ok((merges, deferred_err));
             }
-            _ => return Err(InferError::policy("json_parse", "expected ',' or ']' in array")),
+            _ => {
+                return Err(InferError::policy(
+                    "json_parse",
+                    "expected ',' or ']' in array",
+                ))
+            }
         }
     }
 }
@@ -639,9 +717,15 @@ fn parse_tokenizer_json(raw: &str) -> Result<ParsedTokenizerJson> {
     if p.peek() != Some(b'{') {
         let _ = p.parse_value()?;
         if p.peek().is_some() {
-            return Err(InferError::policy("json_trailing", "trailing bytes after JSON value"));
+            return Err(InferError::policy(
+                "json_trailing",
+                "trailing bytes after JSON value",
+            ));
         }
-        return Err(InferError::new("tokenizer_missing_model", "tokenizer.json missing model"));
+        return Err(InferError::new(
+            "tokenizer_missing_model",
+            "tokenizer.json missing model",
+        ));
     }
     p.pos += 1;
     p.depth += 1;
@@ -660,7 +744,10 @@ fn parse_tokenizer_json(raw: &str) -> Result<ParsedTokenizerJson> {
     if p.peek() != Some(b'}') {
         loop {
             if p.peek() != Some(b'"') {
-                return Err(InferError::policy("json_parse", "expected object key string"));
+                return Err(InferError::policy(
+                    "json_parse",
+                    "expected object key string",
+                ));
             }
             let key = p.parse_string()?;
             expect_colon(&mut p)?;
@@ -681,7 +768,10 @@ fn parse_tokenizer_json(raw: &str) -> Result<ParsedTokenizerJson> {
                     if p.peek() != Some(b'}') {
                         loop {
                             if p.peek() != Some(b'"') {
-                                return Err(InferError::policy("json_parse", "expected object key string"));
+                                return Err(InferError::policy(
+                                    "json_parse",
+                                    "expected object key string",
+                                ));
                             }
                             let mkey = p.parse_string()?;
                             expect_colon(&mut p)?;
@@ -732,7 +822,12 @@ fn parse_tokenizer_json(raw: &str) -> Result<ParsedTokenizerJson> {
                                     p.depth -= 1;
                                     break;
                                 }
-                                _ => return Err(InferError::policy("json_parse", "expected ',' or '}' in object")),
+                                _ => {
+                                    return Err(InferError::policy(
+                                        "json_parse",
+                                        "expected ',' or '}' in object",
+                                    ))
+                                }
                             }
                         }
                     } else {
@@ -756,7 +851,12 @@ fn parse_tokenizer_json(raw: &str) -> Result<ParsedTokenizerJson> {
                     p.depth -= 1;
                     break;
                 }
-                _ => return Err(InferError::policy("json_parse", "expected ',' or '}' in object")),
+                _ => {
+                    return Err(InferError::policy(
+                        "json_parse",
+                        "expected ',' or '}' in object",
+                    ))
+                }
             }
         }
     } else {
@@ -764,7 +864,10 @@ fn parse_tokenizer_json(raw: &str) -> Result<ParsedTokenizerJson> {
         p.depth -= 1;
     }
     if p.peek().is_some() {
-        return Err(InferError::policy("json_trailing", "trailing bytes after JSON value"));
+        return Err(InferError::policy(
+            "json_trailing",
+            "trailing bytes after JSON value",
+        ));
     }
     Ok(ParsedTokenizerJson {
         root_fields,
@@ -787,7 +890,10 @@ impl Tokenizer {
             .map_err(|_| InferError::new("tokenizer_utf8", "tokenizer.json not UTF-8"))?;
         let parsed = parse_tokenizer_json(&raw)?;
         if !parsed.has_model {
-            return Err(InferError::new("tokenizer_missing_model", "tokenizer.json missing model"));
+            return Err(InferError::new(
+                "tokenizer_missing_model",
+                "tokenizer.json missing model",
+            ));
         }
         if parsed.non_obj_model {
             return Err(InferError::policy(
@@ -807,7 +913,10 @@ impl Tokenizer {
                 }
             }
             Some(v) => v.as_str().ok_or_else(|| {
-                InferError::policy("unsupported_tokenizer_config", "model.type must be a string")
+                InferError::policy(
+                    "unsupported_tokenizer_config",
+                    "model.type must be a string",
+                )
             })?,
         };
         if !matches!(mtype, "BPE" | "WordLevel") {
@@ -840,11 +949,21 @@ impl Tokenizer {
         let byte_fallback = parse_opt_bool("byte_fallback")?;
 
         if ignore_merges
-            || model_fields.get("continuing_subword_prefix").is_some_and(|v| !matches!(v, JsonValue::Null))
-            || model_fields.get("max_input_chars_per_word").is_some_and(|v| !matches!(v, JsonValue::Null))
-            || model_fields.get("unk_id").is_some_and(|v| !matches!(v, JsonValue::Null))
-            || model_fields.get("end_of_word_suffix").is_some_and(|v| !matches!(v, JsonValue::Null) && v.as_str() != Some(""))
-            || model_fields.get("dropout").is_some_and(|v| !matches!(v, JsonValue::Null))
+            || model_fields
+                .get("continuing_subword_prefix")
+                .is_some_and(|v| !matches!(v, JsonValue::Null))
+            || model_fields
+                .get("max_input_chars_per_word")
+                .is_some_and(|v| !matches!(v, JsonValue::Null))
+            || model_fields
+                .get("unk_id")
+                .is_some_and(|v| !matches!(v, JsonValue::Null))
+            || model_fields
+                .get("end_of_word_suffix")
+                .is_some_and(|v| !matches!(v, JsonValue::Null) && v.as_str() != Some(""))
+            || model_fields
+                .get("dropout")
+                .is_some_and(|v| !matches!(v, JsonValue::Null))
         {
             return Err(InferError::policy(
                 "unsupported_tokenizer_config",
@@ -877,7 +996,10 @@ impl Tokenizer {
             ));
         }
         let vocab = parsed.vocab.ok_or_else(|| {
-            InferError::policy("unsupported_tokenizer_config", "tokenizer.json model.vocab must be an object")
+            InferError::policy(
+                "unsupported_tokenizer_config",
+                "tokenizer.json model.vocab must be an object",
+            )
         })?;
         if let Some(err) = parsed.deferred_vocab_err {
             return Err(err);
@@ -912,8 +1034,14 @@ impl Tokenizer {
                                 format!("unsupported added_token flags on {content:?}"),
                             ));
                         }
-                        let lstrip = item.get("lstrip").and_then(|v| v.as_bool()).unwrap_or(false);
-                        let rstrip = item.get("rstrip").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let lstrip = item
+                            .get("lstrip")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        let rstrip = item
+                            .get("rstrip")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
                         added_tokens.insert(
                             content.to_string(),
                             AddedTokenRule {
@@ -945,7 +1073,12 @@ impl Tokenizer {
         }
 
         let mut added_sorted: Vec<AddedTokenRule> = added_tokens.into_values().collect();
-        added_sorted.sort_by(|a, b| b.content.len().cmp(&a.content.len()).then_with(|| a.content.cmp(&b.content)));
+        added_sorted.sort_by(|a, b| {
+            b.content
+                .len()
+                .cmp(&a.content.len())
+                .then_with(|| a.content.cmp(&b.content))
+        });
 
         let merges = if parsed.non_arr_merges {
             return Err(InferError::policy(
@@ -961,7 +1094,10 @@ impl Tokenizer {
                 joined.clear();
                 joined.push_str(&a);
                 joined.push_str(&b);
-                if !vocab.contains_key(&a) || !vocab.contains_key(&b) || !vocab.contains_key(&joined) {
+                if !vocab.contains_key(&a)
+                    || !vocab.contains_key(&b)
+                    || !vocab.contains_key(&joined)
+                {
                     return Err(InferError::policy(
                         "unsupported_tokenizer_config",
                         format!("BPE merge ({a:?}, {b:?}) not in model.vocab"),
@@ -1205,7 +1341,10 @@ impl Tokenizer {
                     let mut best_rank = usize::MAX;
                     let mut best_idx = None;
                     for i in 0..symbols.len() - 1 {
-                        if let Some(&rank) = self.merges.get(&(symbols[i].clone(), symbols[i + 1].clone())) {
+                        if let Some(&rank) = self
+                            .merges
+                            .get(&(symbols[i].clone(), symbols[i + 1].clone()))
+                        {
                             if rank < best_rank {
                                 best_rank = rank;
                                 best_idx = Some(i);
@@ -1319,7 +1458,11 @@ impl Tokenizer {
                 }
                 seg_start = pos;
             } else {
-                let ch_len = text[pos..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+                let ch_len = text[pos..]
+                    .chars()
+                    .next()
+                    .map(|c| c.len_utf8())
+                    .unwrap_or(1);
                 pos += ch_len;
             }
         }
@@ -1349,8 +1492,7 @@ impl Tokenizer {
                 continue;
             };
             let is_added_special = self.added_special_ids.contains(&id);
-            if is_added_special
-                && !preserve_markers.is_some_and(|ms| ms.contains(&piece.as_str()))
+            if is_added_special && !preserve_markers.is_some_and(|ms| ms.contains(&piece.as_str()))
             {
                 continue;
             }
@@ -1402,7 +1544,11 @@ impl Tokenizer {
                 DecoderStep::Fuse => {
                     pieces = vec![pieces.concat()];
                 }
-                DecoderStep::Strip { content, start, stop } => {
+                DecoderStep::Strip {
+                    content,
+                    start,
+                    stop,
+                } => {
                     if !content.is_empty() {
                         for piece in &mut pieces {
                             let mut s = piece.as_str();

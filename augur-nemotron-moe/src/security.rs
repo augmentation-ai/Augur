@@ -133,7 +133,8 @@ fn check_protected_components(path: &Path) -> Result<()> {
         })
         .collect();
     for (i, comp) in comps.iter().enumerate() {
-        if comp.ends_with("-board") || matches_protected_comp(comp, PROTECTED_PRIMARY)
+        if comp.ends_with("-board")
+            || matches_protected_comp(comp, PROTECTED_PRIMARY)
             || matches_protected_comp(comp, PROTECTED_LEDGER)
         {
             return Err(InferError::policy(
@@ -178,8 +179,7 @@ pub fn resolve_abs_path(path: &Path) -> Result<PathBuf> {
     if path.is_absolute() {
         return Ok(path.to_path_buf());
     }
-    let cwd = std::env::current_dir()
-        .map_err(|e| InferError::io("cwd_failed", e.to_string()))?;
+    let cwd = std::env::current_dir().map_err(|e| InferError::io("cwd_failed", e.to_string()))?;
     if let Some(pwd_os) = std::env::var_os("PWD") {
         let pwd = PathBuf::from(pwd_os);
         if pwd.is_absolute() {

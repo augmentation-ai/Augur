@@ -95,7 +95,11 @@ pub fn compile_kv_static_system_prefix_partitioned(
     if items.is_empty() {
         return (STATIC_KV_SYSTEM_PREFIX.to_string(), Vec::new(), Vec::new());
     }
-    items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+    items.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
     let mut seen = std::collections::BTreeSet::new();
     let mut lines = Vec::new();
     let mut included = Vec::new();
@@ -192,7 +196,9 @@ pub fn format_sovereign_prompt_with_prefix_and_dynamic_cap(
     let mut cascade = run_memory_cascade(&input.user_prompt, &merged_dynamic, cfg);
     let mut pre_covered_keys: Vec<String> = Vec::new();
     let mut pre_covered_factual_query = false;
-    if !included_static.is_empty() && (!cascade.uncovered_keys.is_empty() || cascade.query_targets_factual_key) {
+    if !included_static.is_empty()
+        && (!cascade.uncovered_keys.is_empty() || cascade.query_targets_factual_key)
+    {
         let kv_cov = run_memory_cascade(
             &input.user_prompt,
             &included_static,
@@ -246,7 +252,13 @@ fn format_sovereign_prompt_inner(
     offline_fallback: bool,
 ) -> BuiltPrompt {
     let adapted = cascade.map(|(o, c)| (o, c, &[][..], false));
-    format_sovereign_prompt_inner_with_dyn_cap(input, adapted, custom_prefix, offline_fallback, None)
+    format_sovereign_prompt_inner_with_dyn_cap(
+        input,
+        adapted,
+        custom_prefix,
+        offline_fallback,
+        None,
+    )
 }
 
 fn format_sovereign_prompt_inner_with_dyn_cap(
@@ -286,8 +298,8 @@ fn format_sovereign_prompt_inner_with_dyn_cap(
     } else {
         user_len
     };
-    let avail_ctx = MAX_STARTUP_PROMPT_CHARS
-        .saturating_sub(sys_prefix_len + effective_user_reserve + 16);
+    let avail_ctx =
+        MAX_STARTUP_PROMPT_CHARS.saturating_sub(sys_prefix_len + effective_user_reserve + 16);
     let ctx_budget = dynamic_cap.map(|d| avail_ctx.min(d)).unwrap_or(avail_ctx);
 
     let mut context_sections = Vec::new();
@@ -302,7 +314,11 @@ fn format_sovereign_prompt_inner_with_dyn_cap(
         } else {
             ctx_budget
         };
-        let render_total_cap = if dynamic_cap.is_none() { avail_ctx } else { ctx_budget };
+        let render_total_cap = if dynamic_cap.is_none() {
+            avail_ctx
+        } else {
+            ctx_budget
+        };
         let mut rendered = render_cascade_with_budget_and_pre_covered(
             &input.user_prompt,
             outcome,
@@ -382,7 +398,10 @@ fn format_sovereign_prompt_inner_with_dyn_cap(
             .take(8)
             .map(|c| format!("- {}", clean_item(c)))
             .collect();
-        Some(format!("[FACTORY CONTEXT (READ-ONLY)]\n{}", fc_lines.join("\n")))
+        Some(format!(
+            "[FACTORY CONTEXT (READ-ONLY)]\n{}",
+            fc_lines.join("\n")
+        ))
     } else {
         None
     };
@@ -391,7 +410,8 @@ fn format_sovereign_prompt_inner_with_dyn_cap(
     let plain_secs: Vec<String> = [ep_sec, wf_sec, fc_sec].into_iter().flatten().collect();
     if !plain_secs.is_empty() {
         let sep_for_cascade = if cascade_used > 0 { 2 } else { 0 };
-        let remaining_after_cascade = effective_ctx_limit.saturating_sub(cascade_used + sep_for_cascade);
+        let remaining_after_cascade =
+            effective_ctx_limit.saturating_sub(cascade_used + sep_for_cascade);
         let turns_want = if dynamic_cap.is_some() {
             input
                 .recent_turns
@@ -466,7 +486,8 @@ fn format_sovereign_prompt_inner_with_dyn_cap(
         .enumerate()
         .map(|(i, (_, c))| usize::from(i > 0) + c.chars().count())
         .sum();
-    let user_reserve_for_turns = user_len.min(MAX_STARTUP_PROMPT_CHARS.saturating_sub(used_before_turns));
+    let user_reserve_for_turns =
+        user_len.min(MAX_STARTUP_PROMPT_CHARS.saturating_sub(used_before_turns));
     let mut budget_used = used_before_turns + user_reserve_for_turns + 16;
     let mut turn_wire_used = 0usize;
     let mut kept_turns: Vec<(String, String)> = Vec::new();
@@ -512,7 +533,13 @@ fn format_sovereign_prompt_inner_with_dyn_cap(
 /// Render offline honest fallback reply when external runtime is absent.
 pub fn offline_sovereign_reply(prompt: &str, self_count: usize, ws_count: usize) -> String {
     let (clean_p, count) = redact_secrets(prompt);
-    let preview: String = clean_p.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    let preview: String = clean_p
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(120)
+        .collect();
     let secret_note = if count > 0 { " (scrubbed)" } else { "" };
     format!(
         "Rust monolith active offline (self_episodes={self_count}, workspace_facts_ro={ws_count}{secret_note}): acknowledged '{preview}'."
@@ -532,10 +559,22 @@ pub fn built_prompt_to_json(bp: &BuiltPrompt) -> JsonValue {
         })
         .collect();
     obj.insert("messages".to_string(), JsonValue::Array(msgs));
-    obj.insert("total_chars".to_string(), JsonValue::Int(bp.total_chars as i64));
-    obj.insert("kv_prefix_sha256".to_string(), JsonValue::Str(bp.kv_prefix_sha256.clone()));
-    obj.insert("recalled_limit".to_string(), JsonValue::Int(bp.recalled_limit as i64));
-    obj.insert("offline_fallback".to_string(), JsonValue::Bool(bp.offline_fallback));
+    obj.insert(
+        "total_chars".to_string(),
+        JsonValue::Int(bp.total_chars as i64),
+    );
+    obj.insert(
+        "kv_prefix_sha256".to_string(),
+        JsonValue::Str(bp.kv_prefix_sha256.clone()),
+    );
+    obj.insert(
+        "recalled_limit".to_string(),
+        JsonValue::Int(bp.recalled_limit as i64),
+    );
+    obj.insert(
+        "offline_fallback".to_string(),
+        JsonValue::Bool(bp.offline_fallback),
+    );
     obj.insert(
         "abstention_guard_active".to_string(),
         JsonValue::Bool(has_abstention_guard(bp)),
@@ -608,11 +647,17 @@ const VENDOR_OR_AMNESIA_PHRASES: &[(&str, &str)] = &[
     ("don't have memory", "stateless_amnesia"),
     ("lack persistent memory", "stateless_amnesia"),
     ("no memory between sessions", "stateless_amnesia"),
-    ("cannot remember previous conversations", "stateless_amnesia"),
+    (
+        "cannot remember previous conversations",
+        "stateless_amnesia",
+    ),
     ("can't remember previous conversations", "stateless_amnesia"),
     ("cannot remember past conversations", "stateless_amnesia"),
     ("can't remember past conversations", "stateless_amnesia"),
-    ("do not remember previous conversations", "stateless_amnesia"),
+    (
+        "do not remember previous conversations",
+        "stateless_amnesia",
+    ),
     ("don't remember previous conversations", "stateless_amnesia"),
     ("cannot retain memory", "stateless_amnesia"),
     ("don't retain memory", "stateless_amnesia"),
@@ -660,30 +705,100 @@ const VENDOR_OR_AMNESIA_TOKENS: &[(&str, &str)] = &[
 
 // SHA-256 deny pins keep private names out of public diagnostics.
 const PRIVATE_WORDS: &[(usize, &str)] = &[
-    (9, "9cad66723ea7e3c9af89c0664e03c40fcfee95014fef070c8461751006cb75bd"),
-    (7, "382a803dcc0de9618b141c904dde30f933985956df74ce7fd9886494c7a35a60"),
-    (5, "add43a9c8c736b50c110e712fb54331421e0bd545d55a131996b0378670a4bf6"),
-    (4, "fe07ac540eefe6b314033fa2b6313f55ce535baad7118fb13c1d3ba7dcab71ce"),
-    (7, "b93d1d4b19afbe7d80d0d8fc433d9ca907413336978eac4c3032fcb45c0e019e"),
-    (9, "01e0aedabcc3d3a9c8199f32485899d1c2a6127917660169f03be4a627aff910"),
+    (
+        9,
+        "9cad66723ea7e3c9af89c0664e03c40fcfee95014fef070c8461751006cb75bd",
+    ),
+    (
+        7,
+        "382a803dcc0de9618b141c904dde30f933985956df74ce7fd9886494c7a35a60",
+    ),
+    (
+        5,
+        "add43a9c8c736b50c110e712fb54331421e0bd545d55a131996b0378670a4bf6",
+    ),
+    (
+        4,
+        "fe07ac540eefe6b314033fa2b6313f55ce535baad7118fb13c1d3ba7dcab71ce",
+    ),
+    (
+        7,
+        "b93d1d4b19afbe7d80d0d8fc433d9ca907413336978eac4c3032fcb45c0e019e",
+    ),
+    (
+        9,
+        "01e0aedabcc3d3a9c8199f32485899d1c2a6127917660169f03be4a627aff910",
+    ),
 ];
 // Fingerprints of retired host, path and integration names. The byte sum
 // only reduces SHA work and never authorizes a match on its own.
 fn restricted_phrase(text: &str) -> bool {
     const PINS: &[(usize, u32, &str)] = &[
-        (6, 622, "c857d09db23e6822e3600bc06ad8d58f92ed62bc8efd81c753f77048662cb97d"),
-        (16, 1624, "7a33dc65542f22ad50c81a9375e3a25006c3ae8bb234852e9e4f4a402941daf3"),
-        (8, 758, "f1abae2e912504d8923393d8aab395c1968eaa1e5fdffe3d7c3fad42c0b68bbe"),
-        (6, 519, "3b122b9d4638c4ddb162f8b7c7de993f1ed87faafb21796fcebe2540fe6d8f4d"),
-        (5, 433, "e28ada10e246c3aa4a12b64308d8129ff79b5ba92a12349af0255de07d44470f"),
-        (5, 431, "ac351c7174c8f47a9a9056bd96bcd71cfb980c906daee74ab9bce8308c68b811"),
-        (12, 1161, "b8d288f8c5883ee5fd4213a14fb12de657aadb7c852248baad3dc915500a0e55"),
-        (7, 650, "082c23067d409e6450057266b6edda11548cb88aa69cc79e6bdd59a6a3051fcd"),
-        (25, 2613, "e17d1cf6b4bc9740ccd2e420743465d7e299f4ccae9ce1b539e4b2d02ba1a146"),
-        (25, 2511, "3ab1a89d3fed04701a027a31a8f56f8bc56047ce6c97c8db58b69852b06a7dfb"),
-        (16, 1652, "c9b15680045f192ff9d83468ec8208653f0aad1b7911c1bc66b6bc2659bb34a7"),
-        (20, 2138, "8dfd23bea2db5ab494c6f3ff6889ce7e6e6bfc4602efd99bae80a0fa9cfb7cd8"),
-        (7, 692, "20b78e04bae54dd74dbf7d5465a9dc95e2cec035f8c262a3e7bab39f99ad1013"),
+        (
+            6,
+            622,
+            "c857d09db23e6822e3600bc06ad8d58f92ed62bc8efd81c753f77048662cb97d",
+        ),
+        (
+            16,
+            1624,
+            "7a33dc65542f22ad50c81a9375e3a25006c3ae8bb234852e9e4f4a402941daf3",
+        ),
+        (
+            8,
+            758,
+            "f1abae2e912504d8923393d8aab395c1968eaa1e5fdffe3d7c3fad42c0b68bbe",
+        ),
+        (
+            6,
+            519,
+            "3b122b9d4638c4ddb162f8b7c7de993f1ed87faafb21796fcebe2540fe6d8f4d",
+        ),
+        (
+            5,
+            433,
+            "e28ada10e246c3aa4a12b64308d8129ff79b5ba92a12349af0255de07d44470f",
+        ),
+        (
+            5,
+            431,
+            "ac351c7174c8f47a9a9056bd96bcd71cfb980c906daee74ab9bce8308c68b811",
+        ),
+        (
+            12,
+            1161,
+            "b8d288f8c5883ee5fd4213a14fb12de657aadb7c852248baad3dc915500a0e55",
+        ),
+        (
+            7,
+            650,
+            "082c23067d409e6450057266b6edda11548cb88aa69cc79e6bdd59a6a3051fcd",
+        ),
+        (
+            25,
+            2613,
+            "e17d1cf6b4bc9740ccd2e420743465d7e299f4ccae9ce1b539e4b2d02ba1a146",
+        ),
+        (
+            25,
+            2511,
+            "3ab1a89d3fed04701a027a31a8f56f8bc56047ce6c97c8db58b69852b06a7dfb",
+        ),
+        (
+            16,
+            1652,
+            "c9b15680045f192ff9d83468ec8208653f0aad1b7911c1bc66b6bc2659bb34a7",
+        ),
+        (
+            20,
+            2138,
+            "8dfd23bea2db5ab494c6f3ff6889ce7e6e6bfc4602efd99bae80a0fa9cfb7cd8",
+        ),
+        (
+            7,
+            692,
+            "20b78e04bae54dd74dbf7d5465a9dc95e2cec035f8c262a3e7bab39f99ad1013",
+        ),
     ];
     crate::security::restricted_fragment(text, PINS)
 }
@@ -769,9 +884,11 @@ fn token_has_blocked_marker(tok: &str) -> Option<&'static str> {
         || tok.contains("liquid-matrix")
         || tok.contains("kv_page")
         || tok.contains("kv-page")
-        || tok.split(['_', '-']).any(|part| PRIVATE_WORDS.iter().any(|&(n, pin)| {
-            part.len() == n && crate::security::Sha256::digest_hex(part.as_bytes()) == pin
-        }))
+        || tok.split(['_', '-']).any(|part| {
+            PRIVATE_WORDS.iter().any(|&(n, pin)| {
+                part.len() == n && crate::security::Sha256::digest_hex(part.as_bytes()) == pin
+            })
+        })
     {
         return Some("restricted_crate");
     }
@@ -817,7 +934,9 @@ pub fn detect_output_identity_or_ip_leak(text: &str) -> Option<&'static str> {
             return Some(code);
         }
     }
-    if restricted_phrase(&lower) { return Some("restricted_reference"); }
+    if restricted_phrase(&lower) {
+        return Some("restricted_reference");
+    }
     for (phrase, code) in RESTRICTED_TECH_PHRASES {
         if lower.contains(phrase) {
             return Some(code);
@@ -853,9 +972,8 @@ pub fn sanitize_public_memory_snippet(raw: &str) -> String {
     let mut out_words: Vec<String> = Vec::new();
     for word in collapsed.split_whitespace() {
         let low = word.to_ascii_lowercase();
-        let blocked = restricted_phrase(&low) || RESTRICTED_TECH_PHRASES
-            .iter()
-            .any(|(p, _)| low.contains(p))
+        let blocked = restricted_phrase(&low)
+            || RESTRICTED_TECH_PHRASES.iter().any(|(p, _)| low.contains(p))
             || extract_guard_tokens(&low)
                 .into_iter()
                 .any(|tok| token_has_blocked_marker(tok).is_some());

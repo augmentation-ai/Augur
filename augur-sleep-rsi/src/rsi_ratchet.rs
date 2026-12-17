@@ -7,8 +7,8 @@
 //! atomic active-head promotion, and automatic rollback + permanent RED regressions.
 
 use crate::consolidator::{
-    ACTIVE_HEAD_FILENAME, LoraManifest, LORA_LEDGER_FILENAME, RATCHET_LEDGER_FILENAME,
-    RED_REGRESSION_FILENAME, ShadowEvalOutcome,
+    LoraManifest, ShadowEvalOutcome, ACTIVE_HEAD_FILENAME, LORA_LEDGER_FILENAME,
+    RATCHET_LEDGER_FILENAME, RED_REGRESSION_FILENAME,
 };
 use crate::security::{
     append_jsonl_0600, assert_plane1_bridge_dir, atomic_write_json_0600, check_finite,
@@ -17,7 +17,7 @@ use crate::security::{
     recover_jsonl_incomplete_tail, require_write_allowed, sha256_hex, utc_now_iso,
     with_sovereign_lock, JsonVal,
 };
-use crate::{GENESIS_HASH, Result, SCHEMA_RED_REGRESSION, SCHEMA_SLEEP_RSI, SleepRsiError};
+use crate::{Result, SleepRsiError, GENESIS_HASH, SCHEMA_RED_REGRESSION, SCHEMA_SLEEP_RSI};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,8 +26,8 @@ pub const BRIEF42_MAX_LEXICAL_OVERLAP: f64 = 0.35;
 
 const STOPWORDS: &[&str] = &[
     "a", "an", "and", "are", "as", "at", "be", "by", "did", "do", "does", "for", "from", "how",
-    "in", "into", "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "under",
-    "was", "were", "what", "when", "where", "which", "who", "why", "will", "with",
+    "in", "into", "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "under", "was",
+    "were", "what", "when", "where", "which", "who", "why", "will", "with",
 ];
 
 fn round8(v: f64) -> f64 {
@@ -105,7 +105,11 @@ pub fn run_shuf_control(paired_scores: &[(f64, bool)], seed: u64) -> (f64, f64) 
         return (0.0, 0.0);
     }
     let mut labels: Vec<bool> = paired_scores.iter().map(|&(_, lbl)| lbl).collect();
-    let mut state = if seed == 0 { 0x9e37_79b9_7f4a_7c15 } else { seed };
+    let mut state = if seed == 0 {
+        0x9e37_79b9_7f4a_7c15
+    } else {
+        seed
+    };
     if labels.len() > 1 {
         for i in (1..labels.len()).rev() {
             state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -252,8 +256,8 @@ fn derive_committed_head_fields(
     rows: &[BTreeMap<String, JsonVal>],
 ) -> (String, String, String, usize) {
     if let Some(last) = rows.last() {
-        let active_sha = row_str(last, "active_block_sha256_after")
-            .unwrap_or_else(|| GENESIS_HASH.to_string());
+        let active_sha =
+            row_str(last, "active_block_sha256_after").unwrap_or_else(|| GENESIS_HASH.to_string());
         let decision = row_str(last, "decision").unwrap_or_else(|| "PROMOTED".to_string());
         let parent_sha = if decision == "ROLLED_BACK" {
             row_str(last, "parent_after_sha256")
@@ -262,14 +266,13 @@ fn derive_committed_head_fields(
         } else {
             row_str(last, "parent_block_sha256").unwrap_or_else(|| GENESIS_HASH.to_string())
         };
-        let block_id = row_str(last, "block_id_after")
-            .unwrap_or_else(|| {
-                if active_sha == GENESIS_HASH {
-                    "genesis".to_string()
-                } else {
-                    format!("blk_{}", &active_sha[..12.min(active_sha.len())])
-                }
-            });
+        let block_id = row_str(last, "block_id_after").unwrap_or_else(|| {
+            if active_sha == GENESIS_HASH {
+                "genesis".to_string()
+            } else {
+                format!("blk_{}", &active_sha[..12.min(active_sha.len())])
+            }
+        });
         let cycle = row_usize(last, "cycle").unwrap_or(rows.len());
         (active_sha, parent_sha, block_id, cycle)
     } else {
@@ -312,9 +315,7 @@ fn recover_committed_ratchet_state_locked(dir: &Path) -> Result<Vec<BTreeMap<Str
                 ("schema_version", JsonVal::Str(SCHEMA_SLEEP_RSI.to_string())),
                 (
                     "updated_utc",
-                    JsonVal::Str(
-                        row_str(last, "created_utc").unwrap_or_else(utc_now_iso),
-                    ),
+                    JsonVal::Str(row_str(last, "created_utc").unwrap_or_else(utc_now_iso)),
                 ),
             ];
             if row_str(last, "decision").as_deref() == Some("ROLLED_BACK") {
@@ -371,7 +372,10 @@ impl RsiBenchmarkRatchet {
         let clean_dir = assert_plane1_bridge_dir(state_dir)?;
         let ns = check_safe_ns(namespace, "namespace")?;
         if namespace_cap == 0 {
-            return Err(SleepRsiError::validation("invalid_cap", "namespace_cap must be >= 1"));
+            return Err(SleepRsiError::validation(
+                "invalid_cap",
+                "namespace_cap must be >= 1",
+            ));
         }
         let margin = check_finite_nonneg(min_sham_margin, "min_sham_margin")?;
         Ok(Self {
@@ -413,7 +417,8 @@ impl RsiBenchmarkRatchet {
         }
 
         let sham_d = check_finite(sham_delta, "sham_delta")?;
-        let base_coh = check_finite_nonneg(baseline_coherence_bounded, "baseline_coherence_bounded")?;
+        let base_coh =
+            check_finite_nonneg(baseline_coherence_bounded, "baseline_coherence_bounded")?;
 
         let mut failures: Vec<String> = Vec::new();
         if let Err(reason) = candidate_manifest.verify_integrity(&self.signer_seed) {
@@ -435,15 +440,16 @@ impl RsiBenchmarkRatchet {
             }
         }
 
-        let (committed_rows, staged_verified) = with_sovereign_lock(&self.state_dir, true, |dir| {
-            let head_path = dir.join(ACTIVE_HEAD_FILENAME);
-            if fs::symlink_metadata(&head_path).is_ok() {
-                let _ = read_json_0600_strict(&head_path)?;
-            }
-            let (rows, _) = read_committed_jsonl_0600(&dir.join(RATCHET_LEDGER_FILENAME))?;
-            let staged = is_candidate_staged_and_verified(dir, candidate_manifest)?;
-            Ok((rows, staged))
-        })?;
+        let (committed_rows, staged_verified) =
+            with_sovereign_lock(&self.state_dir, true, |dir| {
+                let head_path = dir.join(ACTIVE_HEAD_FILENAME);
+                if fs::symlink_metadata(&head_path).is_ok() {
+                    let _ = read_json_0600_strict(&head_path)?;
+                }
+                let (rows, _) = read_committed_jsonl_0600(&dir.join(RATCHET_LEDGER_FILENAME))?;
+                let staged = is_candidate_staged_and_verified(dir, candidate_manifest)?;
+                Ok((rows, staged))
+            })?;
         let ledger_count = committed_rows.len();
         if !staged_verified {
             failures.push("shadow:unstaged_candidate".to_string());
@@ -453,7 +459,11 @@ impl RsiBenchmarkRatchet {
             derive_committed_head_fields(&committed_rows);
 
         if candidate_manifest.parent_block_sha256 != expected_parent {
-            let cp = candidate_manifest.parent_block_sha256.chars().take(12).collect::<String>();
+            let cp = candidate_manifest
+                .parent_block_sha256
+                .chars()
+                .take(12)
+                .collect::<String>();
             let ep = expected_parent.chars().take(12).collect::<String>();
             failures.push(format!("lineage_parent_mismatch:{cp}!={ep}"));
         }
@@ -497,19 +507,28 @@ impl RsiBenchmarkRatchet {
             category_deltas.insert(cat.clone(), delta);
             if delta < 0.0 {
                 failures.push(format!("category_regression:{cat}:{delta}"));
-                regressed_categories.push((cat.clone(), round8(b_score), round8(c_score), round8(-delta)));
+                regressed_categories.push((
+                    cat.clone(),
+                    round8(b_score),
+                    round8(c_score),
+                    round8(-delta),
+                ));
             } else if delta > 0.0 {
                 improved_count += 1;
             }
         }
 
-        let mean_delta = round8(category_deltas.values().sum::<f64>() / (category_deltas.len() as f64));
+        let mean_delta =
+            round8(category_deltas.values().sum::<f64>() / (category_deltas.len() as f64));
         if !allow_equal_tie && improved_count == 0 {
             failures.push("no_category_improved".to_string());
         }
         let sham_margin = round8(mean_delta - sham_d);
         if sham_margin < self.min_sham_margin {
-            failures.push(format!("matched_sham_margin:{sham_margin}<{}", self.min_sham_margin));
+            failures.push(format!(
+                "matched_sham_margin:{sham_margin}<{}",
+                self.min_sham_margin
+            ));
         }
 
         if candidate_manifest.coherence_bounded < base_coh {
@@ -621,20 +640,34 @@ impl RsiBenchmarkRatchet {
                     for row in &red_rows {
                         let rjson = json_obj(vec![
                             ("baseline_score", JsonVal::Num(row.baseline_score)),
-                            ("candidate_block_sha256", JsonVal::Str(row.candidate_block_sha256.clone())),
+                            (
+                                "candidate_block_sha256",
+                                JsonVal::Str(row.candidate_block_sha256.clone()),
+                            ),
                             ("candidate_score", JsonVal::Num(row.candidate_score)),
                             ("category", JsonVal::Str(row.category.clone())),
                             ("created_utc", JsonVal::Str(now_str.clone())),
                             ("drop", JsonVal::Num(row.drop)),
                             ("namespace", JsonVal::Str(row.namespace.clone())),
-                            ("parent_block_sha256", JsonVal::Str(row.parent_block_sha256.clone())),
+                            (
+                                "parent_block_sha256",
+                                JsonVal::Str(row.parent_block_sha256.clone()),
+                            ),
                             ("permanent_additive", JsonVal::Bool(true)),
                             (
                                 "reasons",
-                                JsonVal::Arr(row.reasons.iter().map(|s| JsonVal::Str(s.clone())).collect()),
+                                JsonVal::Arr(
+                                    row.reasons
+                                        .iter()
+                                        .map(|s| JsonVal::Str(s.clone()))
+                                        .collect(),
+                                ),
                             ),
                             ("regression_id", JsonVal::Str(row.regression_id.clone())),
-                            ("schema_version", JsonVal::Str(SCHEMA_RED_REGRESSION.to_string())),
+                            (
+                                "schema_version",
+                                JsonVal::Str(SCHEMA_RED_REGRESSION.to_string()),
+                            ),
                         ]);
                         append_jsonl_0600(&dir.join(RED_REGRESSION_FILENAME), &rjson)?;
                     }
@@ -656,12 +689,21 @@ impl RsiBenchmarkRatchet {
                     cat_map.insert(k.clone(), JsonVal::Num(v));
                 }
                 let ledger_json = json_obj(vec![
-                    ("active_block_sha256_after", JsonVal::Str(active_after.clone())),
+                    (
+                        "active_block_sha256_after",
+                        JsonVal::Str(active_after.clone()),
+                    ),
                     ("block_id_after", JsonVal::Str(block_id_after.clone())),
                     ("brief42_passed", JsonVal::Bool(b42.passed)),
-                    ("candidate_block_sha256", JsonVal::Str(candidate_manifest.block_sha256.clone())),
+                    (
+                        "candidate_block_sha256",
+                        JsonVal::Str(candidate_manifest.block_sha256.clone()),
+                    ),
                     ("category_deltas", JsonVal::Obj(cat_map)),
-                    ("coherence_bounded", JsonVal::Num(candidate_manifest.coherence_bounded)),
+                    (
+                        "coherence_bounded",
+                        JsonVal::Num(candidate_manifest.coherence_bounded),
+                    ),
                     ("created_utc", JsonVal::Str(now_str.clone())),
                     ("cycle", JsonVal::Int(next_cycle as i64)),
                     (
@@ -681,10 +723,16 @@ impl RsiBenchmarkRatchet {
                     ),
                     ("mean_delta", JsonVal::Num(mean_delta)),
                     ("namespace", JsonVal::Str(self.namespace.clone())),
-                    ("parent_after_sha256", JsonVal::Str(parent_after_sha.clone())),
+                    (
+                        "parent_after_sha256",
+                        JsonVal::Str(parent_after_sha.clone()),
+                    ),
                     ("parent_block_sha256", JsonVal::Str(expected_parent.clone())),
                     ("passed", JsonVal::Bool(passed)),
-                    ("red_regressions_appended", JsonVal::Int(red_rows.len() as i64)),
+                    (
+                        "red_regressions_appended",
+                        JsonVal::Int(red_rows.len() as i64),
+                    ),
                     ("schema_version", JsonVal::Str(SCHEMA_SLEEP_RSI.to_string())),
                     ("sham_delta", JsonVal::Num(sham_d)),
                     ("sham_margin", JsonVal::Num(sham_margin)),
@@ -695,8 +743,14 @@ impl RsiBenchmarkRatchet {
 
                 if passed {
                     let head_json = json_obj(vec![
-                        ("block_id", JsonVal::Str(candidate_manifest.block_id.clone())),
-                        ("block_sha256", JsonVal::Str(candidate_manifest.block_sha256.clone())),
+                        (
+                            "block_id",
+                            JsonVal::Str(candidate_manifest.block_id.clone()),
+                        ),
+                        (
+                            "block_sha256",
+                            JsonVal::Str(candidate_manifest.block_sha256.clone()),
+                        ),
                         ("cycle", JsonVal::Int(next_cycle as i64)),
                         ("parent_block_sha256", JsonVal::Str(expected_parent.clone())),
                         ("schema_version", JsonVal::Str(SCHEMA_SLEEP_RSI.to_string())),

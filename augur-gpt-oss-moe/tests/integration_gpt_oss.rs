@@ -155,7 +155,9 @@ fn build_synthetic_gpt_oss_bundle_opts(
             pack.extend_from_slice(EXPERT_PACK_MAGIC);
             let s_base = 5000 + (l as u64) * 1000 + (e as u64) * 20;
             for r in 0..inter {
-                pack.extend_from_slice(&encode_mxfp4_row(&det_vec(s_base + r as u64, h, 0.5)).unwrap());
+                pack.extend_from_slice(
+                    &encode_mxfp4_row(&det_vec(s_base + r as u64, h, 0.5)).unwrap(),
+                );
             }
             for r in 0..inter {
                 pack.extend_from_slice(
@@ -242,10 +244,16 @@ fn test_30579_origin_and_manifest_strictness() {
         65
     );
 
-    let route_bad = [concat!("ver", "tex"), concat!("hea", "bsy"), concat!("llm", "api")];
+    let route_bad = [
+        concat!("ver", "tex"),
+        concat!("hea", "bsy"),
+        concat!("llm", "api"),
+    ];
     for r in route_bad {
         assert_eq!(
-            validate_model_origin_and_routes("route", r).unwrap_err().exit_code,
+            validate_model_origin_and_routes("route", r)
+                .unwrap_err()
+                .exit_code,
             65
         );
     }
@@ -313,18 +321,31 @@ fn test_mxfp4_quant_and_simd_width_2880_parity() {
 
         let scalar_dot = dot_mxfp4_row_scalar(&packed, &x).unwrap();
         let auto_dot = dot_mxfp4_row(&packed, &x).unwrap();
-        assert!((ref_f32 - scalar_dot).abs() <= 1e-5, "width {width} scalar diff");
-        assert!((ref_f32 - auto_dot).abs() <= 1e-5, "width {width} auto diff");
+        assert!(
+            (ref_f32 - scalar_dot).abs() <= 1e-5,
+            "width {width} scalar diff"
+        );
+        assert!(
+            (ref_f32 - auto_dot).abs() <= 1e-5,
+            "width {width} auto diff"
+        );
 
         #[cfg(target_arch = "x86_64")]
         {
-            if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
-                let d_avx2 = unsafe { augur_gpt_oss_moe::simd::dot_mxfp4_row_avx2(&packed, &x).unwrap() };
+            if std::arch::is_x86_feature_detected!("avx2")
+                && std::arch::is_x86_feature_detected!("fma")
+            {
+                let d_avx2 =
+                    unsafe { augur_gpt_oss_moe::simd::dot_mxfp4_row_avx2(&packed, &x).unwrap() };
                 assert!((ref_f32 - d_avx2).abs() <= 1e-5, "width {width} avx2 diff");
             }
             if std::arch::is_x86_feature_detected!("avx512f") {
-                let d_avx512 = unsafe { augur_gpt_oss_moe::simd::dot_mxfp4_row_avx512f(&packed, &x).unwrap() };
-                assert!((ref_f32 - d_avx512).abs() <= 1e-5, "width {width} avx512 diff");
+                let d_avx512 =
+                    unsafe { augur_gpt_oss_moe::simd::dot_mxfp4_row_avx512f(&packed, &x).unwrap() };
+                assert!(
+                    (ref_f32 - d_avx512).abs() <= 1e-5,
+                    "width {width} avx512 diff"
+                );
             }
         }
     }
@@ -347,7 +368,12 @@ fn test_mxfp4_quant_and_simd_width_2880_parity() {
 
     let mut bad_pack = encode_mxfp4_row(&det_vec(1, 32, 1.0)).unwrap();
     bad_pack[0] = 0xFF;
-    assert_eq!(validate_mxfp4_matrix(&bad_pack, 1, 32).unwrap_err().exit_code, 65);
+    assert_eq!(
+        validate_mxfp4_matrix(&bad_pack, 1, 32)
+            .unwrap_err()
+            .exit_code,
+        65
+    );
 
     let xf = det_vec(301, 40, 1.0);
     let f16_bits: Vec<u16> = vec![0x3C00; 40]; // 1.0 in f16
@@ -390,7 +416,10 @@ fn test_synthetic_gpt_oss_reference_parity_threads_and_streaming() {
         max_diff = max_diff.max((a - r).abs());
     }
     assert!(max_diff <= 1e-5, "max abs diff {max_diff} exceeded 1e-5");
-    assert_eq!(argmax_f32(&logits_t1).unwrap(), argmax_f32(&ref_logits).unwrap());
+    assert_eq!(
+        argmax_f32(&logits_t1).unwrap(),
+        argmax_f32(&ref_logits).unwrap()
+    );
 
     let bits1: Vec<u32> = logits_t1.iter().map(|v| v.to_bits()).collect();
     let bits4: Vec<u32> = logits_t4.iter().map(|v| v.to_bits()).collect();
@@ -409,7 +438,10 @@ fn test_synthetic_gpt_oss_reference_parity_threads_and_streaming() {
     assert_eq!(gen1.prompt_tokens, input_cnt);
     assert_eq!(gen1.token_ids, gen4.token_ids);
     assert_eq!(gen1.text, gen4.text);
-    assert!(matches!(gen1.finish_reason, FinishReason::Length | FinishReason::Stop));
+    assert!(matches!(
+        gen1.finish_reason,
+        FinishReason::Length | FinishReason::Stop
+    ));
 
     // Tiny positive temperatures (1e-38, 1e-39) must never overflow softmax prior to centering.
     for tiny_t in [1.0e-30f32, 1.0e-38f32, 1.0e-39f32] {
@@ -429,13 +461,26 @@ fn test_tamper_full_eviction_and_symlink_fail_closed() {
     let sym_dir = fresh_temp_dir("sym");
     let sym_path = sym_dir.join("bundle_link");
     symlink(&dir, &sym_path).unwrap();
-    assert_eq!(GptOssEngine::open_bundle(&sym_path).err().unwrap().exit_code, 65);
+    assert_eq!(
+        GptOssEngine::open_bundle(&sym_path)
+            .err()
+            .unwrap()
+            .exit_code,
+        65
+    );
     let _ = fs::remove_dir_all(&sym_dir);
 
     let hl_dir = fresh_temp_dir("hardlink");
     build_synthetic_gpt_oss_bundle(&hl_dir, "openai/gpt-oss-20b");
-    fs::hard_link(hl_dir.join("shard_manifest.json"), hl_dir.join("manifest_alias.json")).unwrap();
-    assert_eq!(GptOssEngine::open_bundle(&hl_dir).err().unwrap().exit_code, 65);
+    fs::hard_link(
+        hl_dir.join("shard_manifest.json"),
+        hl_dir.join("manifest_alias.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        GptOssEngine::open_bundle(&hl_dir).err().unwrap().exit_code,
+        65
+    );
     let _ = fs::remove_dir_all(&hl_dir);
 
     let eng = GptOssEngine::open_bundle(&dir).unwrap();
@@ -462,14 +507,27 @@ fn test_tamper_full_eviction_and_symlink_fail_closed() {
 
 #[test]
 fn test_private_http_bind_and_hardened_daemon_http_and_unix_socket() {
-    assert!(validate_http_bind_addr(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).is_ok());
-    assert!(validate_http_bind_addr(format!("[{}]:0", std::net::Ipv6Addr::from(0x1u128)).as_str()).is_ok());
-    assert!(validate_http_bind_addr(format!("{}:8080", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()).is_ok());
+    assert!(validate_http_bind_addr(
+        format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()
+    )
+    .is_ok());
+    assert!(
+        validate_http_bind_addr(format!("[{}]:0", std::net::Ipv6Addr::from(0x1u128)).as_str())
+            .is_ok()
+    );
+    assert!(validate_http_bind_addr(
+        format!("{}:8080", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()
+    )
+    .is_ok());
 
     for bad in [
         format!("{}:8080", std::net::Ipv4Addr::new(0, 0, 0, 0)).as_str(),
         "[::]:8080",
-        format!("[{}]:8080", std::net::Ipv4Addr::new(127, 0, 0, 1).to_ipv6_mapped()).as_str(),
+        format!(
+            "[{}]:8080",
+            std::net::Ipv4Addr::new(127, 0, 0, 1).to_ipv6_mapped()
+        )
+        .as_str(),
         format!("{}:8080", std::net::Ipv4Addr::new(192, 168, 1, 50)).as_str(),
         format!("{}:8080", std::net::Ipv4Addr::new(10, 0, 0, 5)).as_str(),
         format!("{}:8080", ["local", "host"].concat()).as_str(),
@@ -481,7 +539,13 @@ fn test_private_http_bind_and_hardened_daemon_http_and_unix_socket() {
     if is_readonly_gated() {
         let p = &std::env::temp_dir().join("ro_gate_sock_test.sock");
         assert_eq!(bind_unix_listener_0600(p).err().unwrap().exit_code, 64);
-        assert_eq!(bind_http_listener(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).err().unwrap().exit_code, 64);
+        assert_eq!(
+            bind_http_listener(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str())
+                .err()
+                .unwrap()
+                .exit_code,
+            64
+        );
         let wp = &std::env::temp_dir().join("ro_gate_write_test.json");
         assert_eq!(atomic_write_nofollow(wp, b"x").err().unwrap().exit_code, 64);
         return;
@@ -492,12 +556,14 @@ fn test_private_http_bind_and_hardened_daemon_http_and_unix_socket() {
     let eng = GptOssEngine::open_bundle(&dir).unwrap();
     let tok = Tokenizer::from_json_path(&dir.join("tokenizer.json")).unwrap();
 
-    let probe = TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+    let probe =
+        TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
     let port = probe.local_addr().unwrap().port();
     drop(probe);
     let http_addr = format!("{LOOPBACK_V4}:{port}");
     let sockets = socket_dir::SocketDir::new();
-    let sock_path = sockets.0.join(format!("ag_oss_{}_{}.sock",
+    let sock_path = sockets.0.join(format!(
+        "ag_oss_{}_{}.sock",
         std::process::id(),
         TMP_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
@@ -531,7 +597,11 @@ fn test_private_http_bind_and_hardened_daemon_http_and_unix_socket() {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
 
-        let sock_mode = fs::symlink_metadata(&sock_path).unwrap().permissions().mode() & 0o777;
+        let sock_mode = fs::symlink_metadata(&sock_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
         assert_eq!(sock_mode, 0o600);
 
         let mut c1 = TcpStream::connect(&http_addr).unwrap();
@@ -579,7 +649,13 @@ fn test_private_http_bind_and_hardened_daemon_http_and_unix_socket() {
             let b = rs.split("\r\n\r\n").nth(1).unwrap().to_string();
             let v = augur_gpt_oss_moe::security::strict_json_parse(&b).unwrap();
             let content = v.get("choices").unwrap().as_arr().unwrap()[0]
-                .get("message").unwrap().get("content").unwrap().as_str().unwrap().to_string();
+                .get("message")
+                .unwrap()
+                .get("content")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string();
             if greedy_body.is_empty() {
                 greedy_body = content;
             } else {
@@ -639,7 +715,11 @@ fn test_private_http_bind_and_hardened_daemon_http_and_unix_socket() {
 
         // Unix socket: reject disallowed model & > 1 MiB line (NEVER executing prefix), then multi-turn health+infer+shutdown.
         let mut u_bad = UnixStream::connect(&sock_path).unwrap();
-        writeln!(u_bad, r#"{{"op":"infer","model":"deepseek-ai/DeepSeek-R1","prompt":"hello","max_tokens":0}}"#).unwrap();
+        writeln!(
+            u_bad,
+            r#"{{"op":"infer","model":"deepseek-ai/DeepSeek-R1","prompt":"hello","max_tokens":0}}"#
+        )
+        .unwrap();
         let mut br_bad = BufReader::new(u_bad);
         let mut l_bad = String::new();
         br_bad.read_line(&mut l_bad).unwrap();
@@ -661,7 +741,11 @@ fn test_private_http_bind_and_hardened_daemon_http_and_unix_socket() {
         ubr.read_line(&mut lh).unwrap();
         assert!(lh.contains("\"ok\":true"));
 
-        writeln!(uw, r#"{{"op":"infer","model":"openai/gpt-oss-20b","prompt":"hello","max_tokens":3}}"#).unwrap();
+        writeln!(
+            uw,
+            r#"{{"op":"infer","model":"openai/gpt-oss-20b","prompt":"hello","max_tokens":3}}"#
+        )
+        .unwrap();
         let mut li = String::new();
         ubr.read_line(&mut li).unwrap();
         assert!(li.contains("\"ok\":true"));
@@ -786,7 +870,10 @@ fn test_rodata_hygiene_hashed_30579_markers_and_private_bind_parity() {
     assert!(!miss_err.message.contains("30579"));
 
     // Private bind errors must never disclose internal bridge IP string
-    let bad_err = validate_http_bind_addr(format!("{}:8080", std::net::Ipv4Addr::new(192, 168, 1, 50)).as_str()).unwrap_err();
+    let bad_err = validate_http_bind_addr(
+        format!("{}:8080", std::net::Ipv4Addr::new(192, 168, 1, 50)).as_str(),
+    )
+    .unwrap_err();
     assert_eq!(bad_err.exit_code, 65);
     assert!(!bad_err.message.contains("172.18"));
     let parse_err = validate_http_bind_addr("not-an-ip").unwrap_err();
@@ -875,12 +962,42 @@ fn test_pack_model_streaming_shards_origin_tamper_and_delete() {
         ("model.embed_tokens.weight", "F32", &[16, 32], &embed),
         ("model.norm.weight", "F32", &[32], &norm0),
         ("lm_head.weight", "F32", &[16, 32], &embed),
-        ("model.layers.0.input_layernorm.weight", "F32", &[32], &norm0),
-        ("model.layers.0.post_attention_layernorm.weight", "F32", &[32], &norm0),
-        ("model.layers.0.self_attn.q_proj.weight", "F32", &[32, 32], &q_proj),
-        ("model.layers.0.self_attn.k_proj.weight", "F32", &[32, 32], &k_proj),
-        ("model.layers.0.self_attn.v_proj.weight", "F32", &[32, 32], &v_proj),
-        ("model.layers.0.self_attn.o_proj.weight", "F32", &[32, 32], &o_proj),
+        (
+            "model.layers.0.input_layernorm.weight",
+            "F32",
+            &[32],
+            &norm0,
+        ),
+        (
+            "model.layers.0.post_attention_layernorm.weight",
+            "F32",
+            &[32],
+            &norm0,
+        ),
+        (
+            "model.layers.0.self_attn.q_proj.weight",
+            "F32",
+            &[32, 32],
+            &q_proj,
+        ),
+        (
+            "model.layers.0.self_attn.k_proj.weight",
+            "F32",
+            &[32, 32],
+            &k_proj,
+        ),
+        (
+            "model.layers.0.self_attn.v_proj.weight",
+            "F32",
+            &[32, 32],
+            &v_proj,
+        ),
+        (
+            "model.layers.0.self_attn.o_proj.weight",
+            "F32",
+            &[32, 32],
+            &o_proj,
+        ),
         ("model.layers.0.mlp.router.weight", "F32", &[2, 32], &router),
     ]);
 
@@ -891,12 +1008,42 @@ fn test_pack_model_streaming_shards_origin_tamper_and_delete() {
     let up1 = f32_to_le_bytes(&det_vec(11, 32 * 32, 0.1));
     let down1 = f32_to_le_bytes(&det_vec(12, 32 * 32, 0.1));
     let shard2 = build_safetensors_bytes(&[
-        ("model.layers.0.mlp.experts.0.gate_proj.weight", "F32", &[32, 32], &gate0),
-        ("model.layers.0.mlp.experts.0.up_proj.weight", "F32", &[32, 32], &up0),
-        ("model.layers.0.mlp.experts.0.down_proj.weight", "F32", &[32, 32], &down0),
-        ("model.layers.0.mlp.experts.1.gate_proj.weight", "F32", &[32, 32], &gate1),
-        ("model.layers.0.mlp.experts.1.up_proj.weight", "F32", &[32, 32], &up1),
-        ("model.layers.0.mlp.experts.1.down_proj.weight", "F32", &[32, 32], &down1),
+        (
+            "model.layers.0.mlp.experts.0.gate_proj.weight",
+            "F32",
+            &[32, 32],
+            &gate0,
+        ),
+        (
+            "model.layers.0.mlp.experts.0.up_proj.weight",
+            "F32",
+            &[32, 32],
+            &up0,
+        ),
+        (
+            "model.layers.0.mlp.experts.0.down_proj.weight",
+            "F32",
+            &[32, 32],
+            &down0,
+        ),
+        (
+            "model.layers.0.mlp.experts.1.gate_proj.weight",
+            "F32",
+            &[32, 32],
+            &gate1,
+        ),
+        (
+            "model.layers.0.mlp.experts.1.up_proj.weight",
+            "F32",
+            &[32, 32],
+            &up1,
+        ),
+        (
+            "model.layers.0.mlp.experts.1.down_proj.weight",
+            "F32",
+            &[32, 32],
+            &down1,
+        ),
     ]);
 
     let s1_path = model_dir.join("model-00001-of-00002.safetensors");
@@ -907,7 +1054,9 @@ fn test_pack_model_streaming_shards_origin_tamper_and_delete() {
     // 1. Non-destructive pack-hf via CLI (with AUGUR_READ_ONLY=0 for temp out_dir write)
     if augur_gpt_oss_moe::security::is_readonly_gated() {
         assert_eq!(
-            pack_hf_dir(&model_dir, &out_dir, false).unwrap_err().exit_code,
+            pack_hf_dir(&model_dir, &out_dir, false)
+                .unwrap_err()
+                .exit_code,
             64
         );
     }
@@ -1059,12 +1208,15 @@ fn test_http_sse_streaming_and_client_disconnect_abort() {
     let tmp = fresh_temp_dir("sse_stream");
     let _cfg = build_synthetic_gpt_oss_bundle(&tmp, "openai/gpt-oss-20b");
 
-    let probe = TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+    let probe =
+        TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
     let port = probe.local_addr().unwrap().port();
     drop(probe);
     let bind_addr = format!("{LOOPBACK_V4}:{port}");
     let sockets = socket_dir::SocketDir::new();
-    let sock_path = sockets.0.join(format!("aug_gptoss_sse_{}.sock", std::process::id()));
+    let sock_path = sockets
+        .0
+        .join(format!("aug_gptoss_sse_{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&sock_path);
 
     let bin = env!("CARGO_BIN_EXE_augur-gpt-oss-moe");
@@ -1101,7 +1253,10 @@ fn test_http_sse_streaming_and_client_disconnect_abort() {
     c1.write_all(req.as_bytes()).unwrap();
     let mut resp = String::new();
     c1.read_to_string(&mut resp).unwrap();
-    assert!(resp.contains("Content-Type: text/event-stream"), "resp={resp}");
+    assert!(
+        resp.contains("Content-Type: text/event-stream"),
+        "resp={resp}"
+    );
     assert!(resp.contains("chat.completion.chunk"), "resp={resp}");
     assert!(resp.contains("data: [DONE]"), "resp={resp}");
 
@@ -1272,16 +1427,56 @@ fn test_pack_model_stacked_experts_and_tokenizer() {
     let n_blocks_i = inter / 32;
 
     let shard1_entries: Vec<(&str, &str, Vec<usize>, Vec<u8>)> = vec![
-        ("model.embed_tokens.weight", "F32", vec![v, h], vec![0u8; v * h * 4]),
+        (
+            "model.embed_tokens.weight",
+            "F32",
+            vec![v, h],
+            vec![0u8; v * h * 4],
+        ),
         ("model.norm.weight", "F32", vec![h], vec![0u8; h * 4]),
         ("lm_head.weight", "F32", vec![v, h], vec![0u8; v * h * 4]),
-        ("model.layers.0.input_layernorm.weight", "F32", vec![h], vec![0u8; h * 4]),
-        ("model.layers.0.post_attention_layernorm.weight", "F32", vec![h], vec![0u8; h * 4]),
-        ("model.layers.0.self_attn.q_proj.weight", "F32", vec![q_dim, h], vec![0u8; q_dim * h * 4]),
-        ("model.layers.0.self_attn.k_proj.weight", "F32", vec![kv_dim, h], vec![0u8; kv_dim * h * 4]),
-        ("model.layers.0.self_attn.v_proj.weight", "F32", vec![kv_dim, h], vec![0u8; kv_dim * h * 4]),
-        ("model.layers.0.self_attn.o_proj.weight", "F32", vec![h, q_dim], vec![0u8; h * q_dim * 4]),
-        ("model.layers.0.self_attn.sinks", "F32", vec![4], vec![0u8; 4 * 4]),
+        (
+            "model.layers.0.input_layernorm.weight",
+            "F32",
+            vec![h],
+            vec![0u8; h * 4],
+        ),
+        (
+            "model.layers.0.post_attention_layernorm.weight",
+            "F32",
+            vec![h],
+            vec![0u8; h * 4],
+        ),
+        (
+            "model.layers.0.self_attn.q_proj.weight",
+            "F32",
+            vec![q_dim, h],
+            vec![0u8; q_dim * h * 4],
+        ),
+        (
+            "model.layers.0.self_attn.k_proj.weight",
+            "F32",
+            vec![kv_dim, h],
+            vec![0u8; kv_dim * h * 4],
+        ),
+        (
+            "model.layers.0.self_attn.v_proj.weight",
+            "F32",
+            vec![kv_dim, h],
+            vec![0u8; kv_dim * h * 4],
+        ),
+        (
+            "model.layers.0.self_attn.o_proj.weight",
+            "F32",
+            vec![h, q_dim],
+            vec![0u8; h * q_dim * 4],
+        ),
+        (
+            "model.layers.0.self_attn.sinks",
+            "F32",
+            vec![4],
+            vec![0u8; 4 * 4],
+        ),
         (
             "model.layers.0.mlp.experts.gate_up_proj_blocks",
             "U8",
@@ -1296,8 +1491,18 @@ fn test_pack_model_stacked_experts_and_tokenizer() {
         ),
     ];
     let shard2_entries: Vec<(&str, &str, Vec<usize>, Vec<u8>)> = vec![
-        ("model.layers.0.mlp.router.weight", "F32", vec![e_cnt, h], vec![0u8; e_cnt * h * 4]),
-        ("model.layers.0.mlp.router.bias", "F32", vec![e_cnt], vec![0u8; e_cnt * 4]),
+        (
+            "model.layers.0.mlp.router.weight",
+            "F32",
+            vec![e_cnt, h],
+            vec![0u8; e_cnt * h * 4],
+        ),
+        (
+            "model.layers.0.mlp.router.bias",
+            "F32",
+            vec![e_cnt],
+            vec![0u8; e_cnt * 4],
+        ),
         (
             "model.layers.0.mlp.experts.gate_up_proj_scales",
             "U8",
@@ -1438,7 +1643,9 @@ fn test_prepared_avx512f_mxfp4_and_o1_kv_decode_parity() {
         let mut bad_row = mat[..row_b].to_vec();
         bad_row[0] = 0xFF;
         assert_eq!(
-            dot_mxfp4_row_prepared(&bad_row, &prep).unwrap_err().exit_code,
+            dot_mxfp4_row_prepared(&bad_row, &prep)
+                .unwrap_err()
+                .exit_code,
             65
         );
     }
@@ -1466,17 +1673,32 @@ fn test_prepared_avx512f_mxfp4_and_o1_kv_decode_parity() {
             let s = dot_mxfp4_row_scalar(&row, &xc).unwrap();
             let p = dot_mxfp4_row_prepared(&row, &prep_c).unwrap();
             let d = dot_mxfp4_row(&row, &xc).unwrap();
-            assert!((s - p).abs() <= 1e-5, "cancellation reverse={reverse} cols={cols}: s={s} p={p}");
-            assert!((s - d).abs() <= 1e-5, "direct cancellation reverse={reverse} cols={cols}: s={s} d={d}");
+            assert!(
+                (s - p).abs() <= 1e-5,
+                "cancellation reverse={reverse} cols={cols}: s={s} p={p}"
+            );
+            assert!(
+                (s - d).abs() <= 1e-5,
+                "direct cancellation reverse={reverse} cols={cols}: s={s} d={d}"
+            );
             #[cfg(target_arch = "x86_64")]
             {
                 if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
-                    let a2 = unsafe { augur_gpt_oss_moe::simd::dot_mxfp4_row_avx2(&row, &xc).unwrap() };
-                    assert!((s - a2).abs() <= 1e-5, "avx2 cancellation reverse={reverse} cols={cols}: s={s} a2={a2}");
+                    let a2 =
+                        unsafe { augur_gpt_oss_moe::simd::dot_mxfp4_row_avx2(&row, &xc).unwrap() };
+                    assert!(
+                        (s - a2).abs() <= 1e-5,
+                        "avx2 cancellation reverse={reverse} cols={cols}: s={s} a2={a2}"
+                    );
                 }
                 if is_x86_feature_detected!("avx512f") {
-                    let a5 = unsafe { augur_gpt_oss_moe::simd::dot_mxfp4_row_avx512f(&row, &xc).unwrap() };
-                    assert!((s - a5).abs() <= 1e-5, "avx512f cancellation reverse={reverse} cols={cols}: s={s} a5={a5}");
+                    let a5 = unsafe {
+                        augur_gpt_oss_moe::simd::dot_mxfp4_row_avx512f(&row, &xc).unwrap()
+                    };
+                    assert!(
+                        (s - a5).abs() <= 1e-5,
+                        "avx512f cancellation reverse={reverse} cols={cols}: s={s} a5={a5}"
+                    );
                 }
             }
         }
@@ -1485,19 +1707,42 @@ fn test_prepared_avx512f_mxfp4_and_o1_kv_decode_parity() {
     let mut row_ov = vec![0x22u8; 17];
     row_ov[0] = 254;
     let prep_ov = PreparedMxfp4X::new(&x_ov).unwrap();
-    assert_eq!(dot_mxfp4_row_scalar(&row_ov, &x_ov).unwrap_err().exit_code, 65);
+    assert_eq!(
+        dot_mxfp4_row_scalar(&row_ov, &x_ov).unwrap_err().exit_code,
+        65
+    );
     assert_eq!(dot_mxfp4_row(&row_ov, &x_ov).unwrap_err().exit_code, 65);
-    assert_eq!(dot_mxfp4_row_prepared(&row_ov, &prep_ov).unwrap_err().exit_code, 65);
+    assert_eq!(
+        dot_mxfp4_row_prepared(&row_ov, &prep_ov)
+            .unwrap_err()
+            .exit_code,
+        65
+    );
     #[cfg(target_arch = "x86_64")]
     {
         if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
-            assert_eq!(unsafe { augur_gpt_oss_moe::simd::dot_mxfp4_row_avx2(&row_ov, &x_ov) }.unwrap_err().exit_code, 65);
+            assert_eq!(
+                unsafe { augur_gpt_oss_moe::simd::dot_mxfp4_row_avx2(&row_ov, &x_ov) }
+                    .unwrap_err()
+                    .exit_code,
+                65
+            );
         }
         if is_x86_feature_detected!("avx512f") {
-            assert_eq!(unsafe { augur_gpt_oss_moe::simd::dot_mxfp4_row_avx512f(&row_ov, &x_ov) }.unwrap_err().exit_code, 65);
+            assert_eq!(
+                unsafe { augur_gpt_oss_moe::simd::dot_mxfp4_row_avx512f(&row_ov, &x_ov) }
+                    .unwrap_err()
+                    .exit_code,
+                65
+            );
         }
     }
-    assert_eq!(matvec_mxfp4_parallel(&row_ov.repeat(8), 8, 32, &x_ov, 4).unwrap_err().exit_code, 65);
+    assert_eq!(
+        matvec_mxfp4_parallel(&row_ov.repeat(8), 8, 32, &x_ov, 4)
+            .unwrap_err()
+            .exit_code,
+        65
+    );
 
     // 2. O(1) KV-cached incremental decode parity vs forward_sequence + atomic error rollback
     let tmp = fresh_temp_dir("kv_o1_parity");
@@ -1514,7 +1759,10 @@ fn test_prepared_avx512f_mxfp4_and_o1_kv_decode_parity() {
     // Out-of-range token must fail closed rc=65 without mutating kv.pos or caches
     let bad_tok = engine.config.vocab_size as u32;
     assert_eq!(
-        engine.forward_step_cached(bad_tok, &mut kv, 1).unwrap_err().exit_code,
+        engine
+            .forward_step_cached(bad_tok, &mut kv, 1)
+            .unwrap_err()
+            .exit_code,
         65
     );
     assert_eq!(kv.pos, seq.len());
@@ -1526,13 +1774,14 @@ fn test_prepared_avx512f_mxfp4_and_o1_kv_decode_parity() {
     let mut mismatched_engine = engine;
     mismatched_engine.config.num_key_value_heads = 1;
     assert_eq!(
-        mismatched_engine.forward_step_cached(seq[0], &mut kv, 1).unwrap_err().exit_code,
+        mismatched_engine
+            .forward_step_cached(seq[0], &mut kv, 1)
+            .unwrap_err()
+            .exit_code,
         65
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }
-
-
 
 const LOOPBACK_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(127, 0, 0, 1);
 

@@ -188,4 +188,3 @@ mod tests {
         assert_eq!(e8m0_to_f32(255).unwrap_err().exit_code, 65);
     }
 }
-

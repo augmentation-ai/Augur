@@ -26,9 +26,9 @@ fn parse_input_vec(raw: &str) -> Result<Vec<f64>, PublicRuntimeError> {
             .ok_or_else(|| PublicRuntimeError::Usage("--input JSON must be array".to_string()))?;
         let mut out = Vec::with_capacity(arr.len());
         for v in arr {
-            let num = v
-                .as_f64()
-                .ok_or_else(|| PublicRuntimeError::Usage("--input array elements must be numbers".to_string()))?;
+            let num = v.as_f64().ok_or_else(|| {
+                PublicRuntimeError::Usage("--input array elements must be numbers".to_string())
+            })?;
             out.push(num);
         }
         return Ok(out);
@@ -50,7 +50,9 @@ fn parse_input_vec(raw: &str) -> Result<Vec<f64>, PublicRuntimeError> {
         out.push(val);
     }
     if out.is_empty() {
-        return Err(PublicRuntimeError::Usage("--input cannot be empty".to_string()));
+        return Err(PublicRuntimeError::Usage(
+            "--input cannot be empty".to_string(),
+        ));
     }
     Ok(out)
 }
@@ -72,7 +74,10 @@ fn summary_to_json(
         "digest_sha256".to_string(),
         JsonValue::Str(digest_sha256.to_string()),
     );
-    m.insert("slice_count".to_string(), JsonValue::Int(slice_count as i64));
+    m.insert(
+        "slice_count".to_string(),
+        JsonValue::Int(slice_count as i64),
+    );
     m.insert(
         "layers".to_string(),
         JsonValue::Array(layers.iter().map(|&l| JsonValue::Int(l as i64)).collect()),

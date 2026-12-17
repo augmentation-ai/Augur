@@ -61,7 +61,11 @@ fn run() -> Result<()> {
     }
 }
 
-fn parse_flags(args: &[String], allowed: &[&str], required: &[&str]) -> Result<BTreeMap<String, String>> {
+fn parse_flags(
+    args: &[String],
+    allowed: &[&str],
+    required: &[&str],
+) -> Result<BTreeMap<String, String>> {
     let mut parsed = BTreeMap::new();
     let mut i = 0_usize;
     while i < args.len() {
@@ -277,7 +281,9 @@ fn cmd_pack_hf(args: &[String]) -> Result<()> {
             }
             "--delete-verified-shards" => {
                 if delete_verified_shards {
-                    return Err(InferError::usage("duplicate flag: --delete-verified-shards"));
+                    return Err(InferError::usage(
+                        "duplicate flag: --delete-verified-shards",
+                    ));
                 }
                 delete_verified_shards = true;
                 i += 1;

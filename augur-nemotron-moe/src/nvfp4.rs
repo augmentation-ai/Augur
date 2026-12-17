@@ -19,8 +19,7 @@ pub const NVFP4_PACKED_DATA_BYTES: usize = 8;
 pub const NVFP4_BLOCK_BYTES: usize = 9; // 8 packed E2M1 nibble bytes + 1 FP8 E4M3 scale byte
 
 pub const E2M1_LUT: [f32; 16] = [
-    0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0,
-    -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0,
+    0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +85,11 @@ pub fn fp8_e4m3_to_f32_checked(byte: u8) -> Result<f32> {
 
 #[inline]
 pub fn fp8_e4m3_to_f32(byte: u8) -> f32 {
-    let sign = if (byte & 0x80) != 0 { -1.0_f32 } else { 1.0_f32 };
+    let sign = if (byte & 0x80) != 0 {
+        -1.0_f32
+    } else {
+        1.0_f32
+    };
     let exp = (byte >> 3) & 0x0F;
     let mant = byte & 0x07;
     if exp == 15 && mant == 7 {
@@ -449,8 +452,16 @@ pub unsafe fn nvfp4_dot_avx512_vnni(row_bytes: &[u8], x: &[f32], tensor_scale: f
             let n1 = (b >> 4) & 0x0F;
             let e0 = j * 2;
             let e1 = e0 + 1;
-            let x0 = if (n0 & 0x07) != 0 { x_slice[e0] as f64 } else { 0.0 };
-            let x1 = if (n1 & 0x07) != 0 { x_slice[e1] as f64 } else { 0.0 };
+            let x0 = if (n0 & 0x07) != 0 {
+                x_slice[e0] as f64
+            } else {
+                0.0
+            };
+            let x1 = if (n1 & 0x07) != 0 {
+                x_slice[e1] as f64
+            } else {
+                0.0
+            };
             let q0 = (x0.abs() * inv_step).round() as u32;
             let q1 = (x1.abs() * inv_step).round() as u32;
             u0_arr[e0] = (q0 & 0x7F) as u8;

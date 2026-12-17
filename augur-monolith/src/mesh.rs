@@ -54,7 +54,9 @@ impl MeshRegistry {
     ) -> Result<CapabilityCard> {
         let (clean_id, red) = redact_secrets(node_id.trim());
         if clean_id.is_empty() || red > 0 {
-            return Err(MonolithError::policy_blocked("invalid or secret-containing node_id"));
+            return Err(MonolithError::policy_blocked(
+                "invalid or secret-containing node_id",
+            ));
         }
         let validated_url = validate_endpoint_ssrf_safe(endpoint_url, false)?;
 
@@ -67,7 +69,11 @@ impl MeshRegistry {
             node_id: clean_id.clone(),
             role,
             endpoint_url: validated_url,
-            max_qps: if role == MeshRole::ViewerOnly { 0 } else { max_qps },
+            max_qps: if role == MeshRole::ViewerOnly {
+                0
+            } else {
+                max_qps
+            },
             kv_write_allowed,
             offload_allowed,
         };
@@ -84,8 +90,14 @@ impl MeshRegistry {
 
     pub fn summary_json(&self) -> JsonValue {
         let mut obj = BTreeMap::new();
-        obj.insert("schema".to_string(), JsonValue::Str(SCHEMA_CAPABILITY_CARD.to_string()));
-        obj.insert("total_nodes".to_string(), JsonValue::Int(self.cards.len() as i64));
+        obj.insert(
+            "schema".to_string(),
+            JsonValue::Str(SCHEMA_CAPABILITY_CARD.to_string()),
+        );
+        obj.insert(
+            "total_nodes".to_string(),
+            JsonValue::Int(self.cards.len() as i64),
+        );
         obj.insert(
             "contributor_nodes".to_string(),
             JsonValue::Int(self.contributors().len() as i64),

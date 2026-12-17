@@ -94,7 +94,10 @@ fn write_safetensors(path: &Path, tensors: &[(&str, &str, Vec<usize>, Vec<u8>)])
         );
         entry.insert(
             "data_offsets".to_string(),
-            JsonValue::Arr(vec![JsonValue::Int(start as i64), JsonValue::Int(end as i64)]),
+            JsonValue::Arr(vec![
+                JsonValue::Int(start as i64),
+                JsonValue::Int(end as i64),
+            ]),
         );
         header_map.insert((*name).to_string(), JsonValue::Obj(entry));
     }
@@ -231,23 +234,46 @@ fn encode_synth_proj(
     bg.insert("base_bits".to_string(), JsonValue::Int(base_bits as i64));
     bg.insert("n_groups".to_string(), JsonValue::Int(n_groups as i64));
     bg.insert("packed_offset".to_string(), JsonValue::Int(p_off as i64));
-    bg.insert("packed_bytes".to_string(), JsonValue::Int(base_packed.len() as i64));
+    bg.insert(
+        "packed_bytes".to_string(),
+        JsonValue::Int(base_packed.len() as i64),
+    );
     bg.insert("scales_offset".to_string(), JsonValue::Int(s_off as i64));
-    bg.insert("scales_bytes".to_string(), JsonValue::Int(base_scales.len() as i64));
-    bg.insert("packed_sha256".to_string(), JsonValue::Str(sha256_bytes(&base_packed)));
-    bg.insert("scales_sha256".to_string(), JsonValue::Str(sha256_bytes(&base_scales)));
+    bg.insert(
+        "scales_bytes".to_string(),
+        JsonValue::Int(base_scales.len() as i64),
+    );
+    bg.insert(
+        "packed_sha256".to_string(),
+        JsonValue::Str(sha256_bytes(&base_packed)),
+    );
+    bg.insert(
+        "scales_sha256".to_string(),
+        JsonValue::Str(sha256_bytes(&base_scales)),
+    );
 
     let mut tc = BTreeMap::new();
     tc.insert("rows".to_string(), JsonValue::Int(rows as i64));
     tc.insert("cols".to_string(), JsonValue::Int(cols as i64));
     tc.insert(
         "row_scales".to_string(),
-        JsonValue::Arr(tmac_row_scales.iter().map(|&v| JsonValue::Float(v as f64)).collect()),
+        JsonValue::Arr(
+            tmac_row_scales
+                .iter()
+                .map(|&v| JsonValue::Float(v as f64))
+                .collect(),
+        ),
     );
     tc.insert("global_scale".to_string(), JsonValue::Float(0.0));
     tc.insert("pack_offset".to_string(), JsonValue::Int(tc_off as i64));
-    tc.insert("pack_bytes".to_string(), JsonValue::Int(tmac_packed.len() as i64));
-    tc.insert("packed_sha256".to_string(), JsonValue::Str(sha256_bytes(&tmac_packed)));
+    tc.insert(
+        "pack_bytes".to_string(),
+        JsonValue::Int(tmac_packed.len() as i64),
+    );
+    tc.insert(
+        "packed_sha256".to_string(),
+        JsonValue::Str(sha256_bytes(&tmac_packed)),
+    );
 
     let mut combined_ab = Vec::with_capacity(lora_a.len() + lora_b.len());
     combined_ab.extend_from_slice(&lora_a);
@@ -256,11 +282,17 @@ fn encode_synth_proj(
     let mut ta = BTreeMap::new();
     ta.insert(
         "a_shape".to_string(),
-        JsonValue::Arr(vec![JsonValue::Int(lora_rank as i64), JsonValue::Int(cols as i64)]),
+        JsonValue::Arr(vec![
+            JsonValue::Int(lora_rank as i64),
+            JsonValue::Int(cols as i64),
+        ]),
     );
     ta.insert(
         "b_shape".to_string(),
-        JsonValue::Arr(vec![JsonValue::Int(rows as i64), JsonValue::Int(lora_rank as i64)]),
+        JsonValue::Arr(vec![
+            JsonValue::Int(rows as i64),
+            JsonValue::Int(lora_rank as i64),
+        ]),
     );
     ta.insert("a_scale".to_string(), JsonValue::Float(lora_a_scale as f64));
     ta.insert("b_scale".to_string(), JsonValue::Float(lora_b_scale as f64));
@@ -268,7 +300,10 @@ fn encode_synth_proj(
     ta.insert("a_bytes".to_string(), JsonValue::Int(lora_a.len() as i64));
     ta.insert("b_offset".to_string(), JsonValue::Int(b_off as i64));
     ta.insert("b_bytes".to_string(), JsonValue::Int(lora_b.len() as i64));
-    ta.insert("factors_sha256".to_string(), JsonValue::Str(sha256_bytes(&combined_ab)));
+    ta.insert(
+        "factors_sha256".to_string(),
+        JsonValue::Str(sha256_bytes(&combined_ab)),
+    );
 
     QuantProjData {
         bg_json: JsonValue::Obj(bg),
@@ -324,7 +359,10 @@ fn encode_cell_record(
     }
 
     let mut bg_row = BTreeMap::new();
-    bg_row.insert("schema_version".to_string(), JsonValue::Str(SCHEMA_LIQUID_BASE_GROUPS.to_string()));
+    bg_row.insert(
+        "schema_version".to_string(),
+        JsonValue::Str(SCHEMA_LIQUID_BASE_GROUPS.to_string()),
+    );
     bg_row.insert("block_id".to_string(), JsonValue::Str(block_id.to_string()));
     bg_row.insert("layer_index".to_string(), JsonValue::Int(l as i64));
     if let Some(ei) = e {
@@ -339,20 +377,35 @@ fn encode_cell_record(
     let mut dims = BTreeMap::new();
     dims.insert("d_model".to_string(), JsonValue::Int(hidden as i64));
     dims.insert("d_ff_cluster".to_string(), JsonValue::Int(inter as i64));
-    dims.insert("pack_offset".to_string(), JsonValue::Int(blocks_off_acc as i64));
-    dims.insert("pack_bytes".to_string(), JsonValue::Int(cell_blocks.len() as i64));
+    dims.insert(
+        "pack_offset".to_string(),
+        JsonValue::Int(blocks_off_acc as i64),
+    );
+    dims.insert(
+        "pack_bytes".to_string(),
+        JsonValue::Int(cell_blocks.len() as i64),
+    );
 
     let mut tc = BTreeMap::new();
     tc.insert("matrices".to_string(), JsonValue::Obj(tc_mats));
     let mut ta = BTreeMap::new();
     ta.insert("matrices".to_string(), JsonValue::Obj(ta_mats));
     let mut prov = BTreeMap::new();
-    prov.insert("teacher_model".to_string(), JsonValue::Str(model_id.to_string()));
-    prov.insert("source_model".to_string(), JsonValue::Str(model_id.to_string()));
+    prov.insert(
+        "teacher_model".to_string(),
+        JsonValue::Str(model_id.to_string()),
+    );
+    prov.insert(
+        "source_model".to_string(),
+        JsonValue::Str(model_id.to_string()),
+    );
     prov.insert("quarantined".to_string(), JsonValue::Bool(false));
 
     let mut bl_row = BTreeMap::new();
-    bl_row.insert("schema_version".to_string(), JsonValue::Str(SCHEMA_LIQUID_BLOCK.to_string()));
+    bl_row.insert(
+        "schema_version".to_string(),
+        JsonValue::Str(SCHEMA_LIQUID_BLOCK.to_string()),
+    );
     bl_row.insert("block_id".to_string(), JsonValue::Str(block_id.to_string()));
     bl_row.insert("model_id".to_string(), JsonValue::Str(model_id.to_string()));
     bl_row.insert("layer_index".to_string(), JsonValue::Int(l as i64));
@@ -366,7 +419,10 @@ fn encode_cell_record(
     bl_row.insert("provenance".to_string(), JsonValue::Obj(prov));
     let bl_canon = JsonValue::Obj(bl_row.clone()).to_json_string();
     let block_sha = sha256_bytes(bl_canon.as_bytes());
-    bl_row.insert("block_sha256".to_string(), JsonValue::Str(block_sha.clone()));
+    bl_row.insert(
+        "block_sha256".to_string(),
+        JsonValue::Str(block_sha.clone()),
+    );
     let bl_str = JsonValue::Obj(bl_row).to_json_string();
 
     (cell_base, cell_blocks, bg_str, bl_str, block_sha)
@@ -528,10 +584,20 @@ fn build_synthetic_moe_fixture_with_moe_inter(
 
         let kv_dim = n_kv * head_dim;
         for (suf, r, c, sd) in [
-            ("self_attn.q_proj.weight", n_heads * head_dim, hidden, seed_base + 11),
+            (
+                "self_attn.q_proj.weight",
+                n_heads * head_dim,
+                hidden,
+                seed_base + 11,
+            ),
             ("self_attn.k_proj.weight", kv_dim, hidden, seed_base + 12),
             ("self_attn.v_proj.weight", kv_dim, hidden, seed_base + 13),
-            ("self_attn.o_proj.weight", hidden, n_heads * head_dim, seed_base + 14),
+            (
+                "self_attn.o_proj.weight",
+                hidden,
+                n_heads * head_dim,
+                seed_base + 14,
+            ),
             ("mlp.gate_proj.weight", inter, hidden, seed_base + 21),
             ("mlp.up_proj.weight", inter, hidden, seed_base + 22),
             ("mlp.down_proj.weight", hidden, inter, seed_base + 23),
@@ -623,9 +689,15 @@ fn build_synthetic_moe_fixture_with_moe_inter(
             moe_sums_map.insert(pack_rel.clone(), pack_sha.clone());
 
             let mut row = BTreeMap::new();
-            row.insert("schema_version".to_string(), JsonValue::Str(SCHEMA_MOE_EXPERT_PACK.to_string()));
+            row.insert(
+                "schema_version".to_string(),
+                JsonValue::Str(SCHEMA_MOE_EXPERT_PACK.to_string()),
+            );
             row.insert("pack_id".to_string(), JsonValue::Str(format!("L{l}_E{e}")));
-            row.insert("block_id".to_string(), JsonValue::Str(format!("cpu_rip_L{l}_E{e}")));
+            row.insert(
+                "block_id".to_string(),
+                JsonValue::Str(format!("cpu_rip_L{l}_E{e}")),
+            );
             row.insert("layer_index".to_string(), JsonValue::Int(l as i64));
             row.insert("expert_index".to_string(), JsonValue::Int(e as i64));
             row.insert("moe_inter".to_string(), JsonValue::Int(moe_inter as i64));
@@ -634,11 +706,17 @@ fn build_synthetic_moe_fixture_with_moe_inter(
             row.insert("base_bits".to_string(), JsonValue::Int(4));
             row.insert("lora_rank".to_string(), JsonValue::Int(8));
             row.insert("pack_file".to_string(), JsonValue::Str(pack_rel));
-            row.insert("pack_bytes".to_string(), JsonValue::Int(pack_bytes.len() as i64));
+            row.insert(
+                "pack_bytes".to_string(),
+                JsonValue::Int(pack_bytes.len() as i64),
+            );
             row.insert("pack_sha256".to_string(), JsonValue::Str(pack_sha));
             row.insert("base_offset".to_string(), JsonValue::Int(base_off as i64));
             row.insert("base_bytes".to_string(), JsonValue::Int(eb.len() as i64));
-            row.insert("blocks_offset".to_string(), JsonValue::Int(blocks_off as i64));
+            row.insert(
+                "blocks_offset".to_string(),
+                JsonValue::Int(blocks_off as i64),
+            );
             row.insert("blocks_bytes".to_string(), JsonValue::Int(ek.len() as i64));
             row.insert("block_sha256".to_string(), JsonValue::Str(bsha));
             moe_pack_lines.push(JsonValue::Obj(row).to_json_string());
@@ -656,7 +734,11 @@ fn build_synthetic_moe_fixture_with_moe_inter(
     let d_bl_txt = format!("{}\n", dense_bl_lines.join("\n"));
     fs::write(dense_dir.join("liquid_base_groups.bin"), &dense_base_bin).unwrap();
     fs::write(dense_dir.join("liquid_blocks.bin"), &dense_blocks_bin).unwrap();
-    fs::write(dense_dir.join("liquid_base_groups.jsonl"), d_bg_txt.as_bytes()).unwrap();
+    fs::write(
+        dense_dir.join("liquid_base_groups.jsonl"),
+        d_bg_txt.as_bytes(),
+    )
+    .unwrap();
     fs::write(dense_dir.join("liquid_blocks.jsonl"), d_bl_txt.as_bytes()).unwrap();
     let d_man = format!(
         "{{\"layer_end\":{num_layers},\"layer_start\":0,\"model_id\":\"{model_id}\",\"num_hidden_layers\":{num_layers}}}\n"
@@ -678,61 +760,96 @@ fn build_synthetic_moe_fixture_with_moe_inter(
     // Finalize moe_bundle (optionally split into 2 JSONL parts)
     fs::write(moe_dir.join("liquid_base_groups.bin"), &moe_base_bin).unwrap();
     fs::write(moe_dir.join("liquid_blocks.bin"), &moe_blocks_bin).unwrap();
-    moe_sums_map.insert("liquid_base_groups.bin".to_string(), sha256_bytes(&moe_base_bin));
-    moe_sums_map.insert("liquid_blocks.bin".to_string(), sha256_bytes(&moe_blocks_bin));
+    moe_sums_map.insert(
+        "liquid_base_groups.bin".to_string(),
+        sha256_bytes(&moe_base_bin),
+    );
+    moe_sums_map.insert(
+        "liquid_blocks.bin".to_string(),
+        sha256_bytes(&moe_blocks_bin),
+    );
 
-    let write_jsonl_parts = |prefix: &str, lines: &[String], sums: &mut BTreeMap<String, String>| -> (usize, String) {
-        let mut h = Sha256::new();
-        if parted_jsonl && lines.len() >= 2 {
-            let mid = lines.len() / 2;
-            let p0 = format!("{}\n", lines[..mid].join("\n"));
-            let p1 = format!("{}\n", lines[mid..].join("\n"));
-            let r0 = format!("{prefix}.jsonl");
-            let r1 = format!("{prefix}.part0001.jsonl");
-            fs::write(moe_dir.join(&r0), p0.as_bytes()).unwrap();
-            fs::write(moe_dir.join(&r1), p1.as_bytes()).unwrap();
-            h.update(p0.as_bytes());
-            h.update(p1.as_bytes());
-            sums.insert(r0, sha256_bytes(p0.as_bytes()));
-            sums.insert(r1, sha256_bytes(p1.as_bytes()));
-            (2, h.finalize_hex())
-        } else {
-            let all = format!("{}\n", lines.join("\n"));
-            let r0 = format!("{prefix}.jsonl");
-            fs::write(moe_dir.join(&r0), all.as_bytes()).unwrap();
-            h.update(all.as_bytes());
-            sums.insert(r0, sha256_bytes(all.as_bytes()));
-            (1, h.finalize_hex())
-        }
-    };
+    let write_jsonl_parts =
+        |prefix: &str, lines: &[String], sums: &mut BTreeMap<String, String>| -> (usize, String) {
+            let mut h = Sha256::new();
+            if parted_jsonl && lines.len() >= 2 {
+                let mid = lines.len() / 2;
+                let p0 = format!("{}\n", lines[..mid].join("\n"));
+                let p1 = format!("{}\n", lines[mid..].join("\n"));
+                let r0 = format!("{prefix}.jsonl");
+                let r1 = format!("{prefix}.part0001.jsonl");
+                fs::write(moe_dir.join(&r0), p0.as_bytes()).unwrap();
+                fs::write(moe_dir.join(&r1), p1.as_bytes()).unwrap();
+                h.update(p0.as_bytes());
+                h.update(p1.as_bytes());
+                sums.insert(r0, sha256_bytes(p0.as_bytes()));
+                sums.insert(r1, sha256_bytes(p1.as_bytes()));
+                (2, h.finalize_hex())
+            } else {
+                let all = format!("{}\n", lines.join("\n"));
+                let r0 = format!("{prefix}.jsonl");
+                fs::write(moe_dir.join(&r0), all.as_bytes()).unwrap();
+                h.update(all.as_bytes());
+                sums.insert(r0, sha256_bytes(all.as_bytes()));
+                (1, h.finalize_hex())
+            }
+        };
 
     let (bg_parts, _) = write_jsonl_parts("liquid_base_groups", &moe_bg_lines, &mut moe_sums_map);
     let (bl_parts, _) = write_jsonl_parts("liquid_blocks", &moe_bl_lines, &mut moe_sums_map);
-    let (pk_parts, moe_stream_sha) = write_jsonl_parts("moe_experts", &moe_pack_lines, &mut moe_sums_map);
+    let (pk_parts, moe_stream_sha) =
+        write_jsonl_parts("moe_experts", &moe_pack_lines, &mut moe_sums_map);
 
     let mut man = BTreeMap::new();
-    man.insert("schema_version".to_string(), JsonValue::Str("augur.cpu-ripper-moe-shard/1".to_string()));
+    man.insert(
+        "schema_version".to_string(),
+        JsonValue::Str("augur.cpu-ripper-moe-shard/1".to_string()),
+    );
     man.insert("model_id".to_string(), JsonValue::Str(model_id.to_string()));
-    man.insert("num_hidden_layers".to_string(), JsonValue::Int(num_layers as i64));
+    man.insert(
+        "num_hidden_layers".to_string(),
+        JsonValue::Int(num_layers as i64),
+    );
     man.insert("layer_start".to_string(), JsonValue::Int(0));
     man.insert("layer_end".to_string(), JsonValue::Int(num_layers as i64));
-    man.insert("num_experts".to_string(), JsonValue::Int(num_experts as i64));
+    man.insert(
+        "num_experts".to_string(),
+        JsonValue::Int(num_experts as i64),
+    );
     man.insert("expert_start".to_string(), JsonValue::Int(0));
     man.insert("expert_end".to_string(), JsonValue::Int(num_experts as i64));
     man.insert("group_size".to_string(), JsonValue::Int(64));
     man.insert("base_bits".to_string(), JsonValue::Int(4));
     man.insert("lora_rank".to_string(), JsonValue::Int(8));
-    man.insert("base_bin_sha256".to_string(), JsonValue::Str(sha256_bytes(&moe_base_bin)));
-    man.insert("blocks_bin_sha256".to_string(), JsonValue::Str(sha256_bytes(&moe_blocks_bin)));
-    man.insert("moe_experts_sha256".to_string(), JsonValue::Str(moe_stream_sha));
+    man.insert(
+        "base_bin_sha256".to_string(),
+        JsonValue::Str(sha256_bytes(&moe_base_bin)),
+    );
+    man.insert(
+        "blocks_bin_sha256".to_string(),
+        JsonValue::Str(sha256_bytes(&moe_blocks_bin)),
+    );
+    man.insert(
+        "moe_experts_sha256".to_string(),
+        JsonValue::Str(moe_stream_sha),
+    );
     if bg_parts > 1 || bl_parts > 1 || pk_parts > 1 {
-        man.insert("base_groups_parts".to_string(), JsonValue::Int(bg_parts as i64));
+        man.insert(
+            "base_groups_parts".to_string(),
+            JsonValue::Int(bg_parts as i64),
+        );
         man.insert("blocks_parts".to_string(), JsonValue::Int(bl_parts as i64));
-        man.insert("moe_experts_parts".to_string(), JsonValue::Int(pk_parts as i64));
+        man.insert(
+            "moe_experts_parts".to_string(),
+            JsonValue::Int(pk_parts as i64),
+        );
     }
     let man_txt = format!("{}\n", JsonValue::Obj(man).to_json_string());
     fs::write(moe_dir.join("shard_manifest.json"), man_txt.as_bytes()).unwrap();
-    moe_sums_map.insert("shard_manifest.json".to_string(), sha256_bytes(man_txt.as_bytes()));
+    moe_sums_map.insert(
+        "shard_manifest.json".to_string(),
+        sha256_bytes(man_txt.as_bytes()),
+    );
 
     let mut sums_txt = String::new();
     for (k, v) in &moe_sums_map {
@@ -767,7 +884,9 @@ fn test_moe_parity_vs_naive_f32_reference_both_dense_modes() {
     let eng_st = Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, None, 2).unwrap();
     let tokens = [1u32, 4, 5];
     let ref_logits = eng_st.forward_naive_f32_reference(&tokens).unwrap();
-    let (gen_st, tel_st) = eng_st.generate_with_telemetry(&tokens, 3, 0.0, 1.0, 1).unwrap();
+    let (gen_st, tel_st) = eng_st
+        .generate_with_telemetry(&tokens, 3, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(gen_st.len(), 3);
     assert_eq!(tel_st.peak_live_expert_mmaps, 1);
 
@@ -776,7 +895,13 @@ fn test_moe_parity_vs_naive_f32_reference_both_dense_modes() {
     let mut fast_logits = Vec::new();
     for (pos, &tok) in tokens.iter().enumerate() {
         fast_logits = eng_st
-            .forward_token_with_telemetry(tok, pos, &mut kv, pos + 1 == tokens.len(), &mut single_tel)
+            .forward_token_with_telemetry(
+                tok,
+                pos,
+                &mut kv,
+                pos + 1 == tokens.len(),
+                &mut single_tel,
+            )
             .unwrap();
     }
     assert_eq!(fast_logits.len(), ref_logits.len());
@@ -785,7 +910,10 @@ fn test_moe_parity_vs_naive_f32_reference_both_dense_modes() {
         .zip(ref_logits.iter())
         .map(|(a, b)| (a - b).abs())
         .fold(0.0f32, f32::max);
-    assert!(max_diff_st <= 1e-4, "SafeTensors+MoE max_abs_diff={max_diff_st} > 1e-4");
+    assert!(
+        max_diff_st <= 1e-4,
+        "SafeTensors+MoE max_abs_diff={max_diff_st} > 1e-4"
+    );
     let arg_fast = fast_logits
         .iter()
         .enumerate()
@@ -801,14 +929,21 @@ fn test_moe_parity_vs_naive_f32_reference_both_dense_modes() {
     assert_eq!(arg_fast, arg_ref);
 
     // 2) Shared dense from LiquidBundle + O(top_k) MoE experts
-    let eng_liq = Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 2).unwrap();
+    let eng_liq =
+        Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 2).unwrap();
     let ref_liq = eng_liq.forward_naive_f32_reference(&tokens).unwrap();
     let mut kv_liq = augur_gemma4_moe_infer::model::KvCache::new_for_config(&eng_liq.config);
     let mut tel_liq = MoeRunTelemetry::default();
     let mut fast_liq = Vec::new();
     for (pos, &tok) in tokens.iter().enumerate() {
         fast_liq = eng_liq
-            .forward_token_with_telemetry(tok, pos, &mut kv_liq, pos + 1 == tokens.len(), &mut tel_liq)
+            .forward_token_with_telemetry(
+                tok,
+                pos,
+                &mut kv_liq,
+                pos + 1 == tokens.len(),
+                &mut tel_liq,
+            )
             .unwrap();
     }
     let max_diff_liq = fast_liq
@@ -816,7 +951,10 @@ fn test_moe_parity_vs_naive_f32_reference_both_dense_modes() {
         .zip(ref_liq.iter())
         .map(|(a, b)| (a - b).abs())
         .fold(0.0f32, f32::max);
-    assert!(max_diff_liq <= 1e-4, "DenseLiquid+MoE max_abs_diff={max_diff_liq} > 1e-4");
+    assert!(
+        max_diff_liq <= 1e-4,
+        "DenseLiquid+MoE max_abs_diff={max_diff_liq} > 1e-4"
+    );
 }
 
 #[test]
@@ -827,7 +965,9 @@ fn test_o_top_k_streaming_only_opens_selected_expert_packs() {
     let engine = Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, None, 1).unwrap();
     let mut kv = augur_gemma4_moe_infer::model::KvCache::new_for_config(&engine.config);
     let mut tel = MoeRunTelemetry::default();
-    let _logits = engine.forward_token_with_telemetry(4, 0, &mut kv, true, &mut tel).unwrap();
+    let _logits = engine
+        .forward_token_with_telemetry(4, 0, &mut kv, true, &mut tel)
+        .unwrap();
 
     // 2 layers * top_k(2) = 4 selected pack files strictly < total 8 packs (2 layers * 4 experts)
     assert_eq!(tel.selected_experts.len(), 4);
@@ -852,7 +992,9 @@ fn test_o_top_k_streaming_only_opens_selected_expert_packs() {
     fs::remove_file(unselected_pack.unwrap()).unwrap();
     let mut kv2 = augur_gemma4_moe_infer::model::KvCache::new_for_config(&engine.config);
     let mut tel2 = MoeRunTelemetry::default();
-    engine.forward_token_with_telemetry(4, 0, &mut kv2, true, &mut tel2).unwrap();
+    engine
+        .forward_token_with_telemetry(4, 0, &mut kv2, true, &mut tel2)
+        .unwrap();
 
     // Corrupt ONE byte in a selected pack -> must fail closed on pack_sha256 check!
     let sel_p = selected_pack.unwrap();
@@ -887,13 +1029,25 @@ fn test_threads_1_vs_4_exact_parity_and_parted_jsonl_equivalence() {
     let mut t4 = MoeRunTelemetry::default();
     let mut tp = MoeRunTelemetry::default();
 
-    let l1 = e1.forward_token_with_telemetry(5, 0, &mut kv1, true, &mut t1).unwrap();
-    let l4 = e4.forward_token_with_telemetry(5, 0, &mut kv4, true, &mut t4).unwrap();
-    let lp = e_parted.forward_token_with_telemetry(5, 0, &mut kvp, true, &mut tp).unwrap();
+    let l1 = e1
+        .forward_token_with_telemetry(5, 0, &mut kv1, true, &mut t1)
+        .unwrap();
+    let l4 = e4
+        .forward_token_with_telemetry(5, 0, &mut kv4, true, &mut t4)
+        .unwrap();
+    let lp = e_parted
+        .forward_token_with_telemetry(5, 0, &mut kvp, true, &mut tp)
+        .unwrap();
 
-    assert_eq!(l1, l4, "--threads 1 and --threads 4 logits must be bit-identical");
+    assert_eq!(
+        l1, l4,
+        "--threads 1 and --threads 4 logits must be bit-identical"
+    );
     assert_eq!(t1.selected_experts, t4.selected_experts);
-    assert_eq!(l4, lp, "parted JSONL bundle must match single-part bundle bit-for-bit");
+    assert_eq!(
+        l4, lp,
+        "parted JSONL bundle must match single-part bundle bit-for-bit"
+    );
 }
 
 #[cfg(unix)]
@@ -912,7 +1066,9 @@ fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
         orig_cfg.replace("google/gemma-4-26B-A4B-it", "Qwen/Qwen3-MoE"),
     )
     .unwrap();
-    let err = Gemma4MoeEngine::load(&bad_hf, &moe_dir, None).err().unwrap();
+    let err = Gemma4MoeEngine::load(&bad_hf, &moe_dir, None)
+        .err()
+        .unwrap();
     assert_eq!(err.exit_code, 65);
     assert_eq!(err.code, "disallowed_origin_blocked");
 
@@ -924,7 +1080,9 @@ fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
         orig_cfg.replace("google/gemma-4-26B-A4B-it", "openrouter/google-gemma"),
     )
     .unwrap();
-    let err = Gemma4MoeEngine::load(&bad_route, &moe_dir, None).err().unwrap();
+    let err = Gemma4MoeEngine::load(&bad_route, &moe_dir, None)
+        .err()
+        .unwrap();
     assert_eq!(err.exit_code, 65);
     assert_eq!(err.code, "banned_route_refused");
 
@@ -936,7 +1094,9 @@ fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
         orig_cfg.replace("\"enable_moe_block\":true", "\"enable_moe_block\":false"),
     )
     .unwrap();
-    let err = Gemma4MoeEngine::load(&no_moe, &moe_dir, None).err().unwrap();
+    let err = Gemma4MoeEngine::load(&no_moe, &moe_dir, None)
+        .err()
+        .unwrap();
     assert_eq!(err.exit_code, 65);
     assert_eq!(err.code, "moe_block_disabled");
 
@@ -948,7 +1108,9 @@ fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
         orig_cfg.replace("\"top_k_experts\":2", "\"top_k_experts\":9"),
     )
     .unwrap();
-    let err = Gemma4MoeEngine::load(&bad_topk, &moe_dir, None).err().unwrap();
+    let err = Gemma4MoeEngine::load(&bad_topk, &moe_dir, None)
+        .err()
+        .unwrap();
     assert_eq!(err.exit_code, 65);
     assert_eq!(err.code, "config_invalid_moe_routing");
 
@@ -958,15 +1120,23 @@ fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
     let bl_raw = fs::read_to_string(q_moe.join("liquid_blocks.jsonl")).unwrap();
     let bl_q = bl_raw.replacen("\"quarantined\":false", "\"quarantined\":true", 1);
     fs::write(q_moe.join("liquid_blocks.jsonl"), bl_q.as_bytes()).unwrap();
-    rebuild_sha256sums_line(&q_moe, "liquid_blocks.jsonl", &sha256_bytes(bl_q.as_bytes()));
-    let err = Gemma4MoeEngine::load(&model_dir, &q_moe, None).err().unwrap();
+    rebuild_sha256sums_line(
+        &q_moe,
+        "liquid_blocks.jsonl",
+        &sha256_bytes(bl_q.as_bytes()),
+    );
+    let err = Gemma4MoeEngine::load(&model_dir, &q_moe, None)
+        .err()
+        .unwrap();
     assert_eq!(err.exit_code, 65);
     assert_eq!(err.code, "quarantined_block_refused");
 
     // 6. Symlink rejection
     let sym_moe = tmp.path.join("sym_moe");
     std::os::unix::fs::symlink(&moe_dir, &sym_moe).unwrap();
-    let err = Gemma4MoeEngine::load(&model_dir, &sym_moe, Some(&dense_dir)).err().unwrap();
+    let err = Gemma4MoeEngine::load(&model_dir, &sym_moe, Some(&dense_dir))
+        .err()
+        .unwrap();
     assert_eq!(err.exit_code, 65);
     assert_eq!(err.code, "symlink_dir_refused");
 
@@ -981,7 +1151,13 @@ fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
         orig_cfg.replace("\"rms_norm_eps\":1e-6", "\"rms_norm_eps\":0"),
     )
     .unwrap();
-    assert_eq!(Gemma4MoeEngine::load(&bad_eps, &moe_dir, None).err().unwrap().code, "config_bad_rms_norm_eps");
+    assert_eq!(
+        Gemma4MoeEngine::load(&bad_eps, &moe_dir, None)
+            .err()
+            .unwrap()
+            .code,
+        "config_bad_rms_norm_eps"
+    );
 
     let bad_lt = tmp.path.join("bad_lt");
     fs::create_dir_all(&bad_lt).unwrap();
@@ -993,16 +1169,31 @@ fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
         ),
     )
     .unwrap();
-    assert_eq!(Gemma4MoeEngine::load(&bad_lt, &moe_dir, None).err().unwrap().code, "config_bad_layer_types");
+    assert_eq!(
+        Gemma4MoeEngine::load(&bad_lt, &moe_dir, None)
+            .err()
+            .unwrap()
+            .code,
+        "config_bad_layer_types"
+    );
 
     let bad_rp = tmp.path.join("bad_rp");
     fs::create_dir_all(&bad_rp).unwrap();
     fs::write(
         bad_rp.join("config.json"),
-        orig_cfg.replace("\"sliding_window\":4,", "\"sliding_window\":4,\"rope_parameters\":[1,2],"),
+        orig_cfg.replace(
+            "\"sliding_window\":4,",
+            "\"sliding_window\":4,\"rope_parameters\":[1,2],",
+        ),
     )
     .unwrap();
-    assert_eq!(Gemma4MoeEngine::load(&bad_rp, &moe_dir, None).err().unwrap().code, "unsupported_rope_config");
+    assert_eq!(
+        Gemma4MoeEngine::load(&bad_rp, &moe_dir, None)
+            .err()
+            .unwrap()
+            .code,
+        "unsupported_rope_config"
+    );
 
     // 9. Reject malformed moe_experts_parts in shard_manifest.json
     let bad_parts = tmp.path.join("bad_parts");
@@ -1010,9 +1201,16 @@ fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
     let man_raw = fs::read_to_string(bad_parts.join("shard_manifest.json")).unwrap();
     let man_mod = man_raw.replacen("{", "{\"moe_experts_parts\":\"bad\",", 1);
     fs::write(bad_parts.join("shard_manifest.json"), man_mod.as_bytes()).unwrap();
-    rebuild_sha256sums_line(&bad_parts, "shard_manifest.json", &sha256_bytes(man_mod.as_bytes()));
+    rebuild_sha256sums_line(
+        &bad_parts,
+        "shard_manifest.json",
+        &sha256_bytes(man_mod.as_bytes()),
+    );
     assert_eq!(
-        Gemma4MoeEngine::load(&model_dir, &bad_parts, None).err().unwrap().code,
+        Gemma4MoeEngine::load(&model_dir, &bad_parts, None)
+            .err()
+            .unwrap()
+            .code,
         "manifest_bad_part_count"
     );
 
@@ -1022,14 +1220,21 @@ fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
     let dbg = fs::read_to_string(dup_dense.join("liquid_base_groups.jsonl")).unwrap();
     let first_line = dbg.lines().next().unwrap();
     let dbg_dup = format!("{dbg}{first_line}\n");
-    fs::write(dup_dense.join("liquid_base_groups.jsonl"), dbg_dup.as_bytes()).unwrap();
+    fs::write(
+        dup_dense.join("liquid_base_groups.jsonl"),
+        dbg_dup.as_bytes(),
+    )
+    .unwrap();
     rebuild_sha256sums_line(
         &dup_dense,
         "liquid_base_groups.jsonl",
         &sha256_bytes(dbg_dup.as_bytes()),
     );
     assert_eq!(
-        DenseLiquidBundle::open_verified(&dup_dense, 2, 64, &[128, 128]).err().unwrap().code,
+        DenseLiquidBundle::open_verified(&dup_dense, 2, 64, &[128, 128])
+            .err()
+            .unwrap()
+            .code,
         "duplicate_layer_index"
     );
 
@@ -1041,10 +1246,16 @@ fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
     // Flip a scale digit in place preserving exact byte length
     let bg_tampered = bg_orig.replace("\"group_size\":64", "\"group_size\":65");
     assert_eq!(bg_orig.len(), bg_tampered.len());
-    fs::write(toctou_moe.join("liquid_base_groups.jsonl"), bg_tampered.as_bytes()).unwrap();
+    fs::write(
+        toctou_moe.join("liquid_base_groups.jsonl"),
+        bg_tampered.as_bytes(),
+    )
+    .unwrap();
     let mut kv_t = augur_gemma4_moe_infer::model::KvCache::new_for_config(&t_eng.config);
     let mut tel_t = MoeRunTelemetry::default();
-    let err_t = t_eng.forward_token_with_telemetry(4, 0, &mut kv_t, true, &mut tel_t).unwrap_err();
+    let err_t = t_eng
+        .forward_token_with_telemetry(4, 0, &mut kv_t, true, &mut tel_t)
+        .unwrap_err();
     assert_eq!(err_t.exit_code, 65);
     assert_eq!(err_t.code, "base_line_sha256_mismatch");
 }
@@ -1066,14 +1277,21 @@ fn test_public_moe3d_e2e_and_cli_readonly_gate() {
     let ref_logits = engine.forward_naive_f32_reference(&[1, 4]).unwrap();
     let mut kv = augur_gemma4_moe_infer::model::KvCache::new_for_config(&engine.config);
     let mut tel = MoeRunTelemetry::default();
-    let _ = engine.forward_token_with_telemetry(1, 0, &mut kv, false, &mut tel).unwrap();
-    let fast_logits = engine.forward_token_with_telemetry(4, 1, &mut kv, true, &mut tel).unwrap();
+    let _ = engine
+        .forward_token_with_telemetry(1, 0, &mut kv, false, &mut tel)
+        .unwrap();
+    let fast_logits = engine
+        .forward_token_with_telemetry(4, 1, &mut kv, true, &mut tel)
+        .unwrap();
     let diff = fast_logits
         .iter()
         .zip(ref_logits.iter())
         .map(|(a, b)| (a - b).abs())
         .fold(0.0f32, f32::max);
-    assert!(diff <= 1e-4, "fixture moe-3d bundle parity diff={diff} > 1e-4");
+    assert!(
+        diff <= 1e-4,
+        "fixture moe-3d bundle parity diff={diff} > 1e-4"
+    );
     assert!(tel.unique_packs_opened.len() <= 8);
 
     // 2. CLI under AUGUR_READ_ONLY=1:
@@ -1194,7 +1412,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) {
         } else {
             fs::copy(&sp, &dp).unwrap();
         }
-        }
+    }
 }
 
 #[test]
@@ -1241,7 +1459,11 @@ fn test_router_sensitivity_and_group128_base2bit_nonmultiple_cols() {
     let dense = dequantize_proj_from_slices(&spec, &qd.base_bytes, &qd.blocks_bytes).unwrap();
     for r in 0..rows {
         let ref_dot: f32 = (0..cols).map(|c| dense[r * cols + c] * x[c]).sum();
-        assert!((y1[r] - ref_dot).abs() <= 1e-4, "row {r} base2 diff={}", (y1[r] - ref_dot).abs());
+        assert!(
+            (y1[r] - ref_dot).abs() <= 1e-4,
+            "row {r} base2 diff={}",
+            (y1[r] - ref_dot).abs()
+        );
     }
 
     // 2. Prove router.per_expert_scale materially alters forward logits (non-degenerate MoE branch)
@@ -1251,7 +1473,9 @@ fn test_router_sensitivity_and_group128_base2bit_nonmultiple_cols() {
     let eng_a = Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, None, 1).unwrap();
     let mut kv_a = augur_gemma4_moe_infer::model::KvCache::new_for_config(&eng_a.config);
     let mut tel_a = MoeRunTelemetry::default();
-    let logits_a = eng_a.forward_token_with_telemetry(4, 0, &mut kv_a, true, &mut tel_a).unwrap();
+    let logits_a = eng_a
+        .forward_token_with_telemetry(4, 0, &mut kv_a, true, &mut tel_a)
+        .unwrap();
 
     // Flip relative per_expert_scale asymmetry on layer 0 and verify non-trivial logit shift
     // (uniform scaling is absorbed by post_feedforward_layernorm_2 up to eps, so asymmetric scaling
@@ -1262,7 +1486,9 @@ fn test_router_sensitivity_and_group128_base2bit_nonmultiple_cols() {
     let hlen = u64::from_le_bytes(st_raw[..8].try_into().unwrap()) as usize;
     let hdr_str = std::str::from_utf8(&st_raw[8..8 + hlen]).unwrap();
     let hdr = augur_gemma4_moe_infer::security::strict_json_parse(hdr_str).unwrap();
-    let pe_meta = hdr.get("model.language_model.layers.0.router.per_expert_scale").unwrap();
+    let pe_meta = hdr
+        .get("model.language_model.layers.0.router.per_expert_scale")
+        .unwrap();
     let offs = pe_meta.get("data_offsets").unwrap().as_arr().unwrap();
     let d0 = 8 + hlen + offs[0].as_u64().unwrap() as usize;
     let d1 = 8 + hlen + offs[1].as_u64().unwrap() as usize;
@@ -1278,16 +1504,23 @@ fn test_router_sensitivity_and_group128_base2bit_nonmultiple_cols() {
     let eng_b = Gemma4MoeEngine::load_with_threads(&hf_b, &moe_dir, None, 1).unwrap();
     let mut kv_b = augur_gemma4_moe_infer::model::KvCache::new_for_config(&eng_b.config);
     let mut tel_b = MoeRunTelemetry::default();
-    let logits_b = eng_b.forward_token_with_telemetry(4, 0, &mut kv_b, true, &mut tel_b).unwrap();
+    let logits_b = eng_b
+        .forward_token_with_telemetry(4, 0, &mut kv_b, true, &mut tel_b)
+        .unwrap();
     let delta: f32 = logits_a
         .iter()
         .zip(logits_b.iter())
         .map(|(a, b)| (a - b).abs())
         .fold(0.0f32, f32::max);
-    assert!(delta > 1e-3, "asymmetric per_expert_scale change had negligible effect: delta={delta}");
+    assert!(
+        delta > 1e-3,
+        "asymmetric per_expert_scale change had negligible effect: delta={delta}"
+    );
 
     // Flip router.proj.weight row signs on layer 0 so router picks different top-k experts
-    let rp_meta = hdr.get("model.language_model.layers.0.router.proj.weight").unwrap();
+    let rp_meta = hdr
+        .get("model.language_model.layers.0.router.proj.weight")
+        .unwrap();
     let r_offs = rp_meta.get("data_offsets").unwrap().as_arr().unwrap();
     let rd0 = 8 + hlen + r_offs[0].as_u64().unwrap() as usize;
     let rd1 = 8 + hlen + r_offs[1].as_u64().unwrap() as usize;
@@ -1299,7 +1532,9 @@ fn test_router_sensitivity_and_group128_base2bit_nonmultiple_cols() {
     let eng_c = Gemma4MoeEngine::load_with_threads(&hf_b, &moe_dir, None, 1).unwrap();
     let mut kv_c = augur_gemma4_moe_infer::model::KvCache::new_for_config(&eng_c.config);
     let mut tel_c = MoeRunTelemetry::default();
-    let _logits_c = eng_c.forward_token_with_telemetry(4, 0, &mut kv_c, true, &mut tel_c).unwrap();
+    let _logits_c = eng_c
+        .forward_token_with_telemetry(4, 0, &mut kv_c, true, &mut tel_c)
+        .unwrap();
     assert_ne!(tel_a.unique_packs_opened, tel_c.unique_packs_opened);
 }
 
@@ -1331,13 +1566,17 @@ fn test_p2_1_sampling_validation_fail_closed_public_and_cli() {
         assert_eq!(e1.exit_code, 2, "validate_sampling_params({temp}, {top_p})");
         let e2 = sample_token(&dummy_logits, temp, top_p, &mut rng).unwrap_err();
         assert_eq!(e2.exit_code, 2, "sample_token({temp}, {top_p})");
-        let e3 = eng.generate_with_telemetry(&[1, 4], 2, temp, top_p, 1).unwrap_err();
+        let e3 = eng
+            .generate_with_telemetry(&[1, 4], 2, temp, top_p, 1)
+            .unwrap_err();
         assert_eq!(e3.exit_code, 2, "generate_with_telemetry({temp}, {top_p})");
     }
 
     // Valid edge bounds: temperature=0.0 (greedy) and top_p=1.0 / 0.9 succeed
     assert_eq!(sample_token(&dummy_logits, 0.0, 1.0, &mut rng).unwrap(), 1);
-    let (g0, _) = eng.generate_with_telemetry(&[1, 4], 2, 0.0, 1.0, 1).unwrap();
+    let (g0, _) = eng
+        .generate_with_telemetry(&[1, 4], 2, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(g0.len(), 2);
 
     // CLI fail-closed rc=2 parity
@@ -1450,8 +1689,12 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
     impl Drop for EnvRoGuard {
         fn drop(&mut self) {
             match &self.orig {
-                Some(v) => unsafe { std::env::set_var("AUGUR_READ_ONLY", v); },
-                None => unsafe { std::env::remove_var("AUGUR_READ_ONLY"); },
+                Some(v) => unsafe {
+                    std::env::set_var("AUGUR_READ_ONLY", v);
+                },
+                None => unsafe {
+                    std::env::remove_var("AUGUR_READ_ONLY");
+                },
             }
         }
     }
@@ -1461,10 +1704,16 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
     };
 
     // Library bind_unix_listener_0600 must also respect AUGUR_READ_ONLY=1
-    unsafe { std::env::set_var("AUGUR_READ_ONLY", "1"); }
+    unsafe {
+        std::env::set_var("AUGUR_READ_ONLY", "1");
+    }
     let lib_ro = bind_unix_listener_0600(&ro_sock);
-    unsafe { std::env::remove_var("AUGUR_READ_ONLY"); }
-    let err = lib_ro.err().expect("AUGUR_READ_ONLY=1 must block bind_unix_listener_0600");
+    unsafe {
+        std::env::remove_var("AUGUR_READ_ONLY");
+    }
+    let err = lib_ro
+        .err()
+        .expect("AUGUR_READ_ONLY=1 must block bind_unix_listener_0600");
     assert_eq!(err.exit_code, 64);
     assert!(!ro_sock.exists() && !ro_lock.exists());
 
@@ -1481,8 +1730,16 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
     fs::create_dir_all(&real_dir).unwrap();
     let sym_dir = short_dir.0.join("sym_dir");
     symlink(&real_dir, &sym_dir).unwrap();
-    assert_eq!(bind_unix_listener_0600(&sym_dir.join("d.sock")).err().unwrap().exit_code, 65);
-    let e_slash = bind_unix_listener_0600(&std::env::temp_dir().join("trailing_moe.sock/")).err().unwrap();
+    assert_eq!(
+        bind_unix_listener_0600(&sym_dir.join("d.sock"))
+            .err()
+            .unwrap()
+            .exit_code,
+        65
+    );
+    let e_slash = bind_unix_listener_0600(&std::env::temp_dir().join("trailing_moe.sock/"))
+        .err()
+        .unwrap();
     assert_eq!(e_slash.exit_code, 65);
     assert_eq!(e_slash.code, "invalid_socket_path");
 
@@ -1512,12 +1769,18 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
     }
     assert!(sock_path.exists());
     assert_eq!(
-        fs::symlink_metadata(&sock_path).unwrap().permissions().mode() & 0o777,
+        fs::symlink_metadata(&sock_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
         0o600
     );
 
     let mut stream = UnixStream::connect(&sock_path).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
     let mut reader = BufReader::new(stream.try_clone().unwrap());
 
     writeln!(stream, r#"{{"id":1,"op":"health"}}"#).unwrap();
@@ -1527,7 +1790,8 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
     assert!(line.contains(r#""ok":true"#) && line.contains(r#""op":"health""#));
 
     for (req_id, prompt) in [(2, "hello"), (3, "hello world")] {
-        let req = format!(r#"{{"id":{req_id},"prompt":"{prompt}","max_tokens":4,"temperature":0.0}}"#);
+        let req =
+            format!(r#"{{"id":{req_id},"prompt":"{prompt}","max_tokens":4,"temperature":0.0}}"#);
         writeln!(stream, "{req}").unwrap();
         stream.flush().unwrap();
         line.clear();
@@ -1535,19 +1799,28 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
         let parsed = strict_json_parse(line.trim()).unwrap();
         assert_eq!(parsed.get("ok").and_then(|v| v.as_bool()), Some(true));
         assert_eq!(
-            parsed.get("peak_live_expert_mmaps").and_then(|v| v.as_u64()),
+            parsed
+                .get("peak_live_expert_mmaps")
+                .and_then(|v| v.as_u64()),
             Some(1),
             "daemon MoE must preserve peak_live_expert_mmaps == 1"
         );
         let p_ids = tok.encode(prompt, true);
-        let (exp_gen, _) = engine.generate_with_telemetry(&p_ids, 4, 0.0, 0.95, 1).unwrap();
+        let (exp_gen, _) = engine
+            .generate_with_telemetry(&p_ids, 4, 0.0, 0.95, 1)
+            .unwrap();
         let exp_reply = tok.decode(&exp_gen);
-        assert_eq!(parsed.get("reply").and_then(|v| v.as_str()), Some(exp_reply.as_str()));
+        assert_eq!(
+            parsed.get("reply").and_then(|v| v.as_str()),
+            Some(exp_reply.as_str())
+        );
     }
 
     // Idle client must never block concurrent health request
     let mut other_stream = UnixStream::connect(&sock_path).unwrap();
-    other_stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    other_stream
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
     let mut other_reader = BufReader::new(other_stream.try_clone().unwrap());
     writeln!(other_stream, r#"{{"id":4,"op":"health"}}"#).unwrap();
     other_stream.flush().unwrap();
@@ -1556,7 +1829,10 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
     assert!(other_line.contains(r#""ok":true"#) && other_line.contains(r#""id":4"#));
 
     // Duplicate bind on live socket fails closed rc=65 and preserves live stream
-    assert_eq!(bind_unix_listener_0600(&sock_path).err().unwrap().exit_code, 65);
+    assert_eq!(
+        bind_unix_listener_0600(&sock_path).err().unwrap().exit_code,
+        65
+    );
     writeln!(stream, r#"{{"id":5,"op":"health"}}"#).unwrap();
     stream.flush().unwrap();
     line.clear();
@@ -1580,9 +1856,15 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
 
     // Sampling & max_tokens fail-closed bounds
     for (bad_req, exp_code) in [
-        (r#"{"id":6,"prompt":"hi","temperature":1e300}"#, "invalid_temperature"),
+        (
+            r#"{"id":6,"prompt":"hi","temperature":1e300}"#,
+            "invalid_temperature",
+        ),
         (r#"{"id":7,"prompt":"hi","top_p":1e-50}"#, "invalid_top_p"),
-        (r#"{"id":8,"prompt":"hi","max_tokens":4097}"#, "invalid_max_tokens"),
+        (
+            r#"{"id":8,"prompt":"hi","max_tokens":4097}"#,
+            "invalid_max_tokens",
+        ),
     ] {
         writeln!(stream, "{bad_req}").unwrap();
         stream.flush().unwrap();
@@ -1598,7 +1880,9 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
 
     // Oversized line (> MAX_DAEMON_LINE_BYTES) fails closed without OOM
     let mut oversized_stream = UnixStream::connect(&sock_path).unwrap();
-    oversized_stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    oversized_stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
     let mut oversized_reader = BufReader::new(oversized_stream.try_clone().unwrap());
     let big = "a".repeat(1024 * 1024 + 128);
     let _ = writeln!(oversized_stream, r#"{{"prompt":"{big}"}}"#);
@@ -1612,7 +1896,9 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
     // Clean shutdown unlinks socket (never lock file)
     let lock_file_path = short_dir.0.join("moe.sock.lock");
     let mut shut_stream = UnixStream::connect(&sock_path).unwrap();
-    shut_stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    shut_stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
     let mut shut_reader = BufReader::new(shut_stream.try_clone().unwrap());
     writeln!(shut_stream, r#"{{"id":9,"op":"shutdown"}}"#).unwrap();
     shut_stream.flush().unwrap();
@@ -1622,7 +1908,10 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
 
     srv.join().unwrap().unwrap();
     assert!(!sock_path.exists(), "socket must unlink on clean shutdown");
-    assert!(lock_file_path.exists(), "lock file must never be unlinked in Drop");
+    assert!(
+        lock_file_path.exists(),
+        "lock file must never be unlinked in Drop"
+    );
 
     // SocketGuard (dev, ino) check does not unlink replacement socket
     let repl_target = short_dir.0.join("repl_orig.sock");
@@ -1659,7 +1948,14 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
     {
         let (l_max, g_max) = bind_unix_listener_0600(&valid_max).unwrap();
         assert!(UnixStream::connect(&valid_max).is_ok());
-        assert_eq!(fs::symlink_metadata(&valid_max).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::symlink_metadata(&valid_max)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
         drop(l_max);
         drop(g_max);
     }
@@ -1675,10 +1971,14 @@ fn test_daemon_unix_socket_0600_moe_multiturn_split_and_fail_closed() {
         drop(g_dot);
     }
 
-    let too_long =
-        short_dir.0.join("r".repeat((max_sock + 3).saturating_sub(short_dir.0.as_os_str().len() + 1)));
+    let too_long = short_dir
+        .0
+        .join("r".repeat((max_sock + 3).saturating_sub(short_dir.0.as_os_str().len() + 1)));
     assert!(too_long.as_os_str().len() > max_sock);
-    assert_eq!(bind_unix_listener_0600(&too_long).err().unwrap().exit_code, 65);
+    assert_eq!(
+        bind_unix_listener_0600(&too_long).err().unwrap().exit_code,
+        65
+    );
 }
 
 #[cfg(unix)]
@@ -1713,7 +2013,10 @@ fn test_daemon_cli_serve_startup_once_and_32mb_tokenizer() {
         "\"q\":24,\"r\":25,\"s\":26,\"t\":27,\"u\":28,\"v\":29,\"w\":30,\"x\":31"
     ));
     for idx in 32..400_000usize {
-        let _ = write!(tok_json, r#","tok_{idx:06}_gemma4_segment_token_entry_{idx:06}_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{idx}"#);
+        let _ = write!(
+            tok_json,
+            r#","tok_{idx:06}_gemma4_segment_token_entry_{idx:06}_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{idx}"#
+        );
     }
     tok_json.push_str(concat!(
         "},\"merges\":[]},",
@@ -1721,11 +2024,17 @@ fn test_daemon_cli_serve_startup_once_and_32mb_tokenizer() {
         "\"decoder\":{\"type\":\"Metaspace\",\"replacement\":\"\\u2581\",\"prepend_scheme\":\"always\"}",
         "}"
     ));
-    assert!(tok_json.len() >= 32 * 1024 * 1024, "expected >=32MB tokenizer, got {}", tok_json.len());
+    assert!(
+        tok_json.len() >= 32 * 1024 * 1024,
+        "expected >=32MB tokenizer, got {}",
+        tok_json.len()
+    );
     fs::write(model_dir.join("tokenizer.json"), tok_json.as_bytes()).unwrap();
 
     let sockets = socket_dir::SocketDir::new();
-    let sock_dir = sockets.0.join(format!("aug_moe_cli_{}", std::process::id()));
+    let sock_dir = sockets
+        .0
+        .join(format!("aug_moe_cli_{}", std::process::id()));
     let _ = fs::remove_dir_all(&sock_dir);
     fs::create_dir_all(&sock_dir).unwrap();
     let sock_path = sock_dir.join("cli.sock");
@@ -1760,12 +2069,18 @@ fn test_daemon_cli_serve_startup_once_and_32mb_tokenizer() {
     }
     assert!(sock_path.exists(), "CLI serve socket never appeared");
     assert_eq!(
-        fs::symlink_metadata(&sock_path).unwrap().permissions().mode() & 0o777,
+        fs::symlink_metadata(&sock_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
         0o600
     );
 
     let mut stream = UnixStream::connect(&sock_path).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     writeln!(stream, r#"{{"id":"h1","op":"health"}}"#).unwrap();
     stream.flush().unwrap();
@@ -1776,13 +2091,20 @@ fn test_daemon_cli_serve_startup_once_and_32mb_tokenizer() {
     assert_eq!(h.get("threads").and_then(|v| v.as_u64()), Some(2));
     assert_eq!(h.get("dense_mode").and_then(|v| v.as_str()), Some("liquid"));
 
-    writeln!(stream, r#"{{"id":"i1","prompt":"hello world","max_tokens":2,"temperature":0}}"#).unwrap();
+    writeln!(
+        stream,
+        r#"{{"id":"i1","prompt":"hello world","max_tokens":2,"temperature":0}}"#
+    )
+    .unwrap();
     stream.flush().unwrap();
     line.clear();
     reader.read_line(&mut line).unwrap();
     let r = strict_json_parse(line.trim()).unwrap();
     assert_eq!(r.get("ok").and_then(|v| v.as_bool()), Some(true));
-    assert_eq!(r.get("peak_live_expert_mmaps").and_then(|v| v.as_u64()), Some(1));
+    assert_eq!(
+        r.get("peak_live_expert_mmaps").and_then(|v| v.as_u64()),
+        Some(1)
+    );
 
     writeln!(stream, r#"{{"id":"s1","op":"shutdown"}}"#).unwrap();
     stream.flush().unwrap();
@@ -1800,7 +2122,9 @@ fn test_simd_dot_product_and_4acc_moe_parity_and_threads() {
     use augur_gemma4_moe_infer::safetensors::{dot_bf16_bytes, dot_f16_bytes, dot_f32_bytes};
 
     for len in [1usize, 7, 8, 13, 64, 131] {
-        let x: Vec<f32> = (0..len).map(|i| ((i as f32) * 0.125 - 1.5) * 0.25).collect();
+        let x: Vec<f32> = (0..len)
+            .map(|i| ((i as f32) * 0.125 - 1.5) * 0.25)
+            .collect();
         let mut f32_bytes = Vec::with_capacity(len * 4);
         let mut bf16_bytes = Vec::with_capacity(len * 2);
         let mut f16_bytes = Vec::with_capacity(len * 2);
@@ -1832,9 +2156,18 @@ fn test_simd_dot_product_and_4acc_moe_parity_and_threads() {
             ref_f16 += f16_w * xv;
         }
 
-        assert!((dot_f32_bytes(&f32_bytes, &x) - ref_f32).abs() <= 1e-5, "f32 len={len}");
-        assert!((dot_bf16_bytes(&bf16_bytes, &x) - ref_bf16).abs() <= 1e-5, "bf16 len={len}");
-        assert!((dot_f16_bytes(&f16_bytes, &x) - ref_f16).abs() <= 1e-5, "f16 len={len}");
+        assert!(
+            (dot_f32_bytes(&f32_bytes, &x) - ref_f32).abs() <= 1e-5,
+            "f32 len={len}"
+        );
+        assert!(
+            (dot_bf16_bytes(&bf16_bytes, &x) - ref_bf16).abs() <= 1e-5,
+            "bf16 len={len}"
+        );
+        assert!(
+            (dot_f16_bytes(&f16_bytes, &x) - ref_f16).abs() <= 1e-5,
+            "f16 len={len}"
+        );
     }
 
     // Mismatched row length must fail closed before SIMD dispatch
@@ -1866,9 +2199,11 @@ fn test_simd_dot_product_and_4acc_moe_parity_and_threads() {
             lora_b_offset: 0,
             lora_b_bytes: 0,
         };
-        let e_fast = matvec_proj_from_slices(&make_spec(4), &[], &[0x03], &[1.0; 4], 1).unwrap_err();
+        let e_fast =
+            matvec_proj_from_slices(&make_spec(4), &[], &[0x03], &[1.0; 4], 1).unwrap_err();
         assert_eq!(e_fast.code, "invalid_quant_code");
-        let e_tail = matvec_proj_from_slices(&make_spec(5), &[], &[0x55, 0x03], &[1.0; 5], 1).unwrap_err();
+        let e_tail =
+            matvec_proj_from_slices(&make_spec(5), &[], &[0x55, 0x03], &[1.0; 5], 1).unwrap_err();
         assert_eq!(e_tail.code, "invalid_quant_code");
     }
 
@@ -1886,17 +2221,30 @@ fn test_simd_dot_product_and_4acc_moe_parity_and_threads() {
         let mut logits4 = Vec::new();
         for (pos, &tok) in prompt.iter().enumerate() {
             logits4 = e4
-                .forward_token_with_telemetry(tok, pos, &mut kv4, pos + 1 == prompt.len(), &mut tel4)
+                .forward_token_with_telemetry(
+                    tok,
+                    pos,
+                    &mut kv4,
+                    pos + 1 == prompt.len(),
+                    &mut tel4,
+                )
                 .unwrap();
         }
         assert_eq!(tel4.peak_live_expert_mmaps, 1);
         assert_eq!(ref_logits.len(), logits4.len());
         for (a, b) in ref_logits.iter().zip(logits4.iter()) {
-            assert!((a - b).abs() <= 1e-5, "SIMD/unrolled vs naive diff {} > 1e-5", (a - b).abs());
+            assert!(
+                (a - b).abs() <= 1e-5,
+                "SIMD/unrolled vs naive diff {} > 1e-5",
+                (a - b).abs()
+            );
         }
         let (g1, _) = e1.generate_with_telemetry(&prompt, 6, 0.0, 1.0, 1).unwrap();
         let (g4, tel_g4) = e4.generate_with_telemetry(&prompt, 6, 0.0, 1.0, 1).unwrap();
-        assert_eq!(g1, g4, "bit-exact parity --threads 1 vs --threads 4 required");
+        assert_eq!(
+            g1, g4,
+            "bit-exact parity --threads 1 vs --threads 4 required"
+        );
         assert_eq!(tel_g4.peak_live_expert_mmaps, 1);
     }
 }
@@ -1920,22 +2268,30 @@ fn test_verified_expert_pack_cache_0600_bit_exact_and_tamper_eviction() {
         }
     }
 
-    let engine = Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 2).unwrap();
+    let engine =
+        Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 2).unwrap();
     assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), 0);
 
     let prompt = [1u32, 3, 5, 7];
 
     // 1. Cold vs warm generation: bit-exact tokens & logits, identical pack telemetry, peak mmaps == 1.
-    let (gen_cold, tel_cold) = engine.generate_with_telemetry(&prompt, 6, 0.0, 1.0, 1).unwrap();
+    let (gen_cold, tel_cold) = engine
+        .generate_with_telemetry(&prompt, 6, 0.0, 1.0, 1)
+        .unwrap();
     assert!(tel_cold.verified_cache_misses > 0);
     assert_eq!(tel_cold.peak_live_expert_mmaps, 1);
     let populated_after_cold = engine.moe.verified_cache_populated_count().unwrap();
     assert_eq!(populated_after_cold, tel_cold.unique_packs_opened.len());
 
-    let (gen_warm, tel_warm) = engine.generate_with_telemetry(&prompt, 6, 0.0, 1.0, 1).unwrap();
+    let (gen_warm, tel_warm) = engine
+        .generate_with_telemetry(&prompt, 6, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(gen_cold, gen_warm);
     assert_eq!(tel_warm.verified_cache_misses, 0);
-    assert_eq!(tel_warm.verified_cache_hits, tel_warm.opened_pack_paths.len());
+    assert_eq!(
+        tel_warm.verified_cache_hits,
+        tel_warm.opened_pack_paths.len()
+    );
     assert!(tel_warm.verified_cache_hits > 0);
     assert_eq!(tel_warm.opened_pack_paths, tel_cold.opened_pack_paths);
     assert_eq!(tel_warm.unique_packs_opened, tel_cold.unique_packs_opened);
@@ -1947,7 +2303,13 @@ fn test_verified_expert_pack_cache_0600_bit_exact_and_tamper_eviction() {
     let mut logits_warm = Vec::new();
     for (pos, &tok) in prompt.iter().enumerate() {
         logits_warm = engine
-            .forward_token_with_telemetry(tok, pos, &mut kv_warm, pos + 1 == prompt.len(), &mut tel_logits_warm)
+            .forward_token_with_telemetry(
+                tok,
+                pos,
+                &mut kv_warm,
+                pos + 1 == prompt.len(),
+                &mut tel_logits_warm,
+            )
             .unwrap();
     }
     assert_eq!(tel_logits_warm.verified_cache_misses, 0);
@@ -1971,11 +2333,21 @@ fn test_verified_expert_pack_cache_0600_bit_exact_and_tamper_eviction() {
             .unwrap();
     }
     assert_eq!(tel_logits_uncached.verified_cache_hits, 0);
-    assert_eq!(tel_logits_warm.opened_pack_paths, tel_logits_uncached.opened_pack_paths);
-    assert_eq!(tel_logits_warm.unique_packs_opened, tel_logits_uncached.unique_packs_opened);
+    assert_eq!(
+        tel_logits_warm.opened_pack_paths,
+        tel_logits_uncached.opened_pack_paths
+    );
+    assert_eq!(
+        tel_logits_warm.unique_packs_opened,
+        tel_logits_uncached.unique_packs_opened
+    );
     assert_eq!(logits_warm.len(), logits_uncached.len());
     for (idx, (&w, &u)) in logits_warm.iter().zip(logits_uncached.iter()).enumerate() {
-        assert_eq!(w.to_bits(), u.to_bits(), "bit-exact logit mismatch at {idx}: {w} != {u}");
+        assert_eq!(
+            w.to_bits(),
+            u.to_bits(),
+            "bit-exact logit mismatch at {idx}: {w} != {u}"
+        );
     }
 
     // 2. Concurrent multi-thread reuse on shared MoeBundle.
@@ -2055,19 +2427,36 @@ fn test_verified_expert_pack_cache_0600_bit_exact_and_tamper_eviction() {
     let mut tel_tamper_a = MoeRunTelemetry::default();
     let err_a = engine
         .moe
-        .compute_expert_mlp(l0, e0, &x_vec, HiddenActivation::GeluTanh, 1, &mut tel_tamper_a)
+        .compute_expert_mlp(
+            l0,
+            e0,
+            &x_vec,
+            HiddenActivation::GeluTanh,
+            1,
+            &mut tel_tamper_a,
+        )
         .unwrap_err();
     assert_eq!(err_a.code, "moe_pack_sha_mismatch");
     assert_eq!(err_a.exit_code, 65);
     assert_eq!(tel_tamper_a.verified_cache_hits, 0);
     assert_eq!(tel_tamper_a.verified_cache_misses, 1);
-    assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), before_evict_cnt - 1);
+    assert_eq!(
+        engine.moe.verified_cache_populated_count().unwrap(),
+        before_evict_cnt - 1
+    );
 
     // Repeat against uncached tampered slot: failed verification must never be cached.
     let mut tel_tamper_a2 = MoeRunTelemetry::default();
     let err_a2 = engine
         .moe
-        .compute_expert_mlp(l0, e0, &x_vec, HiddenActivation::GeluTanh, 1, &mut tel_tamper_a2)
+        .compute_expert_mlp(
+            l0,
+            e0,
+            &x_vec,
+            HiddenActivation::GeluTanh,
+            1,
+            &mut tel_tamper_a2,
+        )
         .unwrap_err();
     assert_eq!(err_a2.code, "moe_pack_sha_mismatch");
     assert_eq!(tel_tamper_a2.verified_cache_hits, 0);
@@ -2080,11 +2469,21 @@ fn test_verified_expert_pack_cache_0600_bit_exact_and_tamper_eviction() {
     let mut tel_rewarm = MoeRunTelemetry::default();
     let out_rewarm = engine
         .moe
-        .compute_expert_mlp(l0, e0, &x_vec, HiddenActivation::GeluTanh, 1, &mut tel_rewarm)
+        .compute_expert_mlp(
+            l0,
+            e0,
+            &x_vec,
+            HiddenActivation::GeluTanh,
+            1,
+            &mut tel_rewarm,
+        )
         .unwrap();
     assert_eq!(out_rewarm, out_ref);
     assert_eq!(tel_rewarm.verified_cache_misses, 1);
-    assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), before_evict_cnt);
+    assert_eq!(
+        engine.moe.verified_cache_populated_count().unwrap(),
+        before_evict_cnt
+    );
 
     // 3b. In-place size-preserving overwrite (without utime): MUST evict & fail closed!
     std::thread::sleep(std::time::Duration::from_millis(12));
@@ -2095,13 +2494,23 @@ fn test_verified_expert_pack_cache_0600_bit_exact_and_tamper_eviction() {
     let mut tel_tamper_b = MoeRunTelemetry::default();
     let err_b = engine
         .moe
-        .compute_expert_mlp(l0, e0, &x_vec, HiddenActivation::GeluTanh, 1, &mut tel_tamper_b)
+        .compute_expert_mlp(
+            l0,
+            e0,
+            &x_vec,
+            HiddenActivation::GeluTanh,
+            1,
+            &mut tel_tamper_b,
+        )
         .unwrap_err();
     assert_eq!(err_b.code, "moe_pack_sha_mismatch");
     assert_eq!(err_b.exit_code, 65);
     assert_eq!(tel_tamper_b.verified_cache_hits, 0);
     assert_eq!(tel_tamper_b.verified_cache_misses, 1);
-    assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), before_evict_cnt - 1);
+    assert_eq!(
+        engine.moe.verified_cache_populated_count().unwrap(),
+        before_evict_cnt - 1
+    );
 
     // Restore valid 0600 file and re-warm.
     fs::write(&pack_path, &orig_bytes).unwrap();
@@ -2109,7 +2518,14 @@ fn test_verified_expert_pack_cache_0600_bit_exact_and_tamper_eviction() {
     let mut tel_rewarm2 = MoeRunTelemetry::default();
     engine
         .moe
-        .compute_expert_mlp(l0, e0, &x_vec, HiddenActivation::GeluTanh, 1, &mut tel_rewarm2)
+        .compute_expert_mlp(
+            l0,
+            e0,
+            &x_vec,
+            HiddenActivation::GeluTanh,
+            1,
+            &mut tel_rewarm2,
+        )
         .unwrap();
     assert_eq!(tel_rewarm2.verified_cache_misses, 1);
 
@@ -2124,13 +2540,23 @@ fn test_verified_expert_pack_cache_0600_bit_exact_and_tamper_eviction() {
     let mut tel_tamper_same_len = MoeRunTelemetry::default();
     let err_same_len = engine
         .moe
-        .compute_expert_mlp(l0, e0, &x_vec, HiddenActivation::GeluTanh, 1, &mut tel_tamper_same_len)
+        .compute_expert_mlp(
+            l0,
+            e0,
+            &x_vec,
+            HiddenActivation::GeluTanh,
+            1,
+            &mut tel_tamper_same_len,
+        )
         .unwrap_err();
     assert_eq!(err_same_len.code, "moe_pack_sha_mismatch");
     assert_eq!(err_same_len.exit_code, 65);
     assert_eq!(tel_tamper_same_len.verified_cache_hits, 0);
     assert_eq!(tel_tamper_same_len.verified_cache_misses, 1);
-    assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), before_evict_cnt - 1);
+    assert_eq!(
+        engine.moe.verified_cache_populated_count().unwrap(),
+        before_evict_cnt - 1
+    );
 
     // Re-warm valid pack so truncated replacement also tests eviction on new inode + changed size.
     fs::write(&pack_path, &orig_bytes).unwrap();
@@ -2138,9 +2564,19 @@ fn test_verified_expert_pack_cache_0600_bit_exact_and_tamper_eviction() {
     let mut tel_rewarm3 = MoeRunTelemetry::default();
     engine
         .moe
-        .compute_expert_mlp(l0, e0, &x_vec, HiddenActivation::GeluTanh, 1, &mut tel_rewarm3)
+        .compute_expert_mlp(
+            l0,
+            e0,
+            &x_vec,
+            HiddenActivation::GeluTanh,
+            1,
+            &mut tel_rewarm3,
+        )
         .unwrap();
-    assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), before_evict_cnt);
+    assert_eq!(
+        engine.moe.verified_cache_populated_count().unwrap(),
+        before_evict_cnt
+    );
 
     let mut shorter = orig_bytes[..orig_bytes.len() - 16].to_vec();
     shorter[0] ^= 0x01;
@@ -2151,13 +2587,23 @@ fn test_verified_expert_pack_cache_0600_bit_exact_and_tamper_eviction() {
     let mut tel_tamper_c = MoeRunTelemetry::default();
     let err_c = engine
         .moe
-        .compute_expert_mlp(l0, e0, &x_vec, HiddenActivation::GeluTanh, 1, &mut tel_tamper_c)
+        .compute_expert_mlp(
+            l0,
+            e0,
+            &x_vec,
+            HiddenActivation::GeluTanh,
+            1,
+            &mut tel_tamper_c,
+        )
         .unwrap_err();
     assert_eq!(err_c.code, "moe_pack_len_mismatch");
     assert_eq!(err_c.exit_code, 65);
     assert_eq!(tel_tamper_c.verified_cache_hits, 0);
     assert_eq!(tel_tamper_c.verified_cache_misses, 1);
-    assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), before_evict_cnt - 1);
+    assert_eq!(
+        engine.moe.verified_cache_populated_count().unwrap(),
+        before_evict_cnt - 1
+    );
 
     // Fresh CLI infer against tampered 0600 pack must exit 65.
     let infer_bin = env!("CARGO_BIN_EXE_augur-gemma4-moe-infer");
@@ -2196,7 +2642,8 @@ fn test_verified_expert_pack_open_error_evicts_only_affected_slot() {
         }
     }
 
-    let engine = Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 1).unwrap();
+    let engine =
+        Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 1).unwrap();
     let x = det_vec(engine.config.hidden_size, 777, 0.2);
 
     let mut t0_cold = MoeRunTelemetry::default();
@@ -2219,7 +2666,10 @@ fn test_verified_expert_pack_open_error_evicts_only_affected_slot() {
             .unwrap(),
         out0
     );
-    assert_eq!((t0_warm.verified_cache_hits, t0_warm.verified_cache_misses), (1, 0));
+    assert_eq!(
+        (t0_warm.verified_cache_hits, t0_warm.verified_cache_misses),
+        (1, 0)
+    );
 
     let p0 = moe_dir.join("experts/L0000_E0000.moe.bin");
     let orig_p0 = fs::read(&p0).unwrap();
@@ -2245,7 +2695,10 @@ fn test_verified_expert_pack_open_error_evicts_only_affected_slot() {
         out1
     );
     assert_eq!(
-        (t1_still_warm.verified_cache_hits, t1_still_warm.verified_cache_misses),
+        (
+            t1_still_warm.verified_cache_hits,
+            t1_still_warm.verified_cache_misses
+        ),
         (1, 0)
     );
 
@@ -2257,12 +2710,22 @@ fn test_verified_expert_pack_open_error_evicts_only_affected_slot() {
     assert_eq!(
         engine
             .moe
-            .compute_expert_mlp(0, 0, &x, HiddenActivation::GeluTanh, 1, &mut t0_after_restore)
+            .compute_expert_mlp(
+                0,
+                0,
+                &x,
+                HiddenActivation::GeluTanh,
+                1,
+                &mut t0_after_restore
+            )
             .unwrap(),
         out0
     );
     assert_eq!(
-        (t0_after_restore.verified_cache_hits, t0_after_restore.verified_cache_misses),
+        (
+            t0_after_restore.verified_cache_hits,
+            t0_after_restore.verified_cache_misses
+        ),
         (0, 1)
     );
     assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), 2);
@@ -2287,7 +2750,10 @@ fn test_verified_expert_pack_open_error_evicts_only_affected_slot() {
         out1
     );
     assert_eq!(
-        (t1_still_warm2.verified_cache_hits, t1_still_warm2.verified_cache_misses),
+        (
+            t1_still_warm2.verified_cache_hits,
+            t1_still_warm2.verified_cache_misses
+        ),
         (1, 0)
     );
 
@@ -2301,7 +2767,10 @@ fn test_verified_expert_pack_open_error_evicts_only_affected_slot() {
             .unwrap(),
         out0
     );
-    assert_eq!((t0_final.verified_cache_hits, t0_final.verified_cache_misses), (0, 1));
+    assert_eq!(
+        (t0_final.verified_cache_hits, t0_final.verified_cache_misses),
+        (0, 1)
+    );
     assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), 2);
 }
 
@@ -2321,7 +2790,8 @@ fn test_verified_expert_pack_same_jiffy_0ms_immediate_overwrite_zero_corruption(
     let orig_p0 = fs::read(&p0).unwrap();
     let bad_byte = [orig_p0[0] ^ 0x55];
 
-    let engine = Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 1).unwrap();
+    let engine =
+        Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 1).unwrap();
     let x = det_vec(engine.config.hidden_size, 909, 0.25);
 
     let mut t_ref = MoeRunTelemetry::default();
@@ -2342,7 +2812,10 @@ fn test_verified_expert_pack_same_jiffy_0ms_immediate_overwrite_zero_corruption(
             .compute_expert_mlp(0, 0, &x, HiddenActivation::GeluTanh, 1, &mut t_warm)
             .unwrap();
         assert_eq!(warm_out, expected, "iter={iter} warm mismatch");
-        assert_eq!((t_warm.verified_cache_hits, t_warm.verified_cache_misses), (0, 1));
+        assert_eq!(
+            (t_warm.verified_cache_hits, t_warm.verified_cache_misses),
+            (0, 1)
+        );
         assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), 1);
 
         {
@@ -2356,11 +2829,21 @@ fn test_verified_expert_pack_same_jiffy_0ms_immediate_overwrite_zero_corruption(
             .moe
             .compute_expert_mlp(0, 0, &x, HiddenActivation::GeluTanh, 1, &mut t_bad)
             .unwrap_err();
-        assert_eq!(err.code, "moe_pack_sha_mismatch", "iter={iter} silent hit/wrong error");
+        assert_eq!(
+            err.code, "moe_pack_sha_mismatch",
+            "iter={iter} silent hit/wrong error"
+        );
         assert_eq!(err.exit_code, 65, "iter={iter}");
-        assert_eq!(t_bad.verified_cache_hits, 0, "iter={iter} hit on corrupted pack");
+        assert_eq!(
+            t_bad.verified_cache_hits, 0,
+            "iter={iter} hit on corrupted pack"
+        );
         assert_eq!(t_bad.verified_cache_misses, 1, "iter={iter}");
-        assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), 0, "iter={iter}");
+        assert_eq!(
+            engine.moe.verified_cache_populated_count().unwrap(),
+            0,
+            "iter={iter}"
+        );
     }
 }
 
@@ -2420,7 +2903,11 @@ fn test_verified_expert_pack_concurrent_settle_tamper_fails_closed() {
 
         if let Err(err_race) = res_race {
             assert_eq!(err_race.exit_code, 65, "iter={iter}");
-            assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), 0, "iter={iter}");
+            assert_eq!(
+                engine.moe.verified_cache_populated_count().unwrap(),
+                0,
+                "iter={iter}"
+            );
         }
 
         // Subsequent call against overwritten pack MUST NEVER serve cached corrupted weights.
@@ -2430,9 +2917,16 @@ fn test_verified_expert_pack_concurrent_settle_tamper_fails_closed() {
             .moe
             .compute_expert_mlp(0, 0, &x, HiddenActivation::GeluTanh, 1, &mut t_later)
             .unwrap_err();
-        assert_eq!(err_later.exit_code, 65, "iter={iter} poisoned cache served tampered floats");
+        assert_eq!(
+            err_later.exit_code, 65,
+            "iter={iter} poisoned cache served tampered floats"
+        );
         assert_eq!(t_later.verified_cache_hits, 0, "iter={iter}");
-        assert_eq!(engine.moe.verified_cache_populated_count().unwrap(), 0, "iter={iter}");
+        assert_eq!(
+            engine.moe.verified_cache_populated_count().unwrap(),
+            0,
+            "iter={iter}"
+        );
     }
 }
 
@@ -2451,8 +2945,12 @@ fn test_http_bridge_bind_gates_ro_neither_flag_and_marker_stripping() {
     impl Drop for EnvRoGuard {
         fn drop(&mut self) {
             match &self.orig {
-                Some(v) => unsafe { std::env::set_var("AUGUR_READ_ONLY", v); },
-                None => unsafe { std::env::remove_var("AUGUR_READ_ONLY"); },
+                Some(v) => unsafe {
+                    std::env::set_var("AUGUR_READ_ONLY", v);
+                },
+                None => unsafe {
+                    std::env::remove_var("AUGUR_READ_ONLY");
+                },
             }
         }
     }
@@ -2461,18 +2959,37 @@ fn test_http_bridge_bind_gates_ro_neither_flag_and_marker_stripping() {
             _lock: env_lock().lock().unwrap_or_else(|p| p.into_inner()),
             orig: std::env::var_os("AUGUR_READ_ONLY"),
         };
-        unsafe { std::env::set_var("AUGUR_READ_ONLY", "1"); }
-        let ro_lib_err = bind_http_listener(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap_err();
+        unsafe {
+            std::env::set_var("AUGUR_READ_ONLY", "1");
+        }
+        let ro_lib_err =
+            bind_http_listener(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str())
+                .unwrap_err();
         assert_eq!(ro_lib_err.exit_code, 64);
 
-        unsafe { std::env::remove_var("AUGUR_READ_ONLY"); }
-        assert!(validate_http_bind_addr(format!("{}:8080", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).is_ok());
-        assert!(validate_http_bind_addr(format!("[{}]:8080", std::net::Ipv6Addr::from(0x1u128)).as_str()).is_ok());
-        assert!(validate_http_bind_addr(format!("{}:8080", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()).is_ok());
+        unsafe {
+            std::env::remove_var("AUGUR_READ_ONLY");
+        }
+        assert!(validate_http_bind_addr(
+            format!("{}:8080", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()
+        )
+        .is_ok());
+        assert!(validate_http_bind_addr(
+            format!("[{}]:8080", std::net::Ipv6Addr::from(0x1u128)).as_str()
+        )
+        .is_ok());
+        assert!(validate_http_bind_addr(
+            format!("{}:8080", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()
+        )
+        .is_ok());
         for bad in [
             format!("{}:8080", std::net::Ipv4Addr::new(0, 0, 0, 0)).as_str(),
             "[::]:8080",
-            format!("[{}]:8080", std::net::Ipv4Addr::new(127, 0, 0, 1).to_ipv6_mapped()).as_str(),
+            format!(
+                "[{}]:8080",
+                std::net::Ipv4Addr::new(127, 0, 0, 1).to_ipv6_mapped()
+            )
+            .as_str(),
             format!("{}:8080", std::net::Ipv4Addr::new(127, 0, 0, 2)).as_str(),
             format!("{}:8080", std::net::Ipv4Addr::new(172, 17, 0, 1)).as_str(),
             format!("{}:8080", std::net::Ipv4Addr::new(192, 168, 1, 10)).as_str(),
@@ -2503,7 +3020,10 @@ fn test_http_bridge_bind_gates_ro_neither_flag_and_marker_stripping() {
         "</s>",
         "<bos>",
     ] {
-        assert!(!cleaned.contains(forbidden), "leaked marker {forbidden} in '{cleaned}'");
+        assert!(
+            !cleaned.contains(forbidden),
+            "leaked marker {forbidden} in '{cleaned}'"
+        );
     }
 
     // 3. Gemma-4 chat formatting + system folding + multi-turn + stop trimming
@@ -2531,12 +3051,19 @@ fn test_http_bridge_bind_gates_ro_neither_flag_and_marker_stripping() {
         "<|turn>user\nBe concise.\n\nHello<turn|>\n<|turn>model\nHi!<turn|>\n<|turn>user\nNext?<turn|>\n<|turn>model\n<|channel>thought\n<channel|>"
     );
     assert!(!formatted.contains("<|thought>") && !formatted.contains("<thought|>"));
-    assert_eq!(trim_stop_markers("answer<turn|>extra"), ("answer".to_string(), true));
-    assert_eq!(trim_stop_markers("clean reply"), ("clean reply".to_string(), false));
+    assert_eq!(
+        trim_stop_markers("answer<turn|>extra"),
+        ("answer".to_string(), true)
+    );
+    assert_eq!(
+        trim_stop_markers("clean reply"),
+        ("clean reply".to_string(), false)
+    );
 
     // 4. CLI gates on serve: AUGUR_READ_ONLY=1 -> rc=64, neither flag -> rc=2, public/non-allowlist -> rc=65
     let td = TempDir::new("http_bridge_cli_gates");
-    let (model_dir, moe_dir, _) = build_synthetic_moe_fixture(&td.path, "google/gemma-4-26B-A4B-it", false);
+    let (model_dir, moe_dir, _) =
+        build_synthetic_moe_fixture(&td.path, "google/gemma-4-26B-A4B-it", false);
     let infer_bin = env!("CARGO_BIN_EXE_augur-gemma4-moe-infer");
 
     let ro_out = Command::new(infer_bin)
@@ -2567,7 +3094,12 @@ fn test_http_bridge_bind_gates_ro_neither_flag_and_marker_stripping() {
         .unwrap();
     assert_eq!(neither_out.status.code(), Some(2));
 
-    for bad_ip in [format!("{}:18999", std::net::Ipv4Addr::new(0, 0, 0, 0)).as_str(), "[::]:18999", format!("{}:18999", std::net::Ipv4Addr::new(192, 168, 1, 99)).as_str(), format!("{}:18999", std::net::Ipv4Addr::new(172, 17, 0, 1)).as_str()] {
+    for bad_ip in [
+        format!("{}:18999", std::net::Ipv4Addr::new(0, 0, 0, 0)).as_str(),
+        "[::]:18999",
+        format!("{}:18999", std::net::Ipv4Addr::new(192, 168, 1, 99)).as_str(),
+        format!("{}:18999", std::net::Ipv4Addr::new(172, 17, 0, 1)).as_str(),
+    ] {
         let out = Command::new(infer_bin)
             .args([
                 "serve",
@@ -2581,7 +3113,11 @@ fn test_http_bridge_bind_gates_ro_neither_flag_and_marker_stripping() {
             .env_remove("AUGUR_READ_ONLY")
             .output()
             .unwrap();
-        assert_eq!(out.status.code(), Some(65), "CLI must reject --http-bind {bad_ip} rc=65");
+        assert_eq!(
+            out.status.code(),
+            Some(65),
+            "CLI must reject --http-bind {bad_ip} rc=65"
+        );
     }
 }
 
@@ -2599,14 +3135,20 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
 
     fn http_roundtrip(addr: &str, raw_req: &[u8]) -> (u16, String, String) {
         let mut stream = TcpStream::connect(addr).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-        stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
         let _ = stream.write_all(raw_req);
         let _ = stream.flush();
         let mut resp = Vec::new();
         stream.read_to_end(&mut resp).unwrap();
         let raw_s = String::from_utf8(resp).unwrap();
-        let (head, body) = raw_s.split_once("\r\n\r\n").expect("HTTP CRLF header boundary");
+        let (head, body) = raw_s
+            .split_once("\r\n\r\n")
+            .expect("HTTP CRLF header boundary");
         let first = head.lines().next().unwrap();
         let status = first
             .split_ascii_whitespace()
@@ -2623,7 +3165,8 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
 
     // Also verify invalid handle_http_request_with_lock edge cases directly (unit-level parity check).
     {
-        let eng = Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 1).unwrap();
+        let eng =
+            Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 1).unwrap();
         let tok = augur_gemma4_moe_infer::tokenizer::Tokenizer::from_file(
             &model_dir.join("tokenizer.json"),
             eng.config.bos_token_id,
@@ -2687,7 +3230,10 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
             &seq,
         );
         assert_eq!(st_st, 200, "stream:true failed: {b_st}");
-        assert!(b_st.contains("data: [DONE]\n\n"), "missing SSE DONE sentinel: {b_st}");
+        assert!(
+            b_st.contains("data: [DONE]\n\n"),
+            "missing SSE DONE sentinel: {b_st}"
+        );
         assert!(
             b_st.contains(r#""object":"chat.completion.chunk""#),
             "missing SSE chunk object: {b_st}"
@@ -2697,7 +3243,16 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
             405
         );
         assert_eq!(
-            handle_http_request_with_lock(&eng, &tok, "GET", "/v1/chat/completions", b"", None, &seq).0,
+            handle_http_request_with_lock(
+                &eng,
+                &tok,
+                "GET",
+                "/v1/chat/completions",
+                b"",
+                None,
+                &seq
+            )
+            .0,
             405
         );
         assert_eq!(
@@ -2707,13 +3262,19 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
     }
 
     let sockets = socket_dir::SocketDir::new();
-    let sock_dir = sockets.0.join(format!("aug_http_cli_{}", std::process::id()));
+    let sock_dir = sockets
+        .0
+        .join(format!("aug_http_cli_{}", std::process::id()));
     let _ = fs::remove_dir_all(&sock_dir);
     fs::create_dir_all(&sock_dir).unwrap();
     let sock_path = sock_dir.join("bridge.sock");
 
-    let probe_listener = TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
-    let http_addr = format!("{LOOPBACK_V4}:{}", probe_listener.local_addr().unwrap().port());
+    let probe_listener =
+        TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+    let http_addr = format!(
+        "{LOOPBACK_V4}:{}",
+        probe_listener.local_addr().unwrap().port()
+    );
     drop(probe_listener);
 
     struct ChildGuard(std::process::Child);
@@ -2725,25 +3286,27 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
     }
 
     let infer_bin = env!("CARGO_BIN_EXE_augur-gemma4-moe-infer");
-    let mut child = ChildGuard(Command::new(infer_bin)
-        .args([
-            "serve",
-            "--socket",
-            sock_path.to_str().unwrap(),
-            "--http-bind",
-            &http_addr,
-            "--hf-dir",
-            model_dir.to_str().unwrap(),
-            "--moe-bundle",
-            moe_dir.to_str().unwrap(),
-            "--dense-liquid-bundle",
-            dense_dir.to_str().unwrap(),
-            "--threads",
-            "2",
-        ])
-        .env_remove("AUGUR_READ_ONLY")
-        .spawn()
-        .unwrap());
+    let mut child = ChildGuard(
+        Command::new(infer_bin)
+            .args([
+                "serve",
+                "--socket",
+                sock_path.to_str().unwrap(),
+                "--http-bind",
+                &http_addr,
+                "--hf-dir",
+                model_dir.to_str().unwrap(),
+                "--moe-bundle",
+                moe_dir.to_str().unwrap(),
+                "--dense-liquid-bundle",
+                dense_dir.to_str().unwrap(),
+                "--threads",
+                "2",
+            ])
+            .env_remove("AUGUR_READ_ONLY")
+            .spawn()
+            .unwrap(),
+    );
 
     // Wait for BOTH Unix socket and TCP HTTP port to be ready.
     let mut health_resp: Option<(u16, String, String)> = None;
@@ -2795,10 +3358,15 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
     assert_eq!(st_chat, 200, "unexpected chat body: {body_chat}");
     let cj = strict_json_parse(&body_chat).unwrap();
     assert!(
-        cj.get("id").and_then(|v| v.as_str()).is_some_and(|s| s.starts_with("augur-")),
+        cj.get("id")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| s.starts_with("augur-")),
         "missing augur- id prefix"
     );
-    assert_eq!(cj.get("object").and_then(|v| v.as_str()), Some("chat.completion"));
+    assert_eq!(
+        cj.get("object").and_then(|v| v.as_str()),
+        Some("chat.completion")
+    );
     assert_eq!(
         cj.get("model").and_then(|v| v.as_str()),
         Some("augur-gemma4-26b-a4b-pure-rust")
@@ -2806,9 +3374,19 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
     let choices = cj.get("choices").and_then(|v| v.as_arr()).unwrap();
     assert_eq!(choices.len(), 1);
     let msg_obj = choices[0].get("message").unwrap();
-    assert_eq!(msg_obj.get("role").and_then(|v| v.as_str()), Some("assistant"));
-    let http_reply = msg_obj.get("content").and_then(|v| v.as_str()).unwrap().to_string();
-    let finish_reason = choices[0].get("finish_reason").and_then(|v| v.as_str()).unwrap();
+    assert_eq!(
+        msg_obj.get("role").and_then(|v| v.as_str()),
+        Some("assistant")
+    );
+    let http_reply = msg_obj
+        .get("content")
+        .and_then(|v| v.as_str())
+        .unwrap()
+        .to_string();
+    let finish_reason = choices[0]
+        .get("finish_reason")
+        .and_then(|v| v.as_str())
+        .unwrap();
     assert!(matches!(finish_reason, "stop" | "length"));
 
     let expected_prompt = format_gemma4_chat_prompt(&[
@@ -2825,7 +3403,9 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
     assert!(!expected_prompt.contains("Sys<|turn>"));
 
     let mut unix_stream = UnixStream::connect(&sock_path).unwrap();
-    unix_stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    unix_stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let mut unix_reader = BufReader::new(unix_stream.try_clone().unwrap());
     let unix_req = {
         let mut m = BTreeMap::new();
@@ -2843,27 +3423,62 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
     unix_reader.read_line(&mut unix_line).unwrap();
     let uj = strict_json_parse(unix_line.trim()).unwrap();
     assert_eq!(uj.get("ok").and_then(|v| v.as_bool()), Some(true));
-    assert_eq!(uj.get("peak_live_expert_mmaps").and_then(|v| v.as_u64()), Some(1));
-    assert_eq!(uj.get("reply").and_then(|v| v.as_str()), Some(http_reply.as_str()));
+    assert_eq!(
+        uj.get("peak_live_expert_mmaps").and_then(|v| v.as_u64()),
+        Some(1)
+    );
+    assert_eq!(
+        uj.get("reply").and_then(|v| v.as_str()),
+        Some(http_reply.as_str())
+    );
 
     let usage = cj.get("usage").unwrap();
-    let p_len = uj.get("prompt_tokens").and_then(|v| v.as_arr()).unwrap().len() as u64;
-    let c_len = uj.get("generated_tokens").and_then(|v| v.as_arr()).unwrap().len() as u64;
-    assert_eq!(usage.get("prompt_tokens").and_then(|v| v.as_u64()), Some(p_len));
-    assert_eq!(usage.get("completion_tokens").and_then(|v| v.as_u64()), Some(c_len));
-    assert_eq!(usage.get("total_tokens").and_then(|v| v.as_u64()), Some(p_len + c_len));
+    let p_len = uj
+        .get("prompt_tokens")
+        .and_then(|v| v.as_arr())
+        .unwrap()
+        .len() as u64;
+    let c_len = uj
+        .get("generated_tokens")
+        .and_then(|v| v.as_arr())
+        .unwrap()
+        .len() as u64;
+    assert_eq!(
+        usage.get("prompt_tokens").and_then(|v| v.as_u64()),
+        Some(p_len)
+    );
+    assert_eq!(
+        usage.get("completion_tokens").and_then(|v| v.as_u64()),
+        Some(c_len)
+    );
+    assert_eq!(
+        usage.get("total_tokens").and_then(|v| v.as_u64()),
+        Some(p_len + c_len)
+    );
 
     // HTTP status error gates over live TCP: 404, 405, 400 (bad sampling & chunked), 413 (oversized Content-Length & headers)
     assert_eq!(
-        http_roundtrip(&http_addr, b"GET /nope HTTP/1.1\r\nHost: example.invalid\r\n\r\n").0,
+        http_roundtrip(
+            &http_addr,
+            b"GET /nope HTTP/1.1\r\nHost: example.invalid\r\n\r\n"
+        )
+        .0,
         404
     );
     assert_eq!(
-        http_roundtrip(&http_addr, b"DELETE /health HTTP/1.1\r\nHost: example.invalid\r\n\r\n").0,
+        http_roundtrip(
+            &http_addr,
+            b"DELETE /health HTTP/1.1\r\nHost: example.invalid\r\n\r\n"
+        )
+        .0,
         405
     );
     assert_eq!(
-        http_roundtrip(&http_addr, b"GET /v1/chat/completions HTTP/1.1\r\nHost: example.invalid\r\n\r\n").0,
+        http_roundtrip(
+            &http_addr,
+            b"GET /v1/chat/completions HTTP/1.1\r\nHost: example.invalid\r\n\r\n"
+        )
+        .0,
         405
     );
     assert_eq!(
@@ -2930,13 +3545,20 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
     // Concurrent HTTP + Unix requests share Mutex cleanly, then Unix shutdown exits cleanly (rc=0)
     std::thread::scope(|s| {
         let h = s.spawn(|| http_roundtrip(&http_addr, chat_http.as_bytes()));
-        writeln!(unix_stream, r#"{{"id":"u2","prompt":"hello","max_tokens":2,"temperature":0}}"#).unwrap();
+        writeln!(
+            unix_stream,
+            r#"{{"id":"u2","prompt":"hello","max_tokens":2,"temperature":0}}"#
+        )
+        .unwrap();
         unix_stream.flush().unwrap();
         let mut ul2 = String::new();
         unix_reader.read_line(&mut ul2).unwrap();
         let uj2 = strict_json_parse(ul2.trim()).unwrap();
         assert_eq!(uj2.get("ok").and_then(|v| v.as_bool()), Some(true));
-        assert_eq!(uj2.get("peak_live_expert_mmaps").and_then(|v| v.as_u64()), Some(1));
+        assert_eq!(
+            uj2.get("peak_live_expert_mmaps").and_then(|v| v.as_u64()),
+            Some(1)
+        );
         assert_eq!(h.join().unwrap().0, 200);
     });
 
@@ -2947,31 +3569,40 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
     assert!(sd_line.contains(r#""op":"shutdown""#));
 
     let exit_status = child.0.wait().unwrap();
-    assert!(exit_status.success(), "bridge shutdown must exit 0: {exit_status}");
+    assert!(
+        exit_status.success(),
+        "bridge shutdown must exit 0: {exit_status}"
+    );
     assert!(!sock_path.exists(), "socket must unlink on clean shutdown");
     let _ = fs::remove_dir_all(&sock_dir);
 
     // Standalone --http-bind mode + clean SIGTERM shutdown (exits rc=0 without leaking)
-    let probe2 = TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+    let probe2 =
+        TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
     let http_addr2 = format!("{LOOPBACK_V4}:{}", probe2.local_addr().unwrap().port());
     drop(probe2);
-    let mut child2 = ChildGuard(Command::new(infer_bin)
-        .args([
-            "serve",
-            "--http-bind",
-            &http_addr2,
-            "--hf-dir",
-            model_dir.to_str().unwrap(),
-            "--moe-bundle",
-            moe_dir.to_str().unwrap(),
-        ])
-        .env_remove("AUGUR_READ_ONLY")
-        .spawn()
-        .unwrap());
+    let mut child2 = ChildGuard(
+        Command::new(infer_bin)
+            .args([
+                "serve",
+                "--http-bind",
+                &http_addr2,
+                "--hf-dir",
+                model_dir.to_str().unwrap(),
+                "--moe-bundle",
+                moe_dir.to_str().unwrap(),
+            ])
+            .env_remove("AUGUR_READ_ONLY")
+            .spawn()
+            .unwrap(),
+    );
     let mut standalone_ok = false;
     for _ in 0..200 {
         if TcpStream::connect(&http_addr2).is_ok() {
-            let (st, _, _) = http_roundtrip(&http_addr2, b"GET /health HTTP/1.1\r\nHost: example.invalid\r\n\r\n");
+            let (st, _, _) = http_roundtrip(
+                &http_addr2,
+                b"GET /health HTTP/1.1\r\nHost: example.invalid\r\n\r\n",
+            );
             if st == 200 {
                 standalone_ok = true;
                 break;
@@ -2981,10 +3612,16 @@ fn test_http_bridge_e2e_concurrent_unix_openai_parity_limits_and_errors() {
     }
     assert!(standalone_ok, "standalone --http-bind never became healthy");
     let pid_str = child2.0.id().to_string();
-    let kill_st = Command::new("kill").args(["-TERM", &pid_str]).status().unwrap();
+    let kill_st = Command::new("kill")
+        .args(["-TERM", &pid_str])
+        .status()
+        .unwrap();
     assert!(kill_st.success());
     let c2_st = child2.0.wait().unwrap();
-    assert!(c2_st.success(), "standalone --http-bind SIGTERM must exit 0 cleanly: {c2_st}");
+    assert!(
+        c2_st.success(),
+        "standalone --http-bind SIGTERM must exit 0 cleanly: {c2_st}"
+    );
 }
 
 #[test]
@@ -3018,7 +3655,8 @@ fn test_http_bridge_stop_tokens_added_special_and_perf_dos() {
     let base_cfg_path = model_dir.join("config.json");
     let base_cfg_json = fs::read_to_string(&base_cfg_path).unwrap();
 
-    let eng0 = Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 1).unwrap();
+    let eng0 =
+        Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 1).unwrap();
     let tok0 = Tokenizer::from_file(
         &base_tok_path,
         eng0.config.bos_token_id,
@@ -3031,7 +3669,9 @@ fn test_http_bridge_stop_tokens_added_special_and_perf_dos() {
     }])
     .unwrap();
     let prompt_ids = tok0.encode(&prompt_str, true);
-    let (raw_gen, _) = eng0.generate_with_telemetry(&prompt_ids, 8, 1.0, 0.95, 42).unwrap();
+    let (raw_gen, _) = eng0
+        .generate_with_telemetry(&prompt_ids, 8, 1.0, 0.95, 42)
+        .unwrap();
     assert!(raw_gen.len() >= 4, "expected >=4 generated tokens");
 
     // Pick a generated token ID at index >= 1 absent from prompt_ids, BOS, and EOS so swapping it keeps prompt_ids identical.
@@ -3074,7 +3714,10 @@ fn test_http_bridge_stop_tokens_added_special_and_perf_dos() {
     for variant in ["literal", "added-special", "configured-eos"] {
         let mut new_vocab = vocab_obj.clone();
         new_vocab.remove(&old_piece);
-        new_vocab.insert("<end_of_turn>".to_string(), JsonValue::Int(stop_tok_id as i64));
+        new_vocab.insert(
+            "<end_of_turn>".to_string(),
+            JsonValue::Int(stop_tok_id as i64),
+        );
 
         let mut model_map = tok_root.get("model").unwrap().as_obj().unwrap().clone();
         model_map.insert("vocab".to_string(), JsonValue::Obj(new_vocab));
@@ -3090,7 +3733,10 @@ fn test_http_bridge_stop_tokens_added_special_and_perf_dos() {
                 .unwrap_or_default();
             let mut entry = BTreeMap::new();
             entry.insert("id".to_string(), JsonValue::Int(stop_tok_id as i64));
-            entry.insert("content".to_string(), JsonValue::Str("<end_of_turn>".to_string()));
+            entry.insert(
+                "content".to_string(),
+                JsonValue::Str("<end_of_turn>".to_string()),
+            );
             entry.insert("single_word".to_string(), JsonValue::Bool(false));
             entry.insert("lstrip".to_string(), JsonValue::Bool(false));
             entry.insert("rstrip".to_string(), JsonValue::Bool(false));
@@ -3100,9 +3746,18 @@ fn test_http_bridge_stop_tokens_added_special_and_perf_dos() {
             full_tok.insert("added_tokens".to_string(), JsonValue::Arr(added));
         }
 
-        let mut cfg_root = strict_json_parse(&base_cfg_json).unwrap().as_obj().unwrap().clone();
+        let mut cfg_root = strict_json_parse(&base_cfg_json)
+            .unwrap()
+            .as_obj()
+            .unwrap()
+            .clone();
         if variant == "configured-eos" {
-            let mut tc = cfg_root.get("text_config").unwrap().as_obj().unwrap().clone();
+            let mut tc = cfg_root
+                .get("text_config")
+                .unwrap()
+                .as_obj()
+                .unwrap()
+                .clone();
             let eos = vec![JsonValue::Int(2), JsonValue::Int(stop_tok_id as i64)];
             tc.insert("eos_token_id".to_string(), JsonValue::Arr(eos));
             cfg_root.insert("text_config".to_string(), JsonValue::Obj(tc));
@@ -3143,8 +3798,14 @@ fn test_http_bridge_stop_tokens_added_special_and_perf_dos() {
             .and_then(|m| m.get("content"))
             .and_then(|c| c.as_str())
             .unwrap();
-        let finish = choice.get("finish_reason").and_then(|f| f.as_str()).unwrap();
-        assert_eq!(finish, "stop", "{variant}: expected finish_reason='stop', got '{finish}'");
+        let finish = choice
+            .get("finish_reason")
+            .and_then(|f| f.as_str())
+            .unwrap();
+        assert_eq!(
+            finish, "stop",
+            "{variant}: expected finish_reason='stop', got '{finish}'"
+        );
         assert_eq!(
             content, expected_prefix,
             "{variant}: expected trimmed reply '{expected_prefix}', got '{content}'"
@@ -3179,10 +3840,16 @@ fn test_http_bridge_stop_tokens_added_special_and_perf_dos() {
         None,
         &seq,
     );
-    assert_eq!(st_err, 500, "tampered bundle must return HTTP 500, got {st_err}: {body_err}");
+    assert_eq!(
+        st_err, 500,
+        "tampered bundle must return HTTP 500, got {st_err}: {body_err}"
+    );
     let ej = strict_json_parse(&body_err).unwrap();
     let eobj = ej.get("error").unwrap();
-    assert_eq!(eobj.get("type").and_then(|v| v.as_str()), Some("server_error"));
+    assert_eq!(
+        eobj.get("type").and_then(|v| v.as_str()),
+        Some("server_error")
+    );
     assert_eq!(
         eobj.get("code").and_then(|v| v.as_str()),
         Some("moe_pack_sha_mismatch")
@@ -3223,8 +3890,14 @@ fn test_lightning_prefix_kv_cache_bit_exact_and_invalidation() {
     let p2 = [1u32, 3, 5, 9, 10];
     let (g_ref2, _) = eng.generate_with_telemetry(&p2, 4, 0.0, 1.0, 1).unwrap();
     let (g_c2, tel_c2) = eng.generate_with_prefix_cache(&p2, 4, 0.0, 1.0, 1).unwrap();
-    assert_eq!(g_c2, g_ref2, "prefix-cached generation must match full uncached prefill");
-    assert_eq!(tel_c2.prefix_cache_hits, 3, "must reuse 3 matching prefix tokens [1,3,5]");
+    assert_eq!(
+        g_c2, g_ref2,
+        "prefix-cached generation must match full uncached prefill"
+    );
+    assert_eq!(
+        tel_c2.prefix_cache_hits, 3,
+        "must reuse 3 matching prefix tokens [1,3,5]"
+    );
 
     // Exact duplicate (new_prompt == cached_prefix) skips p2.len() - 1 tokens cleanly and computes final logits
     let (g_dup, tel_dup) = eng.generate_with_prefix_cache(&p2, 4, 0.0, 1.0, 1).unwrap();
@@ -3233,17 +3906,24 @@ fn test_lightning_prefix_kv_cache_bit_exact_and_invalidation() {
 
     // Diverge at index 0 -> 0 prefix hits
     let p_div0 = [2u32, 3, 5, 7];
-    let (g_ref_div0, _) = eng.generate_with_telemetry(&p_div0, 4, 0.0, 1.0, 1).unwrap();
-    let (g_div0, tel_div0) = eng.generate_with_prefix_cache(&p_div0, 4, 0.0, 1.0, 1).unwrap();
+    let (g_ref_div0, _) = eng
+        .generate_with_telemetry(&p_div0, 4, 0.0, 1.0, 1)
+        .unwrap();
+    let (g_div0, tel_div0) = eng
+        .generate_with_prefix_cache(&p_div0, 4, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(g_div0, g_ref_div0);
     assert_eq!(tel_div0.prefix_cache_hits, 0);
 
     // 2. Cache invalidation when expert verified cache is cleared (even after uncached re-warm)
     eng.moe.clear_verified_cache().unwrap();
     assert_eq!(eng.prefix_kv_cache_tokens(), 0);
-    let _ = eng.generate_with_telemetry(&p_div0, 1, 0.0, 1.0, 1).unwrap();
-    let (g_after_clr, tel_after_clr) =
-        eng.generate_with_prefix_cache(&p_div0, 4, 0.0, 1.0, 1).unwrap();
+    let _ = eng
+        .generate_with_telemetry(&p_div0, 1, 0.0, 1.0, 1)
+        .unwrap();
+    let (g_after_clr, tel_after_clr) = eng
+        .generate_with_prefix_cache(&p_div0, 4, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(g_after_clr, g_ref_div0);
     assert_eq!(tel_after_clr.prefix_cache_hits, 0);
     assert_eq!(tel_ref1.peak_live_expert_mmaps, 1);
@@ -3278,10 +3958,11 @@ fn test_lightning_prefix_kv_cache_bit_exact_and_invalidation() {
     }
     let sid = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let sockets = socket_dir::SocketDir::new();
-    let short_dir = ShortDir(sockets.0.join(format!("aug_l01_kv_{}_{}",
-        std::process::id(),
-        sid
-    )));
+    let short_dir = ShortDir(
+        sockets
+            .0
+            .join(format!("aug_l01_kv_{}_{}", std::process::id(), sid)),
+    );
     fs::create_dir_all(&short_dir.0).unwrap();
 
     let eng_srv = Arc::new(
@@ -3296,7 +3977,8 @@ fn test_lightning_prefix_kv_cache_bit_exact_and_invalidation() {
         .unwrap(),
     );
     let sock_path = short_dir.0.join("kv.sock");
-    let probe = TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+    let probe =
+        TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
     let port = probe.local_addr().unwrap().port();
     drop(probe);
     let http_addr = format!("{LOOPBACK_V4}:{port}");
@@ -3316,25 +3998,39 @@ fn test_lightning_prefix_kv_cache_bit_exact_and_invalidation() {
     us.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut ur = BufReader::new(us.try_clone().unwrap());
     let mut line = String::new();
-    writeln!(us, r#"{{"id":1,"prompt":"Be concise alpha","max_tokens":4,"temperature":0.0}}"#)
-        .unwrap();
+    writeln!(
+        us,
+        r#"{{"id":1,"prompt":"Be concise alpha","max_tokens":4,"temperature":0.0}}"#
+    )
+    .unwrap();
     us.flush().unwrap();
     ur.read_line(&mut line).unwrap();
     let r1 = strict_json_parse(line.trim()).unwrap();
-    assert_eq!(r1.get("peak_live_expert_mmaps").and_then(|v| v.as_u64()), Some(1));
+    assert_eq!(
+        r1.get("peak_live_expert_mmaps").and_then(|v| v.as_u64()),
+        Some(1)
+    );
 
     line.clear();
-    writeln!(us, r#"{{"id":2,"prompt":"Be concise alpha bravo","max_tokens":4,"temperature":0.0}}"#)
-        .unwrap();
+    writeln!(
+        us,
+        r#"{{"id":2,"prompt":"Be concise alpha bravo","max_tokens":4,"temperature":0.0}}"#
+    )
+    .unwrap();
     us.flush().unwrap();
     ur.read_line(&mut line).unwrap();
     let r2 = strict_json_parse(line.trim()).unwrap();
     assert!(
-        r2.get("prefix_cache_hits").and_then(|v| v.as_u64()).unwrap_or(0) > 0,
+        r2.get("prefix_cache_hits")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+            > 0,
         "second Unix turn sharing prefix must hit prefix KV cache: {r2:?}"
     );
     let p2_ids = tok_srv.encode("Be concise alpha bravo", true);
-    let (exp2, _) = eng_srv.generate_with_telemetry(&p2_ids, 4, 0.0, 0.95, 1).unwrap();
+    let (exp2, _) = eng_srv
+        .generate_with_telemetry(&p2_ids, 4, 0.0, 0.95, 1)
+        .unwrap();
     assert_eq!(
         r2.get("reply").and_then(|v| v.as_str()),
         Some(tok_srv.decode(&exp2).as_str())
@@ -3417,8 +4113,12 @@ fn test_lightning_prefix_kv_cache_bit_exact_and_invalidation() {
         let e =
             Gemma4MoeEngine::load_with_options(&p_hf, &p_moe, Some(&p_dense), 4, budget).unwrap();
         let p_seq = [1u32, 3, 5, 7, 9, 11, 13, 15];
-        let (g1, t1) = e.generate_with_prefix_cache(&p_seq, 1, 0.0, 1.0, 1).unwrap();
-        let (g2, t2) = e.generate_with_prefix_cache(&p_seq, 1, 0.0, 1.0, 1).unwrap();
+        let (g1, t1) = e
+            .generate_with_prefix_cache(&p_seq, 1, 0.0, 1.0, 1)
+            .unwrap();
+        let (g2, t2) = e
+            .generate_with_prefix_cache(&p_seq, 1, 0.0, 1.0, 1)
+            .unwrap();
         assert_eq!(g1, g2);
         assert_eq!(t2.prefix_cache_hits, p_seq.len() - 1);
 
@@ -3433,14 +4133,18 @@ fn test_lightning_prefix_kv_cache_bit_exact_and_invalidation() {
         bad[0] ^= 0x01;
         fs::write(&skipped_path, bad).unwrap();
 
-        let warm_err = e.generate_with_prefix_cache(&p_seq, 1, 0.0, 1.0, 1).unwrap_err();
+        let warm_err = e
+            .generate_with_prefix_cache(&p_seq, 1, 0.0, 1.0, 1)
+            .unwrap_err();
         assert_eq!(warm_err.exit_code, 65);
         assert_eq!(warm_err.code, "moe_pack_sha_mismatch");
         assert_eq!(e.moe.mmap_lru_count().unwrap(), 0);
         assert_eq!(e.moe.verified_cache_populated_count().unwrap(), 0);
         assert_eq!(e.prefix_kv_cache_tokens(), 0);
 
-        let cold_err = e.generate_with_telemetry(&p_seq, 1, 0.0, 1.0, 1).unwrap_err();
+        let cold_err = e
+            .generate_with_telemetry(&p_seq, 1, 0.0, 1.0, 1)
+            .unwrap_err();
         assert_eq!(cold_err.exit_code, 65);
         assert_eq!(cold_err.code, "moe_pack_sha_mismatch");
     }
@@ -3453,9 +4157,13 @@ fn test_lightning_prefix_kv_cache_bit_exact_and_invalidation() {
         build_synthetic_moe_fixture(&p_tmp_inv.path, "google/gemma-4-26B-A4B-it", true);
     std::thread::sleep(Duration::from_millis(25));
     let e_inv = Gemma4MoeEngine::load_with_options(&ihf, &imoe, Some(&idense), 2, 1).unwrap();
-    let _ = e_inv.generate_with_prefix_cache(&[1, 3, 5, 7], 2, 0.0, 1.0, 1).unwrap();
+    let _ = e_inv
+        .generate_with_prefix_cache(&[1, 3, 5, 7], 2, 0.0, 1.0, 1)
+        .unwrap();
     assert!(e_inv.prefix_kv_cache_tokens() > 0);
-    let _ = e_inv.generate_with_prefix_cache(&[], 1, 0.0, 1.0, 1).unwrap_err();
+    let _ = e_inv
+        .generate_with_prefix_cache(&[], 1, 0.0, 1.0, 1)
+        .unwrap_err();
     assert_eq!(e_inv.prefix_kv_cache_tokens(), 0);
 }
 
@@ -3467,8 +4175,16 @@ fn test_lightning_persistent_worker_pool_drop_and_fallback() {
     // 1. EAGAIN / initial and late spawn-failure inline fallback (never retains partial worker pool)
     for limit in [0usize, 2usize] {
         let fallback_pool = WorkerPool::new_with_spawn_limit(4, limit);
-        assert_eq!(fallback_pool.worker_count(), 0, "limit={limit} must shut down partial workers");
-        assert_eq!(fallback_pool.effective_threads(), 1, "limit={limit} must run 1-thread inline");
+        assert_eq!(
+            fallback_pool.worker_count(),
+            0,
+            "limit={limit} must shut down partial workers"
+        );
+        assert_eq!(
+            fallback_pool.effective_threads(),
+            1,
+            "limit={limit} must run 1-thread inline"
+        );
         let sum = std::sync::atomic::AtomicUsize::new(0);
         fallback_pool.dispatch(|| {
             sum.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3480,15 +4196,21 @@ fn test_lightning_persistent_worker_pool_drop_and_fallback() {
     let tmp = TempDir::new("lightning_pool");
     let (model_dir, moe_dir, dense_dir) =
         build_synthetic_moe_fixture(&tmp.path, "google/gemma-4-26B-A4B-it", true);
-    let eng1 = Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 1, 0).unwrap();
-    let eng4 = Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 4, 0).unwrap();
+    let eng1 =
+        Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 1, 0).unwrap();
+    let eng4 =
+        Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 4, 0).unwrap();
     assert_eq!(eng1.worker_pool.worker_count(), 0);
     assert_eq!(eng4.worker_pool.worker_count(), 3);
     assert_eq!(eng4.worker_pool.dispatch_count(), 0);
 
     let prompt = [1u32, 4, 5, 6];
-    let (g1, _) = eng1.generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1).unwrap();
-    let (g4, tel4) = eng4.generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1).unwrap();
+    let (g1, _) = eng1
+        .generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
+    let (g4, tel4) = eng4
+        .generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(g1, g4, "--threads 1 and --threads 4 must match bit-for-bit");
     assert!(
         eng4.worker_pool.dispatch_count() > 0,
@@ -3512,7 +4234,11 @@ fn test_lightning_persistent_worker_pool_drop_and_fallback() {
     }
     assert_eq!(l1.len(), l4.len());
     for (i, (&a, &b)) in l1.iter().zip(l4.iter()).enumerate() {
-        assert_eq!(a.to_bits(), b.to_bits(), "pool thread logit diff at {i}: {a} != {b}");
+        assert_eq!(
+            a.to_bits(),
+            b.to_bits(),
+            "pool thread logit diff at {i}: {a} != {b}"
+        );
     }
     drop(eng4);
     drop(eng1);
@@ -3543,7 +4269,9 @@ fn test_lightning_simd_avx512_avx2_scalar_parity() {
     };
 
     let _backend = active_simd_dot_backend();
-    for &n in &[1usize, 7, 15, 16, 17, 31, 32, 33, 63, 64, 129, 257, 2816, 4096] {
+    for &n in &[
+        1usize, 7, 15, 16, 17, 31, 32, 33, 63, 64, 129, 257, 2816, 4096,
+    ] {
         let use_const = n >= 2816;
         let x: Vec<f32> = if use_const {
             vec![0.1f32; n]
@@ -3585,7 +4313,10 @@ fn test_lightning_simd_avx512_avx2_scalar_parity() {
 
         let s_bf16 = dot_bf16_bytes_scalar(&raw_bf16, &x);
         let d_bf16 = dot_bf16_bytes(&raw_bf16, &x);
-        assert!((s_bf16 - d_bf16).abs() <= 1e-5, "bf16 dispatch diff len={n}");
+        assert!(
+            (s_bf16 - d_bf16).abs() <= 1e-5,
+            "bf16 dispatch diff len={n}"
+        );
 
         let s_f16 = dot_f16_bytes_scalar(&raw_f16, &x);
         let d_f16 = dot_f16_bytes(&raw_f16, &x);
@@ -3623,7 +4354,10 @@ fn test_lightning_simd_avx512_avx2_scalar_parity() {
     let mismatch = std::panic::catch_unwind(|| {
         let _ = dot_f32_bytes(&[0u8; 60], &[1.0f32; 16]);
     });
-    assert!(mismatch.is_err(), "dot_f32_bytes must panic on row length mismatch");
+    assert!(
+        mismatch.is_err(),
+        "dot_f32_bytes must panic on row length mismatch"
+    );
 }
 
 #[test]
@@ -3640,9 +4374,12 @@ fn test_lightning_expert_cache_mb_lru_budget_tamper_and_cli_fail_closed() {
 
     let prompt = [1u32, 4, 5, 7];
     // 1. Default 0 keeps peak_live_expert_mmaps == 1
-    let eng0 = Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 2, 0).unwrap();
+    let eng0 =
+        Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 2, 0).unwrap();
     assert_eq!(eng0.moe.expert_cache_mb(), 0);
-    let (g0, tel0) = eng0.generate_with_prefix_cache(&prompt, 4, 0.0, 1.0, 1).unwrap();
+    let (g0, tel0) = eng0
+        .generate_with_prefix_cache(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(tel0.peak_live_expert_mmaps, 1);
     assert_eq!(tel0.expert_mmap_lru_hits, 0);
     assert_eq!(eng0.moe.mmap_lru_count().unwrap(), 0);
@@ -3651,17 +4388,21 @@ fn test_lightning_expert_cache_mb_lru_budget_tamper_and_cli_fail_closed() {
     let eng64 =
         Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 2, 64).unwrap();
     assert_eq!(eng64.moe.expert_cache_mb(), 64);
-    let (g64_cold, tel64_cold) =
-        eng64.generate_with_prefix_cache(&prompt, 4, 0.0, 1.0, 1).unwrap();
+    let (g64_cold, tel64_cold) = eng64
+        .generate_with_prefix_cache(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(g64_cold, g0);
     assert!(tel64_cold.expert_mmap_lru_misses > 0);
     assert!(eng64.moe.mmap_lru_count().unwrap() > 0);
     assert!(eng64.moe.mmap_lru_bytes().unwrap() <= 64 * 1024 * 1024);
 
     let prompt2 = [1u32, 4, 6, 8];
-    let (g64_warm, tel64_warm) =
-        eng64.generate_with_prefix_cache(&prompt2, 4, 0.0, 1.0, 1).unwrap();
-    let (g0_ref2, _) = eng0.generate_with_telemetry(&prompt2, 4, 0.0, 1.0, 1).unwrap();
+    let (g64_warm, tel64_warm) = eng64
+        .generate_with_prefix_cache(&prompt2, 4, 0.0, 1.0, 1)
+        .unwrap();
+    let (g0_ref2, _) = eng0
+        .generate_with_telemetry(&prompt2, 4, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(g64_warm, g0_ref2);
     assert!(
         tel64_warm.expert_mmap_lru_hits > 0 || tel64_warm.verified_cache_hits > 0,
@@ -3702,7 +4443,10 @@ fn test_lightning_expert_cache_mb_lru_budget_tamper_and_cli_fail_closed() {
         .unwrap();
     assert!(ok0.status.success());
     let j0 = strict_json_parse(String::from_utf8_lossy(&ok0.stdout).trim()).unwrap();
-    assert_eq!(j0.get("peak_live_expert_mmaps").and_then(|v| v.as_u64()), Some(1));
+    assert_eq!(
+        j0.get("peak_live_expert_mmaps").and_then(|v| v.as_u64()),
+        Some(1)
+    );
     assert_eq!(j0.get("expert_cache_mb").and_then(|v| v.as_u64()), Some(0));
 
     let ok64 = Command::new(infer_bin)
@@ -3721,7 +4465,10 @@ fn test_lightning_expert_cache_mb_lru_budget_tamper_and_cli_fail_closed() {
         .unwrap();
     assert!(ok64.status.success());
     let j64 = strict_json_parse(String::from_utf8_lossy(&ok64.stdout).trim()).unwrap();
-    assert_eq!(j64.get("expert_cache_mb").and_then(|v| v.as_u64()), Some(64));
+    assert_eq!(
+        j64.get("expert_cache_mb").and_then(|v| v.as_u64()),
+        Some(64)
+    );
 
     for bad_mb in ["-1", "notanumber", "999999999999999999"] {
         let out = Command::new(infer_bin)
@@ -3842,7 +4589,8 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
             "invalid --expert-prefetch-k '{bad_k}' must exit rc=2"
         );
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains("augur-gemma4-moe-infer: invalid --expert-prefetch-k"),
+            String::from_utf8_lossy(&out.stderr)
+                .contains("augur-gemma4-moe-infer: invalid --expert-prefetch-k"),
             "CLI parser must reject invalid --expert-prefetch-k '{bad_k}' directly"
         );
     }
@@ -3883,20 +4631,60 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
     //    - cache_mb=0 guarantees peak_live_expert_mmaps==1, resident=0, prefetch_hints_issued==0 (even at k=16)
     //    - cache_mb>0 preserves inherited LRU residency at k=0 (prefetch_hints_issued==0)
     //    - cache_mb>0 with k>0 issues MADV_WILLNEED hints with identical peak/hits & bit-exact output
-    let eng_off = Gemma4MoeEngine::load_with_prefetch_options(&model_dir, &moe_dir, Some(&dense_dir), 1, 0, 0).unwrap();
-    let eng_lru_only = Gemma4MoeEngine::load_with_prefetch_options(&model_dir, &moe_dir, Some(&dense_dir), 1, 64, 0).unwrap();
-    let eng_no_lru = Gemma4MoeEngine::load_with_prefetch_options(&model_dir, &moe_dir, Some(&dense_dir), 1, 0, 16).unwrap();
-    let eng_on = Gemma4MoeEngine::load_with_prefetch_options(&model_dir, &moe_dir, Some(&dense_dir), 1, 64, 4).unwrap();
+    let eng_off = Gemma4MoeEngine::load_with_prefetch_options(
+        &model_dir,
+        &moe_dir,
+        Some(&dense_dir),
+        1,
+        0,
+        0,
+    )
+    .unwrap();
+    let eng_lru_only = Gemma4MoeEngine::load_with_prefetch_options(
+        &model_dir,
+        &moe_dir,
+        Some(&dense_dir),
+        1,
+        64,
+        0,
+    )
+    .unwrap();
+    let eng_no_lru = Gemma4MoeEngine::load_with_prefetch_options(
+        &model_dir,
+        &moe_dir,
+        Some(&dense_dir),
+        1,
+        0,
+        16,
+    )
+    .unwrap();
+    let eng_on = Gemma4MoeEngine::load_with_prefetch_options(
+        &model_dir,
+        &moe_dir,
+        Some(&dense_dir),
+        1,
+        64,
+        4,
+    )
+    .unwrap();
 
     let prompt = [1u32, 3, 5, 7];
-    let _ = eng_off.generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1).unwrap();
-    let (g_off, t_off) = eng_off.generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1).unwrap();
+    let _ = eng_off
+        .generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
+    let (g_off, t_off) = eng_off
+        .generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(t_off.prefetch_hints_issued, 0);
     assert_eq!(t_off.peak_live_expert_mmaps, 1);
     assert_eq!(eng_off.moe.mmap_lru_count().unwrap(), 0);
 
-    let _ = eng_lru_only.generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1).unwrap();
-    let (g_lru, t_lru) = eng_lru_only.generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1).unwrap();
+    let _ = eng_lru_only
+        .generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
+    let (g_lru, t_lru) = eng_lru_only
+        .generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(t_lru.prefetch_hints_issued, 0);
     assert!(
         eng_lru_only.moe.mmap_lru_count().unwrap() > 1,
@@ -3905,16 +4693,24 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
     assert!(t_lru.peak_live_expert_mmaps > 1);
     assert_eq!(g_lru, g_off);
 
-    let _ = eng_no_lru.generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1).unwrap();
-    let (g_nolru, t_nolru) = eng_no_lru.generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1).unwrap();
+    let _ = eng_no_lru
+        .generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
+    let (g_nolru, t_nolru) = eng_no_lru
+        .generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(t_nolru.prefetch_hints_issued, 0);
     assert_eq!(t_nolru.peak_live_expert_mmaps, 1);
     assert_eq!(eng_no_lru.moe.mmap_lru_count().unwrap(), 0);
     assert_eq!(g_off, g_nolru);
 
     // 5. Prefetch ON with LRU: repeat turn issues MADV_WILLNEED hints > 0 & produces bit-exact logits/tokens
-    let (g_on_1, _) = eng_on.generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1).unwrap();
-    let (g_on_2, t_on_2) = eng_on.generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1).unwrap();
+    let (g_on_1, _) = eng_on
+        .generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
+    let (g_on_2, t_on_2) = eng_on
+        .generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(g_on_1, g_off);
     assert_eq!(g_on_2, g_off);
     assert_eq!(g_on_2, g_lru);
@@ -3934,7 +4730,13 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
     let mut logits_on = Vec::new();
     for (pos, &tok) in prompt.iter().enumerate() {
         logits_off = eng_lru_only
-            .forward_token_with_telemetry(tok, pos, &mut kv_off, pos + 1 == prompt.len(), &mut td_off)
+            .forward_token_with_telemetry(
+                tok,
+                pos,
+                &mut kv_off,
+                pos + 1 == prompt.len(),
+                &mut td_off,
+            )
             .unwrap();
         logits_on = eng_on
             .forward_token_with_telemetry(tok, pos, &mut kv_on, pos + 1 == prompt.len(), &mut td_on)
@@ -3972,8 +4774,16 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
         .unwrap();
     assert!(out_cli_off.status.success());
     let j_cli_off = strict_json_parse(String::from_utf8_lossy(&out_cli_off.stdout).trim()).unwrap();
-    assert_eq!(j_cli_off.get("expert_prefetch_k").and_then(|v| v.as_u64()), Some(0));
-    assert_eq!(j_cli_off.get("prefetch_hints_issued").and_then(|v| v.as_u64()), Some(0));
+    assert_eq!(
+        j_cli_off.get("expert_prefetch_k").and_then(|v| v.as_u64()),
+        Some(0)
+    );
+    assert_eq!(
+        j_cli_off
+            .get("prefetch_hints_issued")
+            .and_then(|v| v.as_u64()),
+        Some(0)
+    );
 
     let out_cli_on = Command::new(infer_bin)
         .args([
@@ -3996,8 +4806,14 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
         .unwrap();
     assert!(out_cli_on.status.success());
     let j_cli_on = strict_json_parse(String::from_utf8_lossy(&out_cli_on.stdout).trim()).unwrap();
-    assert_eq!(j_cli_on.get("expert_prefetch_k").and_then(|v| v.as_u64()), Some(4));
-    assert_eq!(j_cli_on.get("generated_tokens"), j_cli_off.get("generated_tokens"));
+    assert_eq!(
+        j_cli_on.get("expert_prefetch_k").and_then(|v| v.as_u64()),
+        Some(4)
+    );
+    assert_eq!(
+        j_cli_on.get("generated_tokens"),
+        j_cli_off.get("generated_tokens")
+    );
     assert_eq!(j_cli_on.get("reply"), j_cli_off.get("reply"));
     assert!(
         j_cli_on
@@ -4027,8 +4843,15 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
     unsafe { std::env::remove_var("AUGUR_READ_ONLY") };
 
     let eng_srv = Arc::new(
-        Gemma4MoeEngine::load_with_prefetch_options(&model_dir, &moe_dir, Some(&dense_dir), 1, 64, 4)
-            .unwrap(),
+        Gemma4MoeEngine::load_with_prefetch_options(
+            &model_dir,
+            &moe_dir,
+            Some(&dense_dir),
+            1,
+            64,
+            4,
+        )
+        .unwrap(),
     );
     let tok_srv = Arc::new(
         Tokenizer::from_file(
@@ -4038,14 +4861,17 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
         )
         .unwrap(),
     );
-    let probe = TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+    let probe =
+        TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
     let port = probe.local_addr().unwrap().port();
     drop(probe);
     let http_addr = format!("{LOOPBACK_V4}:{port}");
     static PC_SID: AtomicU64 = AtomicU64::new(0);
     let sid = PC_SID.fetch_add(1, Ordering::Relaxed);
     let sockets = socket_dir::SocketDir::new();
-    let sock_dir = sockets.0.join(format!("aug_pc01_{}_{}", std::process::id(), sid));
+    let sock_dir = sockets
+        .0
+        .join(format!("aug_pc01_{}_{}", std::process::id(), sid));
     fs::create_dir_all(&sock_dir).unwrap();
     let sock_path = sock_dir.join("pc.sock");
     let se = Arc::clone(&eng_srv);
@@ -4061,7 +4887,11 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
     }
 
     let mut us = UnixStream::connect(&sock_path).unwrap();
-    writeln!(us, r#"{{"id":1,"op":"infer","prompt":"alpha beta","max_tokens":4,"temperature":0.0}}"#).unwrap();
+    writeln!(
+        us,
+        r#"{{"id":1,"op":"infer","prompt":"alpha beta","max_tokens":4,"temperature":0.0}}"#
+    )
+    .unwrap();
     us.flush().unwrap();
     let mut u_rd = std::io::BufReader::new(us.try_clone().unwrap());
     let mut line = String::new();
@@ -4069,14 +4899,24 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
     let u_j1 = strict_json_parse(line.trim()).unwrap();
     assert_eq!(u_j1.get("ok").and_then(|v| v.as_bool()), Some(true));
     line.clear();
-    writeln!(us, r#"{{"id":2,"op":"infer","prompt":"alpha beta","max_tokens":4,"temperature":0.0}}"#).unwrap();
+    writeln!(
+        us,
+        r#"{{"id":2,"op":"infer","prompt":"alpha beta","max_tokens":4,"temperature":0.0}}"#
+    )
+    .unwrap();
     us.flush().unwrap();
     u_rd.read_line(&mut line).unwrap();
     let u_j = strict_json_parse(line.trim()).unwrap();
     assert_eq!(u_j.get("ok").and_then(|v| v.as_bool()), Some(true));
-    assert!(u_j.get("prefetch_hints_issued").and_then(|v| v.as_u64()).unwrap_or(0) > 0);
+    assert!(
+        u_j.get("prefetch_hints_issued")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+            > 0
+    );
 
-    let body = r#"{"messages":[{"role":"user","content":"alpha beta"}],"max_tokens":4,"temperature":0.0}"#;
+    let body =
+        r#"{"messages":[{"role":"user","content":"alpha beta"}],"max_tokens":4,"temperature":0.0}"#;
     let raw_http = format!(
         "POST /v1/chat/completions HTTP/1.1\r\nHost: {http_addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -4146,7 +4986,9 @@ fn test_prefetch_cascade_cooccur_madvise_parity_limits_and_tamper() {
         "changed expert mapping must be evicted immediately during prefetch stat check"
     );
 
-    let err_tamper = eng_on.generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1).unwrap_err();
+    let err_tamper = eng_on
+        .generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap_err();
     assert_eq!(err_tamper.exit_code, 65);
     assert_eq!(err_tamper.code, "moe_pack_sha_mismatch");
     assert_eq!(eng_on.moe.mmap_lru_count().unwrap(), 0);
@@ -4200,7 +5042,8 @@ fn test_turbo_liquid_simd_avx512_avx2_scalar_matvec_and_mlp_parity() {
             for (idx, b) in blocks_slice[tmac_pack_bytes..].iter_mut().enumerate() {
                 *b = (((idx as i32 * 29) % 127) - 63) as i8 as u8;
             }
-            let tmac_row_scales: Vec<f32> = (0..rows).map(|r| 0.03 + (r % 5) as f32 * 0.01).collect();
+            let tmac_row_scales: Vec<f32> =
+                (0..rows).map(|r| 0.03 + (r % 5) as f32 * 0.01).collect();
 
             let spec = LiquidProjSpec {
                 rows,
@@ -4224,11 +5067,28 @@ fn test_turbo_liquid_simd_avx512_avx2_scalar_matvec_and_mlp_parity() {
                 lora_b_bytes,
             };
 
-            let scalar = matvec_proj_from_slices_scalar(&spec, &base_slice, &blocks_slice, &x).unwrap();
+            let scalar =
+                matvec_proj_from_slices_scalar(&spec, &base_slice, &blocks_slice, &x).unwrap();
             let pool1 = WorkerPool::new(1);
             let pool4 = WorkerPool::new(4);
-            let simd1 = matvec_proj_from_slices_with_pool(&spec, &base_slice, &blocks_slice, &x, Some(&pool1), 1).unwrap();
-            let simd4 = matvec_proj_from_slices_with_pool(&spec, &base_slice, &blocks_slice, &x, Some(&pool4), 4).unwrap();
+            let simd1 = matvec_proj_from_slices_with_pool(
+                &spec,
+                &base_slice,
+                &blocks_slice,
+                &x,
+                Some(&pool1),
+                1,
+            )
+            .unwrap();
+            let simd4 = matvec_proj_from_slices_with_pool(
+                &spec,
+                &base_slice,
+                &blocks_slice,
+                &x,
+                Some(&pool4),
+                4,
+            )
+            .unwrap();
             assert_eq!(scalar.len(), rows);
             for r in 0..rows {
                 assert!(
@@ -4254,9 +5114,23 @@ fn test_turbo_liquid_simd_avx512_avx2_scalar_matvec_and_mlp_parity() {
                 4,
             )
             .unwrap();
-            let single2 = matvec_proj_from_slices_with_pool(&spec, &base_slice, &blocks_slice, &x2, Some(&pool4), 4).unwrap();
-            assert_eq!(batch_out[0].iter().map(|v| v.to_bits()).collect::<Vec<_>>(), simd4.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
-            assert_eq!(batch_out[1].iter().map(|v| v.to_bits()).collect::<Vec<_>>(), single2.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
+            let single2 = matvec_proj_from_slices_with_pool(
+                &spec,
+                &base_slice,
+                &blocks_slice,
+                &x2,
+                Some(&pool4),
+                4,
+            )
+            .unwrap();
+            assert_eq!(
+                batch_out[0].iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                simd4.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                batch_out[1].iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                single2.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
         }
     }
 }
@@ -4279,7 +5153,8 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
         build_synthetic_moe_fixture(&tmp.path, "google/gemma-4-26B-A4B-it", true);
     std::thread::sleep(Duration::from_millis(25));
 
-    let eng0 = Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 4, 0).unwrap();
+    let eng0 =
+        Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 4, 0).unwrap();
     let prompt: Vec<u32> = [1u32, 3, 5, 7, 1, 3, 5, 7].to_vec();
 
     // 1. Token-by-token reference prefill vs single batched prefill parity + grouping proof
@@ -4325,14 +5200,23 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
     );
     assert_eq!(kv_single.seq_len, kv_batch.seq_len);
     for l in 0..kv_single.k_layers.len() {
-        for (&ka, &kb) in kv_single.k_layers[l].iter().zip(kv_batch.k_layers[l].iter()) {
+        for (&ka, &kb) in kv_single.k_layers[l]
+            .iter()
+            .zip(kv_batch.k_layers[l].iter())
+        {
             assert!((ka - kb).abs() <= 1e-5);
         }
-        for (&va, &vb) in kv_single.v_layers[l].iter().zip(kv_batch.v_layers[l].iter()) {
+        for (&va, &vb) in kv_single.v_layers[l]
+            .iter()
+            .zip(kv_batch.v_layers[l].iter())
+        {
             assert!((va - vb).abs() <= 1e-5);
         }
     }
-    assert_eq!(tel_batch.selected_experts.len(), tel_single.selected_experts.len());
+    assert_eq!(
+        tel_batch.selected_experts.len(),
+        tel_single.selected_experts.len()
+    );
     assert!(
         tel_batch.opened_pack_paths.len() < tel_batch.selected_experts.len(),
         "batched prefill must group identical (layer, expert) packs once per batch ({} vs {})",
@@ -4347,15 +5231,28 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
     let mut kv_diff = KvCache::new_for_config(&eng0.config);
     let mut tel_diff = MoeRunTelemetry::default();
     let _ = eng0
-        .forward_prefill_batch_with_telemetry(&prompt_diff, 0, &mut kv_diff, false, &mut tel_diff, None)
+        .forward_prefill_batch_with_telemetry(
+            &prompt_diff,
+            0,
+            &mut kv_diff,
+            false,
+            &mut tel_diff,
+            None,
+        )
         .unwrap();
     for l in 0..kv_batch.k_layers.len() {
         let n_kv = eng0.config.layer_kv_heads(l) * eng0.config.layer_head_dim(l);
         if !kv_batch.k_layers[l].is_empty() {
             let prefix_len = 7 * n_kv;
             for i in 0..prefix_len {
-                assert_eq!(kv_batch.k_layers[l][i].to_bits(), kv_diff.k_layers[l][i].to_bits());
-                assert_eq!(kv_batch.v_layers[l][i].to_bits(), kv_diff.v_layers[l][i].to_bits());
+                assert_eq!(
+                    kv_batch.k_layers[l][i].to_bits(),
+                    kv_diff.k_layers[l][i].to_bits()
+                );
+                assert_eq!(
+                    kv_batch.v_layers[l][i].to_bits(),
+                    kv_diff.v_layers[l][i].to_bits()
+                );
             }
         }
     }
@@ -4366,10 +5263,20 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
     let mut kv_long = KvCache::new_for_config(&eng0.config);
     let mut tel_long = MoeRunTelemetry::default();
     let logits_long = eng0
-        .forward_prefill_batch_with_telemetry(&long_prompt, 0, &mut kv_long, true, &mut tel_long, None)
+        .forward_prefill_batch_with_telemetry(
+            &long_prompt,
+            0,
+            &mut kv_long,
+            true,
+            &mut tel_long,
+            None,
+        )
         .unwrap();
     for (i, (&r, &g)) in logits_ref.iter().zip(logits_long.iter()).enumerate() {
-        assert!((r - g).abs() <= 1e-4, "36-token batch parity diff at {i}: {r} vs {g}");
+        assert!(
+            (r - g).abs() <= 1e-4,
+            "36-token batch parity diff at {i}: {r} vs {g}"
+        );
     }
 
     // 3b. Fail-closed KvCache validation + atomic rollback on mid-batch / multi-chunk / tamper errors
@@ -4377,7 +5284,14 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
         let mut kv_bad = KvCache::new_for_config(&eng0.config);
         let mut tel_bad = MoeRunTelemetry::default();
         let e_pos = eng0
-            .forward_prefill_batch_with_telemetry(&[3, 4], 1, &mut kv_bad, false, &mut tel_bad, None)
+            .forward_prefill_batch_with_telemetry(
+                &[3, 4],
+                1,
+                &mut kv_bad,
+                false,
+                &mut tel_bad,
+                None,
+            )
             .unwrap_err();
         assert_eq!(e_pos.code, "kv_start_pos_mismatch");
         assert_eq!(kv_bad.seq_len, 0);
@@ -4400,8 +5314,13 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
             .unwrap();
         let prefix_k0 = kv_bad.k_layers[0].clone();
         let prefix_v0 = kv_bad.v_layers[0].clone();
-        let mut deps_bad: Vec<Vec<(usize, usize, augur_gemma4_moe_infer::mmap::FileStatFingerprint)>> =
-            vec![Vec::new()];
+        let mut deps_bad: Vec<
+            Vec<(
+                usize,
+                usize,
+                augur_gemma4_moe_infer::mmap::FileStatFingerprint,
+            )>,
+        > = vec![Vec::new()];
         let mut oob_multi: Vec<u32> = (0..32).map(|i| 1 + (i % 7) as u32).collect();
         oob_multi.push(eng0.config.vocab_size as u32 + 9);
         let e_chunk2 = eng0
@@ -4415,10 +5334,23 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
             )
             .unwrap_err();
         assert_eq!(e_chunk2.code, "token_id_oob");
-        assert_eq!(kv_bad.seq_len, 1, "failed multi-chunk batch must restore kv.seq_len");
-        assert_eq!(kv_bad.k_layers[0], prefix_k0, "failed multi-chunk batch must restore k_layers");
-        assert_eq!(kv_bad.v_layers[0], prefix_v0, "failed multi-chunk batch must restore v_layers");
-        assert_eq!(deps_bad.len(), 1, "failed batch must restore caller per_tok_deps_out len");
+        assert_eq!(
+            kv_bad.seq_len, 1,
+            "failed multi-chunk batch must restore kv.seq_len"
+        );
+        assert_eq!(
+            kv_bad.k_layers[0], prefix_k0,
+            "failed multi-chunk batch must restore k_layers"
+        );
+        assert_eq!(
+            kv_bad.v_layers[0], prefix_v0,
+            "failed multi-chunk batch must restore v_layers"
+        );
+        assert_eq!(
+            deps_bad.len(),
+            1,
+            "failed batch must restore caller per_tok_deps_out len"
+        );
     }
 
     // Tamper L0000_E0000 mid-batch after KV extend -> fails rc=65 with clean KvCache rollback & exact retry
@@ -4431,7 +5363,14 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
         let mut kv_clean = KvCache::new_for_config(&rb_eng.config);
         let mut tel_clean = MoeRunTelemetry::default();
         let logits_clean = rb_eng
-            .forward_prefill_batch_with_telemetry(&prompt, 0, &mut kv_clean, true, &mut tel_clean, None)
+            .forward_prefill_batch_with_telemetry(
+                &prompt,
+                0,
+                &mut kv_clean,
+                true,
+                &mut tel_clean,
+                None,
+            )
             .unwrap();
 
         let p00 = rb_moe.join("experts/L0000_E0000.moe.bin");
@@ -4444,10 +5383,20 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
         let mut kv_retry = KvCache::new_for_config(&rb_eng.config);
         let mut tel_fail = MoeRunTelemetry::default();
         let e_tamp = rb_eng
-            .forward_prefill_batch_with_telemetry(&prompt, 0, &mut kv_retry, true, &mut tel_fail, None)
+            .forward_prefill_batch_with_telemetry(
+                &prompt,
+                0,
+                &mut kv_retry,
+                true,
+                &mut tel_fail,
+                None,
+            )
             .unwrap_err();
         assert_eq!(e_tamp.exit_code, 65);
-        assert_eq!(kv_retry.seq_len, 0, "tampered batch must roll back kv.seq_len to 0");
+        assert_eq!(
+            kv_retry.seq_len, 0,
+            "tampered batch must roll back kv.seq_len to 0"
+        );
         assert!(kv_retry.k_layers.iter().all(Vec::is_empty));
         assert!(kv_retry.v_layers.iter().all(Vec::is_empty));
 
@@ -4455,7 +5404,14 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
         std::thread::sleep(Duration::from_millis(25));
         let mut tel_retry = MoeRunTelemetry::default();
         let logits_retry = rb_eng
-            .forward_prefill_batch_with_telemetry(&prompt, 0, &mut kv_retry, true, &mut tel_retry, None)
+            .forward_prefill_batch_with_telemetry(
+                &prompt,
+                0,
+                &mut kv_retry,
+                true,
+                &mut tel_retry,
+                None,
+            )
             .unwrap();
         assert_eq!(kv_retry.seq_len, prompt.len());
         for (i, (&a, &b)) in logits_clean.iter().zip(logits_retry.iter()).enumerate() {
@@ -4486,7 +5442,9 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
     };
     unsafe { std::env::remove_var("AUGUR_READ_ONLY") };
 
-    let eng_srv = Arc::new(Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 4, 64).unwrap());
+    let eng_srv = Arc::new(
+        Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 4, 64).unwrap(),
+    );
     let tok_srv = Arc::new(
         Tokenizer::from_file(
             &model_dir.join("tokenizer.json"),
@@ -4495,22 +5453,33 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
         )
         .unwrap(),
     );
-    let (g_batch, tel_b1) = eng_srv.generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1).unwrap();
-    let (g_pfx1, tel_p1) = eng_srv.generate_with_prefix_cache(&prompt, 4, 0.0, 1.0, 1).unwrap();
-    let (g_pfx2, tel_p2) = eng_srv.generate_with_prefix_cache(&[1u32, 3, 5, 7, 1, 3, 5, 7, 4], 4, 0.0, 1.0, 1).unwrap();
+    let (g_batch, tel_b1) = eng_srv
+        .generate_with_telemetry(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
+    let (g_pfx1, tel_p1) = eng_srv
+        .generate_with_prefix_cache(&prompt, 4, 0.0, 1.0, 1)
+        .unwrap();
+    let (g_pfx2, tel_p2) = eng_srv
+        .generate_with_prefix_cache(&[1u32, 3, 5, 7, 1, 3, 5, 7, 4], 4, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(g_batch, g_pfx1);
     assert_eq!(tel_p1.prefix_cache_hits, 0);
     assert_eq!(tel_p2.prefix_cache_hits, 8);
     assert!(!g_pfx2.is_empty());
     assert!(tel_b1.opened_pack_paths.len() < tel_b1.selected_experts.len());
 
-    let probe = TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+    let probe =
+        TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
     let port = probe.local_addr().unwrap().port();
     drop(probe);
     let http_addr = format!("{LOOPBACK_V4}:{port}");
     static TB_SID: AtomicU64 = AtomicU64::new(0);
     let sockets = socket_dir::SocketDir::new();
-    let sock_dir = sockets.0.join(format!("aug_tb01_{}_{}", std::process::id(), TB_SID.fetch_add(1, Ordering::Relaxed)));
+    let sock_dir = sockets.0.join(format!(
+        "aug_tb01_{}_{}",
+        std::process::id(),
+        TB_SID.fetch_add(1, Ordering::Relaxed)
+    ));
     fs::create_dir_all(&sock_dir).unwrap();
     let sock_path = sock_dir.join("tb.sock");
     let se = Arc::clone(&eng_srv);
@@ -4529,10 +5498,16 @@ fn test_turbo_batched_prefill_grouping_causal_parity_unix_http_and_prefix_kv() {
     writeln!(us, r#"{{"id":1,"op":"infer","prompt":"Be concise alpha delta","max_tokens":4,"temperature":0.0}}"#).unwrap();
     us.flush().unwrap();
     let mut u_line = String::new();
-    std::io::BufReader::new(us.try_clone().unwrap()).read_line(&mut u_line).unwrap();
+    std::io::BufReader::new(us.try_clone().unwrap())
+        .read_line(&mut u_line)
+        .unwrap();
     let uj = strict_json_parse(u_line.trim()).unwrap();
     assert_eq!(uj.get("ok").and_then(|v| v.as_bool()), Some(true));
-    let u_reply = uj.get("reply").and_then(|v| v.as_str()).unwrap().to_string();
+    let u_reply = uj
+        .get("reply")
+        .and_then(|v| v.as_str())
+        .unwrap()
+        .to_string();
 
     let body = r#"{"messages":[{"role":"user","content":"Be concise alpha delta"}],"max_tokens":4,"temperature":0.0}"#;
     let raw_http = format!(
@@ -4572,23 +5547,33 @@ fn test_turbo_decoupled_hot_mmap_lru_capacity_vs_tamper() {
     // Force pack sizes > 200 KB (moe_inter=2048) under a strict 1 MiB LRU budget
     // so normal inference triggers genuine byte-budget capacity evictions!
     let tmp = TempDir::new("turbo_decoupled_lru");
-    let (model_dir, moe_dir, dense_dir) =
-        build_synthetic_moe_fixture_with_moe_inter(&tmp.path, "google/gemma-4-26B-A4B-it", true, 2048);
+    let (model_dir, moe_dir, dense_dir) = build_synthetic_moe_fixture_with_moe_inter(
+        &tmp.path,
+        "google/gemma-4-26B-A4B-it",
+        true,
+        2048,
+    );
     std::thread::sleep(Duration::from_millis(25));
 
-    let eng = Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 2, 1).unwrap();
+    let eng =
+        Gemma4MoeEngine::load_with_options(&model_dir, &moe_dir, Some(&dense_dir), 2, 1).unwrap();
     let ep_init = eng.moe.cache_epoch();
 
     // Warm prefix prompt -> populates Prefix KV Cache & all 8 expert packs in verified_cache,
     // while 1 MiB mmap_lru strictly evicts older mmap handles due to byte capacity!
     let p_cold = [1u32, 3, 5, 7, 1, 3, 5, 7];
-    let (g1, _) = eng.generate_with_prefix_cache(&p_cold, 2, 0.0, 1.0, 1).unwrap();
+    let (g1, _) = eng
+        .generate_with_prefix_cache(&p_cold, 2, 0.0, 1.0, 1)
+        .unwrap();
     // Drive extra distinct expert slots to ensure capacity eviction occurs cleanly
     let x = det_vec(eng.config.hidden_size, 42, 0.15);
     let mut t_drive = MoeRunTelemetry::default();
     for l in 0..eng.config.num_hidden_layers {
         for e in 0..eng.config.num_experts {
-            let _ = eng.moe.compute_expert_mlp(l, e, &x, HiddenActivation::GeluTanh, 1, &mut t_drive).unwrap();
+            let _ = eng
+                .moe
+                .compute_expert_mlp(l, e, &x, HiddenActivation::GeluTanh, 1, &mut t_drive)
+                .unwrap();
         }
     }
     assert_eq!(eng.moe.verified_cache_populated_count().unwrap(), 8);
@@ -4609,7 +5594,9 @@ fn test_turbo_decoupled_hot_mmap_lru_capacity_vs_tamper() {
     );
 
     // Repeat identical-prefix query MUST hit Prefix KV-Cache cleanly even after capacity evictions!
-    let (g2, t2) = eng.generate_with_prefix_cache(&p_cold, 2, 0.0, 1.0, 1).unwrap();
+    let (g2, t2) = eng
+        .generate_with_prefix_cache(&p_cold, 2, 0.0, 1.0, 1)
+        .unwrap();
     assert_eq!(g1, g2);
     assert_eq!(t2.prefix_cache_hits, p_cold.len() - 1);
     assert!(t2.verified_cache_hits > 0);
@@ -4625,7 +5612,10 @@ fn test_turbo_decoupled_hot_mmap_lru_capacity_vs_tamper() {
     fs::write(&p_tamper, bad_bytes).unwrap();
 
     let ep_before_tamper = eng.moe.cache_epoch();
-    let err_tamper = eng.moe.compute_expert_mlp(0, 0, &x, HiddenActivation::GeluTanh, 1, &mut t_drive).unwrap_err();
+    let err_tamper = eng
+        .moe
+        .compute_expert_mlp(0, 0, &x, HiddenActivation::GeluTanh, 1, &mut t_drive)
+        .unwrap_err();
     assert_eq!(err_tamper.exit_code, 65);
     assert_eq!(err_tamper.code, "moe_pack_sha_mismatch");
     assert!(eng.moe.cache_epoch() > ep_before_tamper);
@@ -4636,14 +5626,19 @@ fn test_turbo_decoupled_hot_mmap_lru_capacity_vs_tamper() {
     // (b) Restore clean pack, re-warm, then replace with symlink -> open error wipes ALL caches & fails rc=65
     fs::write(&p_tamper, &orig_bytes).unwrap();
     std::thread::sleep(Duration::from_millis(25));
-    let _ = eng.generate_with_prefix_cache(&p_cold, 2, 0.0, 1.0, 1).unwrap();
+    let _ = eng
+        .generate_with_prefix_cache(&p_cold, 2, 0.0, 1.0, 1)
+        .unwrap();
     assert!(eng.moe.verified_cache_populated_count().unwrap() > 1);
     assert!(eng.prefix_kv_cache_tokens() > 0);
 
     let ep_before_sym = eng.moe.cache_epoch();
     fs::remove_file(&p_tamper).unwrap();
     symlink("L0000_E0001.moe.bin", &p_tamper).unwrap();
-    let err_sym = eng.moe.compute_expert_mlp(0, 0, &x, HiddenActivation::GeluTanh, 1, &mut t_drive).unwrap_err();
+    let err_sym = eng
+        .moe
+        .compute_expert_mlp(0, 0, &x, HiddenActivation::GeluTanh, 1, &mut t_drive)
+        .unwrap_err();
     assert_eq!(err_sym.exit_code, 65);
     assert!(eng.moe.cache_epoch() > ep_before_sym);
     assert_eq!(eng.moe.mmap_lru_count().unwrap(), 0);
@@ -4665,7 +5660,10 @@ fn test_rodata_hygiene_hashed_30579_origin_route_policy_and_http_bind_msg() {
         concat!("my-", "LLM", "API-relay"),
     ] {
         let err = validate_model_origin_and_routes("model_id", bad_route).unwrap_err();
-        assert_eq!(err.exit_code, 65, "route '{bad_route}' must fail closed rc=65");
+        assert_eq!(
+            err.exit_code, 65,
+            "route '{bad_route}' must fail closed rc=65"
+        );
         assert_eq!(err.code, "banned_route_refused");
     }
 
@@ -4687,21 +5685,42 @@ fn test_rodata_hygiene_hashed_30579_origin_route_policy_and_http_bind_msg() {
         "Doubao-Pro",
     ] {
         let err = validate_model_origin_and_routes("model_id", bad_origin).unwrap_err();
-        assert_eq!(err.exit_code, 65, "origin '{bad_origin}' must fail closed rc=65");
+        assert_eq!(
+            err.exit_code, 65,
+            "origin '{bad_origin}' must fail closed rc=65"
+        );
         assert_eq!(err.code, "disallowed_origin_blocked");
     }
 
     // 3. Clean origins (including non-boundary "yiqin") pass without false positives
-    for ok_id in ["", "google/gemma-4-26B-A4B-it", "augur/yiqin-custom", "org/gemma-local"] {
+    for ok_id in [
+        "",
+        "google/gemma-4-26B-A4B-it",
+        "augur/yiqin-custom",
+        "org/gemma-local",
+    ] {
         validate_model_origin_and_routes("model_id", ok_id)
             .unwrap_or_else(|e| panic!("unexpected refusal for '{ok_id}': {e}"));
     }
 
     // 4. validate_http_bind_addr keeps exact numeric validation while keeping RFC 1918 IP out of error text
-    assert!(validate_http_bind_addr(format!("{}:8080", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).is_ok());
-    assert!(validate_http_bind_addr(format!("[{}]:8080", std::net::Ipv6Addr::from(0x1u128)).as_str()).is_ok());
-    assert!(validate_http_bind_addr(format!("{}:8080", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()).is_ok());
-    for bad_bind in [format!("{}:8080", std::net::Ipv4Addr::new(10, 0, 0, 1)).as_str(), format!("{}:8080", std::net::Ipv4Addr::new(172, 17, 0, 1)).as_str(), "not-an-addr"] {
+    assert!(validate_http_bind_addr(
+        format!("{}:8080", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()
+    )
+    .is_ok());
+    assert!(validate_http_bind_addr(
+        format!("[{}]:8080", std::net::Ipv6Addr::from(0x1u128)).as_str()
+    )
+    .is_ok());
+    assert!(validate_http_bind_addr(
+        format!("{}:8080", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()
+    )
+    .is_ok());
+    for bad_bind in [
+        format!("{}:8080", std::net::Ipv4Addr::new(10, 0, 0, 1)).as_str(),
+        format!("{}:8080", std::net::Ipv4Addr::new(172, 17, 0, 1)).as_str(),
+        "not-an-addr",
+    ] {
         let err = validate_http_bind_addr(bad_bind).unwrap_err();
         assert_eq!(err.exit_code, 65);
         assert_eq!(err.code, "http_bind_refused");
@@ -4784,14 +5803,21 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
         let manifest = format!(
             "schema=augur.memcodec.kvpage/1\npage_key={page_key}\ncontent_sha256={content_sha256}\nmodel_fingerprint={model_fp}\nnum_layers={num_layers}\nnum_kv_heads={num_kv_heads}\nhead_dim={head_dim}\nseq_len={seq_len}\ngeneration={generation}\nblob_sha256={blob_sha}\n"
         );
-        fs::write(store_dir.join(format!("{page_key}.manifest")), manifest.as_bytes()).unwrap();
+        fs::write(
+            store_dir.join(format!("{page_key}.manifest")),
+            manifest.as_bytes(),
+        )
+        .unwrap();
         page_key
     }
 
     // 1. VNNI / SIMD int8xint4 matvec parity <= 1e-5 across 256 / 2816 / 4096 + thread bit parity
     let backend = active_quant_i8_dot_backend();
     assert!(
-        matches!(backend, "avx512vnni" | "avx512f" | "avx2" | "aarch64_i8mm" | "scalar"),
+        matches!(
+            backend,
+            "avx512vnni" | "avx512f" | "avx2" | "aarch64_i8mm" | "scalar"
+        ),
         "unexpected quant backend: {backend}"
     );
     #[cfg(target_arch = "x86_64")]
@@ -4811,18 +5837,49 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
         for (i, s) in scales.iter_mut().enumerate() {
             *s = 0.015 + ((i % 9) as f32 - 4.0) * 0.002;
         }
-        let x: Vec<f32> = (0..cols).map(|i| (((i * 37) % 97) as f32 - 48.0) * 0.025).collect();
+        let x: Vec<f32> = (0..cols)
+            .map(|i| (((i * 37) % 97) as f32 - 48.0) * 0.025)
+            .collect();
         let (x_q, x_scale) = quantize_activations_sym_i8(&x);
-        let ref_out = matvec_q4_i8_base_scalar(rows, cols, gs, &q4, &scales, &x_q, x_scale).unwrap();
-        let out_t1 = matvec_q4_i8_base_with_pool(rows, cols, gs, &q4, &scales, &x_q, x_scale, Some(&pool4), 1).unwrap();
-        let out_t4 = matvec_q4_i8_base_with_pool(rows, cols, gs, &q4, &scales, &x_q, x_scale, Some(&pool4), 4).unwrap();
-        assert_eq!(out_t1.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), out_t4.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
+        let ref_out =
+            matvec_q4_i8_base_scalar(rows, cols, gs, &q4, &scales, &x_q, x_scale).unwrap();
+        let out_t1 = matvec_q4_i8_base_with_pool(
+            rows,
+            cols,
+            gs,
+            &q4,
+            &scales,
+            &x_q,
+            x_scale,
+            Some(&pool4),
+            1,
+        )
+        .unwrap();
+        let out_t4 = matvec_q4_i8_base_with_pool(
+            rows,
+            cols,
+            gs,
+            &q4,
+            &scales,
+            &x_q,
+            x_scale,
+            Some(&pool4),
+            4,
+        )
+        .unwrap();
+        assert_eq!(
+            out_t1.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            out_t4.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
         let max_diff = ref_out
             .iter()
             .zip(out_t4.iter())
             .map(|(a, b)| (a - b).abs())
             .fold(0.0f32, f32::max);
-        assert!(max_diff <= 1e-5, "cols={cols} backend={backend} max_diff={max_diff}");
+        assert!(
+            max_diff <= 1e-5,
+            "cols={cols} backend={backend} max_diff={max_diff}"
+        );
     }
 
     // Build synthetic MoE fixture for SSE streaming, disconnect abort, KV page stitching & trie
@@ -4847,7 +5904,9 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     let td = TempDir::new("vnni_kv_stream_e2e");
     let (model_dir, moe_dir, dense_dir) =
         build_synthetic_moe_fixture(&td.path, "google/gemma-4-26B-A4B-it", false);
-    let eng = Arc::new(Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 2).unwrap());
+    let eng = Arc::new(
+        Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 2).unwrap(),
+    );
     let tok = Arc::new(
         Tokenizer::from_file(
             &model_dir.join("tokenizer.json"),
@@ -4858,14 +5917,17 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     );
 
     // 2. Real SSE stream=true over live HTTP TcpListener + immediate client-disconnect abort
-    let probe = TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+    let probe =
+        TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
     let port = probe.local_addr().unwrap().port();
     drop(probe);
     let http_addr = format!("{LOOPBACK_V4}:{port}");
     static VKS_SID: AtomicU64 = AtomicU64::new(0);
     let vsid = VKS_SID.fetch_add(1, Ordering::Relaxed);
     let sockets = socket_dir::SocketDir::new();
-    let sock_dir = sockets.0.join(format!("aug_vks_{}_{}", std::process::id(), vsid));
+    let sock_dir = sockets
+        .0
+        .join(format!("aug_vks_{}_{}", std::process::id(), vsid));
     let _ = fs::remove_dir_all(&sock_dir);
     fs::create_dir_all(&sock_dir).unwrap();
     let sock_path = sock_dir.join("srv.sock");
@@ -4877,7 +5939,10 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     let srv = std::thread::spawn(move || serve_daemon(&se, &st, Some(&sp), Some(&ha)));
     for _ in 0..200 {
         if srv.is_finished() {
-            panic!("serve_daemon exited unexpectedly before ready: {:?}", srv.join());
+            panic!(
+                "serve_daemon exited unexpectedly before ready: {:?}",
+                srv.join()
+            );
         }
         if sock_path.exists() && TcpStream::connect(&http_addr).is_ok() {
             break;
@@ -4886,7 +5951,8 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     }
 
     // Non-streaming baseline reply
-    let non_stream_body = r#"{"messages":[{"role":"user","content":"alpha beta"}],"max_tokens":6,"temperature":0.0}"#;
+    let non_stream_body =
+        r#"{"messages":[{"role":"user","content":"alpha beta"}],"max_tokens":6,"temperature":0.0}"#;
     let non_stream_req = format!(
         "POST /v1/chat/completions HTTP/1.1\r\nHost: {http_addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{non_stream_body}",
         non_stream_body.len()
@@ -4918,12 +5984,20 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     sse_conn.read_to_end(&mut sse_resp).unwrap();
     let sse_str = String::from_utf8(sse_resp).unwrap();
     let (sse_hdr, sse_payload) = sse_str.split_once("\r\n\r\n").unwrap();
-    assert!(sse_hdr.contains("200 OK"), "unexpected SSE status: {sse_hdr}");
     assert!(
-        sse_hdr.to_ascii_lowercase().contains("content-type: text/event-stream"),
+        sse_hdr.contains("200 OK"),
+        "unexpected SSE status: {sse_hdr}"
+    );
+    assert!(
+        sse_hdr
+            .to_ascii_lowercase()
+            .contains("content-type: text/event-stream"),
         "missing text/event-stream header: {sse_hdr}"
     );
-    assert!(sse_payload.ends_with("data: [DONE]\n\n"), "missing DONE: {sse_payload}");
+    assert!(
+        sse_payload.ends_with("data: [DONE]\n\n"),
+        "missing DONE: {sse_payload}"
+    );
     let mut streamed_text = String::new();
     let mut saw_finish = false;
     for raw_ev in sse_payload.split("\n\n").filter(|s| !s.is_empty()) {
@@ -4932,9 +6006,16 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
             continue;
         }
         let chunk = strict_json_parse(data).unwrap();
-        assert_eq!(chunk.get("object").and_then(|v| v.as_str()), Some("chat.completion.chunk"));
+        assert_eq!(
+            chunk.get("object").and_then(|v| v.as_str()),
+            Some("chat.completion.chunk")
+        );
         let c0 = &chunk.get("choices").unwrap().as_arr().unwrap()[0];
-        if let Some(txt) = c0.get("delta").and_then(|d| d.get("content")).and_then(|v| v.as_str()) {
+        if let Some(txt) = c0
+            .get("delta")
+            .and_then(|d| d.get("content"))
+            .and_then(|v| v.as_str())
+        {
             streamed_text.push_str(txt);
         }
         if c0.get("finish_reason").and_then(|v| v.as_str()).is_some() {
@@ -4954,7 +6035,9 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     );
     {
         let mut abort_conn = TcpStream::connect(&http_addr).unwrap();
-        abort_conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        abort_conn
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         abort_conn.write_all(abort_req.as_bytes()).unwrap();
         abort_conn.flush().unwrap();
         let mut rd = BufReader::new(&abort_conn);
@@ -4990,7 +6073,11 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     let mut verify_resp = Vec::new();
     verify_conn.read_to_end(&mut verify_resp).unwrap();
     let verify_json = strict_json_parse(
-        String::from_utf8(verify_resp).unwrap().split_once("\r\n\r\n").unwrap().1,
+        String::from_utf8(verify_resp)
+            .unwrap()
+            .split_once("\r\n\r\n")
+            .unwrap()
+            .1,
     )
     .unwrap();
     assert_eq!(
@@ -5031,7 +6118,10 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
         .forward_prefill_batch_with_telemetry(&prompt_all, 0, &mut kv_full, true, &mut t_full, None)
         .unwrap();
 
-    let non_shared = eng.config.num_hidden_layers.saturating_sub(eng.config.num_kv_shared_layers);
+    let non_shared = eng
+        .config
+        .num_hidden_layers
+        .saturating_sub(eng.config.num_kv_shared_layers);
     let nkh = eng.config.layer_kv_heads(0) as u32;
     let hd = eng.config.layer_head_dim(0) as u32;
     let page0_sha = sha256_bytes(b"page0");
@@ -5052,7 +6142,14 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     let mut kv_p1_orig0 = KvCache::new_for_config(&eng.config);
     let mut t_p1 = MoeRunTelemetry::default();
     let _ = eng
-        .forward_prefill_batch_with_telemetry(&prompt_all[2..4], 0, &mut kv_p1_orig0, false, &mut t_p1, None)
+        .forward_prefill_batch_with_telemetry(
+            &prompt_all[2..4],
+            0,
+            &mut kv_p1_orig0,
+            false,
+            &mut t_p1,
+            None,
+        )
         .unwrap();
     let key1 = make_kv_page_files(
         &kv_store_dir,
@@ -5070,16 +6167,32 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     // Stitch page0 at pos=0 (bit-exact!) + token [2], check KV, AND test RoPE rebase on page1
     let mut kv_stitched = KvCache::new_for_config(&eng.config);
     let mut t_stitch = MoeRunTelemetry::default();
-    eng.stitch_verified_kv_pages(&kv_store_dir, &[key0.as_str()], model_fp, &mut kv_stitched, &mut t_stitch)
-        .unwrap();
+    eng.stitch_verified_kv_pages(
+        &kv_store_dir,
+        &[key0.as_str()],
+        model_fp,
+        &mut kv_stitched,
+        &mut t_stitch,
+    )
+    .unwrap();
     assert_eq!(t_stitch.kv_pages_stitched, 1);
     assert_eq!(t_stitch.kv_tokens_stitched, 2);
     assert_eq!(kv_stitched.seq_len, 2);
     let logits_after_stitch = eng
-        .forward_prefill_batch_with_telemetry(&prompt_all[2..], 2, &mut kv_stitched, true, &mut t_stitch, None)
+        .forward_prefill_batch_with_telemetry(
+            &prompt_all[2..],
+            2,
+            &mut kv_stitched,
+            true,
+            &mut t_stitch,
+            None,
+        )
         .unwrap();
     assert_eq!(
-        logits_after_stitch.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+        logits_after_stitch
+            .iter()
+            .map(|x| x.to_bits())
+            .collect::<Vec<_>>(),
         logits_full.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
         "delta_pos=0 stitched KV page must be bit-exact to full prefill"
     );
@@ -5129,10 +6242,19 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     fs::write(&blob_path, &bad_blob).unwrap();
     let kv_snap_len = kv_rebased.seq_len;
     let err_tamper = eng
-        .stitch_verified_kv_pages(&kv_store_dir, &[key0.as_str()], model_fp, &mut kv_rebased, &mut t_reb)
+        .stitch_verified_kv_pages(
+            &kv_store_dir,
+            &[key0.as_str()],
+            model_fp,
+            &mut kv_rebased,
+            &mut t_reb,
+        )
         .unwrap_err();
     assert_eq!(err_tamper.exit_code, 65);
-    assert_eq!(kv_rebased.seq_len, kv_snap_len, "failed stitch must roll back KV cleanly");
+    assert_eq!(
+        kv_rebased.seq_len, kv_snap_len,
+        "failed stitch must roll back KV cleanly"
+    );
 
     // Recompute valid inner trailing SHA-256 on modified payload -> outer manifest.blob_sha256 must STILL fail closed rc=65
     let body_end = orig_blob.len() - 64;
@@ -5148,14 +6270,15 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     fs::write(&blob_path, &orig_blob).unwrap();
     let mut bad_inner = orig_blob.clone();
     let last_i = bad_inner.len() - 1;
-    bad_inner[last_i] = if bad_inner[last_i] == b'0' { b'1' } else { b'0' };
+    bad_inner[last_i] = if bad_inner[last_i] == b'0' {
+        b'1'
+    } else {
+        b'0'
+    };
     let forged_outer = sha256_bytes(&bad_inner);
     let m_path = kv_store_dir.join(format!("{key0}.manifest"));
     let orig_manifest = fs::read_to_string(&m_path).unwrap();
-    let forged_manifest = orig_manifest.replace(
-        &sha256_bytes(&orig_blob),
-        &forged_outer,
-    );
+    let forged_manifest = orig_manifest.replace(&sha256_bytes(&orig_blob), &forged_outer);
     fs::write(&m_path, forged_manifest.as_bytes()).unwrap();
     fs::write(&blob_path, &bad_inner).unwrap();
     let err_inner_sha = load_and_verify_kv_page(&kv_store_dir, &key0, model_fp).unwrap_err();
@@ -5164,8 +6287,12 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
 
     // 4. Lossless Memory-Trie Speculative Decoding: 100% exact token-for-token equivalence
     let prompt_spec = vec![1u32, 3, 4];
-    let (base_greedy, _) = eng.generate_with_telemetry(&prompt_spec, 12, 0.0, 1.0, 7).unwrap();
-    let (base_seeded, _) = eng.generate_with_telemetry(&prompt_spec, 12, 0.7, 0.9, 42).unwrap();
+    let (base_greedy, _) = eng
+        .generate_with_telemetry(&prompt_spec, 12, 0.0, 1.0, 7)
+        .unwrap();
+    let (base_seeded, _) = eng
+        .generate_with_telemetry(&prompt_spec, 12, 0.7, 0.9, 42)
+        .unwrap();
 
     let mut drafter = MemoryTrieDrafter::new(4).unwrap();
     let mut good_hist = prompt_spec.clone();
@@ -5190,12 +6317,18 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     let (spec_mixed, _) = eng
         .generate_with_trie_speculative(&prompt_spec, 12, 0.0, 1.0, 7, &mixed_drafter, 4)
         .unwrap();
-    assert_eq!(spec_mixed, base_greedy, "rejection rollback must still yield bit-exact tokens");
+    assert_eq!(
+        spec_mixed, base_greedy,
+        "rejection rollback must still yield bit-exact tokens"
+    );
 
     let (spec_seeded, _) = eng
         .generate_with_trie_speculative(&prompt_spec, 12, 0.7, 0.9, 42, &drafter, 4)
         .unwrap();
-    assert_eq!(spec_seeded, base_seeded, "seeded sampling with trie must be 100% exact");
+    assert_eq!(
+        spec_seeded, base_seeded,
+        "seeded sampling with trie must be 100% exact"
+    );
 
     // 5. regression suite:
     // (a) Multi-byte UTF-8 boundary holdback across emoji, Latin accented, and CJK prefixes + partial markers
@@ -5208,7 +6341,10 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
             "\u{6771}\u{4EAC}\u{3067}\u{6563}\u{6B69}\u{3057}\u{307E}\u{3057}\u{3087}\u{3046}",
             "A peaceful afternoon",
         ] {
-            for (idx, _) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+            for (idx, _) in text
+                .char_indices()
+                .chain(std::iter::once((text.len(), ' ')))
+            {
                 let prefix = &text[..idx];
                 let end = safe_sse_prefix_end(prefix);
                 assert!(prefix.is_char_boundary(end));
@@ -5240,11 +6376,19 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
         let bsha = sha256_bytes(&extreme_blob);
         let ext_sha = sha256_bytes(b"extreme-f32-max-page");
         let ext_key = compute_kv_page_key(&ext_sha, model_fp);
-        fs::write(kv_store_dir.join(format!("{ext_key}.kv.bin")), &extreme_blob).unwrap();
+        fs::write(
+            kv_store_dir.join(format!("{ext_key}.kv.bin")),
+            &extreme_blob,
+        )
+        .unwrap();
         let ext_manifest = format!(
             "schema=augur.memcodec.kvpage/1\npage_key={ext_key}\ncontent_sha256={ext_sha}\nmodel_fingerprint={model_fp}\nnum_layers={non_shared}\nnum_kv_heads={nkh}\nhead_dim={hd}\nseq_len={seq_ok}\ngeneration=99\nblob_sha256={bsha}\n"
         );
-        fs::write(kv_store_dir.join(format!("{ext_key}.manifest")), ext_manifest.as_bytes()).unwrap();
+        fs::write(
+            kv_store_dir.join(format!("{ext_key}.manifest")),
+            ext_manifest.as_bytes(),
+        )
+        .unwrap();
         let err_direct_reb = augur_gemma4_moe_infer::model::rebase_k_cache_layer_f64(
             &[f32::MAX; 4],
             1,
@@ -5260,9 +6404,18 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
         let tel_pages_before = t_reb.kv_pages_stitched;
         let tel_tokens_before = t_reb.kv_tokens_stitched;
         let err_ovf = eng
-            .stitch_verified_kv_pages(&kv_store_dir, &[ext_key.as_str()], model_fp, &mut kv_rebased, &mut t_reb)
+            .stitch_verified_kv_pages(
+                &kv_store_dir,
+                &[ext_key.as_str()],
+                model_fp,
+                &mut kv_rebased,
+                &mut t_reb,
+            )
             .unwrap_err();
-        assert_eq!(err_ovf.exit_code, 65, "overflowing f32::MAX RoPE rotation must fail rc=65");
+        assert_eq!(
+            err_ovf.exit_code, 65,
+            "overflowing f32::MAX RoPE rotation must fail rc=65"
+        );
         assert_eq!(kv_rebased.seq_len, kv_snap.seq_len);
         assert_eq!(kv_rebased.k_layers, kv_snap.k_layers);
         assert_eq!(kv_rebased.v_layers, kv_snap.v_layers);
@@ -5299,8 +6452,16 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
         }
         let sse_payload = br#"{"messages":[{"role":"user","content":"alpha beta"}],"max_tokens":6,"temperature":0.0,"stream":true}"#;
         let seq_sse = std::sync::atomic::AtomicU64::new(0);
-        for kind in [std::io::ErrorKind::BrokenPipe, std::io::ErrorKind::ConnectionReset] {
-            for stage in ["HTTP/1.1", "chat.completion.chunk", r#""finish_reason":"#, "[DONE]"] {
+        for kind in [
+            std::io::ErrorKind::BrokenPipe,
+            std::io::ErrorKind::ConnectionReset,
+        ] {
+            for stage in [
+                "HTTP/1.1",
+                "chat.completion.chunk",
+                r#""finish_reason":"#,
+                "[DONE]",
+            ] {
                 eng.clear_prefix_kv_cache();
                 let ab_before = eng.sse_disconnect_aborts();
                 let mut sink = StageFailSink {
@@ -5340,7 +6501,10 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
                 &mut t_reb,
             )
             .unwrap_err();
-        assert_eq!(err_wrap.exit_code, 65, "usize::MAX orig_start_pos must fail closed rc=65");
+        assert_eq!(
+            err_wrap.exit_code, 65,
+            "usize::MAX orig_start_pos must fail closed rc=65"
+        );
         assert_eq!(err_wrap.code, "kv_page_pos_overflow");
         assert_eq!(kv_rebased.seq_len, kv_snap.seq_len);
         assert_eq!(kv_rebased.k_layers, kv_snap.k_layers);
@@ -5380,7 +6544,9 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
 
 #[test]
 fn test_cross_platform_shims_http_loopback_and_portable_nlink_guards() {
-    use augur_gemma4_moe_infer::mmap::{filetime_to_unix_sec_nsec, stat_regular_nofollow, MmapFile};
+    use augur_gemma4_moe_infer::mmap::{
+        filetime_to_unix_sec_nsec, stat_regular_nofollow, MmapFile,
+    };
     use augur_gemma4_moe_infer::model::{serve_daemon_until, supports_unix_sockets};
     use augur_gemma4_moe_infer::security::{
         atomic_write_nofollow, o_nofollow_flag_for_platform, open_regular_nofollow,
@@ -5468,7 +6634,9 @@ fn test_cross_platform_shims_http_loopback_and_portable_nlink_guards() {
     // Portable HTTP-only loopback daemon (`sock_path = None`, clean Windows/macOS/Android mode)
     let (model_dir, moe_dir, dense_dir) =
         build_synthetic_moe_fixture(&td.path, "google/gemma-4-26B-A4B-it", false);
-    let eng = Arc::new(Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 1).unwrap());
+    let eng = Arc::new(
+        Gemma4MoeEngine::load_with_threads(&model_dir, &moe_dir, Some(&dense_dir), 1).unwrap(),
+    );
     let tok = Arc::new(
         Tokenizer::from_file(
             &model_dir.join("tokenizer.json"),
@@ -5477,7 +6645,8 @@ fn test_cross_platform_shims_http_loopback_and_portable_nlink_guards() {
         )
         .unwrap(),
     );
-    let probe = TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+    let probe =
+        TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
     let port = probe.local_addr().unwrap().port();
     drop(probe);
     let addr = format!("{LOOPBACK_V4}:{port}");
@@ -5489,7 +6658,10 @@ fn test_cross_platform_shims_http_loopback_and_portable_nlink_guards() {
     let srv = std::thread::spawn(move || serve_daemon_until(&se, &st, None, Some(&ha), Some(&sf)));
     for _ in 0..100 {
         if srv.is_finished() {
-            panic!("HTTP-only serve_daemon_until exited early: {:?}", srv.join());
+            panic!(
+                "HTTP-only serve_daemon_until exited early: {:?}",
+                srv.join()
+            );
         }
         if TcpStream::connect(&addr).is_ok() {
             break;
@@ -5498,8 +6670,10 @@ fn test_cross_platform_shims_http_loopback_and_portable_nlink_guards() {
     }
 
     let mut hs = TcpStream::connect(&addr).unwrap();
-    hs.write_all(format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes())
-        .unwrap();
+    hs.write_all(
+        format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes(),
+    )
+    .unwrap();
     let mut h_resp = Vec::new();
     hs.read_to_end(&mut h_resp).unwrap();
     let h_str = String::from_utf8(h_resp).unwrap();
@@ -5523,7 +6697,8 @@ fn test_cross_platform_shims_http_loopback_and_portable_nlink_guards() {
     srv.join().unwrap().unwrap();
     #[cfg(not(unix))]
     {
-        let err = serve_daemon_until(&eng, &tok, Some(Path::new("x.sock")), None, None).unwrap_err();
+        let err =
+            serve_daemon_until(&eng, &tok, Some(Path::new("x.sock")), None, None).unwrap_err();
         assert_eq!(err.code, "unix_socket_unsupported");
         assert_eq!(err.exit_code, 2);
     }
@@ -5831,7 +7006,9 @@ fn test_gemma4_chat_template_channel_tokens_and_thought_stripping() {
         "<|channel>t H<channel|>"
     );
     assert_eq!(
-        strip_chat_markers_fixed_point("<|think|><|tool><tool|><|tool_call><tool_call|><|tool_response><tool_response|><|\"|>"),
+        strip_chat_markers_fixed_point(
+            "<|think|><|tool><tool|><|tool_call><tool_call|><|tool_response><tool_response|><|\"|>"
+        ),
         ""
     );
     let prompt_ids = tok.encode(&formatted, false);
@@ -5864,9 +7041,18 @@ fn test_gemma4_chat_template_channel_tokens_and_thought_stripping() {
         "Clean andstray"
     );
     assert_eq!(strip_thought_channel_streaming("Hi <|channel>tho"), "Hi ");
-    assert_eq!(strip_thought_channel_streaming("A<|<|channel>channel>tho"), "A");
-    assert_eq!(strip_thought_channel_streaming("A<|think|>visible<|channel>tho"), "Avisible");
-    assert_eq!(trim_trailing_incomplete_marker("A\u{FFFD}"), "A\u{FFFD}".len());
+    assert_eq!(
+        strip_thought_channel_streaming("A<|<|channel>channel>tho"),
+        "A"
+    );
+    assert_eq!(
+        strip_thought_channel_streaming("A<|think|>visible<|channel>tho"),
+        "Avisible"
+    );
+    assert_eq!(
+        trim_trailing_incomplete_marker("A\u{FFFD}"),
+        "A\u{FFFD}".len()
+    );
     for code_tail in ["1 <", "Vec<t", "Box<c", "Result<e", "<div>x</"] {
         assert_eq!(trim_trailing_incomplete_marker(code_tail), code_tail.len());
     }

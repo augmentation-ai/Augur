@@ -4,19 +4,17 @@
 
 use augur_moe_mmap::frustum::{ExpertRoute, MoeExpertFrustumStreamer};
 use augur_moe_mmap::gguf::{eval_tensor_matvec, GgmlType, GgufModelFile, TensorRole, GGUF_MAGIC};
-use augur_moe_mmap::lora_kv::{
-    save_kv_snapshot, KvSnapshotMmap, LoraDeltaAdapter, LoraOverlaySet,
-};
-use augur_moe_mmap::posix_mmap::{
-    is_readonly_gated, open_verified_readonly, system_page_size, validate_page_size, SC_PAGE_SIZE,
-};
+use augur_moe_mmap::lora_kv::{save_kv_snapshot, KvSnapshotMmap, LoraDeltaAdapter, LoraOverlaySet};
 use augur_moe_mmap::multi_moe::{
     HotExpertRegistry, HybridRouteOutcome, MoeModelFamily, PeerDeviceEndpoint, PeerNodeKind,
     PinnedRouterGate, RemoteExpertRequest, RemoteExpertResponse, RemoteLayerRequest,
     RemoteLayerResponse, RemoteMeshExpertClient, RemoteRoutingPolicy, SignedMoeBankManifest,
 };
-use std::collections::BTreeMap;
+use augur_moe_mmap::posix_mmap::{
+    is_readonly_gated, open_verified_readonly, system_page_size, validate_page_size, SC_PAGE_SIZE,
+};
 use augur_moe_mmap::{sha256_bytes, sha256_hex, DeviceRamProfile, ErrorKind, MoeMmapError};
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -61,7 +59,11 @@ impl TempDir {
         let base = std::env::var_os("TMPDIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/tmp"));
-        let p = base.join(format!("augur_moe_mmap_{prefix}_{}_{}", std::process::id(), id));
+        let p = base.join(format!(
+            "augur_moe_mmap_{prefix}_{}_{}",
+            std::process::id(),
+            id
+        ));
         fs::create_dir_all(&p).expect("create temp dir");
         Self { path: p }
     }
@@ -182,7 +184,12 @@ fn q4_0_block_bytes(d_f16_bits: u16, nibble_byte: u8) -> Vec<u8> {
     out
 }
 
-fn q4_k_block_bytes(d_f16_bits: u16, dmin_f16_bits: u16, scales: [u8; 12], qs: [u8; 128]) -> Vec<u8> {
+fn q4_k_block_bytes(
+    d_f16_bits: u16,
+    dmin_f16_bits: u16,
+    scales: [u8; 12],
+    qs: [u8; 128],
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(144);
     out.extend_from_slice(&d_f16_bits.to_le_bytes());
     out.extend_from_slice(&dmin_f16_bits.to_le_bytes());
@@ -244,8 +251,11 @@ fn make_moe_gguf_model_arch(
             let mut down_vals = vec![0.0_f32; hidden_dim * hidden_dim];
             for r in 0..hidden_dim {
                 for c in 0..hidden_dim {
-                    down_vals[r * hidden_dim + c] =
-                        if r == c { 1.0 + (e as f32) * 0.1 + (l as f32) * 0.01 } else { 0.0 };
+                    down_vals[r * hidden_dim + c] = if r == c {
+                        1.0 + (e as f32) * 0.1 + (l as f32) * 0.01
+                    } else {
+                        0.0
+                    };
                 }
             }
             tensors.push(SyntheticTensor {
@@ -317,10 +327,20 @@ fn t01_gguf_parser_validates_q4_quant_and_rejects_corruption() {
     assert_eq!(parsed.arch.block_count, 2);
     assert_eq!(parsed.arch.expert_count, 4);
 
-    let spine = parsed.tensor_by_name("token_embd.weight").expect("spine present");
+    let spine = parsed
+        .tensor_by_name("token_embd.weight")
+        .expect("spine present");
     assert_eq!(spine.role, TensorRole::PinnedSpine);
-    let exp = parsed.tensor_by_name("blk.1.ffn_down.2.weight").expect("expert present");
-    assert_eq!(exp.role, TensorRole::RoutedExpert { layer: 1, expert_id: 2 });
+    let exp = parsed
+        .tensor_by_name("blk.1.ffn_down.2.weight")
+        .expect("expert present");
+    assert_eq!(
+        exp.role,
+        TensorRole::RoutedExpert {
+            layer: 1,
+            expert_id: 2
+        }
+    );
 
     // Q4_0 and Q4_K matvec kernel verification
     let q4_0_bytes = q4_0_block_bytes(0x3c00, 0x99); // d=1.0, nibbles=9 -> q-8=+1.0
@@ -336,22 +356,42 @@ fn t01_gguf_parser_validates_q4_quant_and_rejects_corruption() {
     assert!((q4_k_res[0] - 256.0).abs() < 1e-3, "got {}", q4_k_res[0]);
 
     // P1-2 regression: non-uniform 6-bit scales[12] with d=0.5, dmin=1.0, j=0..7, non-uniform input
-    let nonunif_scales: [u8; 12] = [0x82, 0x45, 0xc3, 0x87, 0x41, 0x82, 0xc4, 0x43, 0x35, 0x72, 0x54, 0x61];
+    let nonunif_scales: [u8; 12] = [
+        0x82, 0x45, 0xc3, 0x87, 0x41, 0x82, 0xc4, 0x43, 0x35, 0x72, 0x54, 0x61,
+    ];
     let mut nonunif_qs = [0u8; 128];
     for (idx, b) in nonunif_qs.iter_mut().enumerate() {
         *b = (((idx * 3 + 2) & 0x0f) as u8) | ((((idx * 5 + 1) & 0x0f) as u8) << 4);
     }
-    let nonunif_in: Vec<f32> = (0..256).map(|i| 0.5 + (i as f32) * 0.01 - ((i % 7) as f32) * 0.1).collect();
+    let nonunif_in: Vec<f32> = (0..256)
+        .map(|i| 0.5 + (i as f32) * 0.01 - ((i % 7) as f32) * 0.1)
+        .collect();
     let q4k_nu_bytes = q4_k_block_bytes(0x3800, 0x3c00, nonunif_scales, nonunif_qs); // d=0.5, dmin=1.0
     let q4k_nu_res = eval_tensor_matvec(GgmlType::Q4K, &q4k_nu_bytes, 1, 256, &nonunif_in).unwrap();
     let mut expected_nu = 0.0_f32;
     for sb in 0..4 {
         let j0 = sb * 2;
         let j1 = sb * 2 + 1;
-        let sc0 = if j0 < 4 { nonunif_scales[j0] & 63 } else { (nonunif_scales[j0 + 4] & 0x0f) | ((nonunif_scales[j0 - 4] >> 6) << 4) };
-        let mn0 = if j0 < 4 { nonunif_scales[j0 + 4] & 63 } else { (nonunif_scales[j0 + 4] >> 4) | ((nonunif_scales[j0] >> 6) << 4) };
-        let sc1 = if j1 < 4 { nonunif_scales[j1] & 63 } else { (nonunif_scales[j1 + 4] & 0x0f) | ((nonunif_scales[j1 - 4] >> 6) << 4) };
-        let mn1 = if j1 < 4 { nonunif_scales[j1 + 4] & 63 } else { (nonunif_scales[j1 + 4] >> 4) | ((nonunif_scales[j1] >> 6) << 4) };
+        let sc0 = if j0 < 4 {
+            nonunif_scales[j0] & 63
+        } else {
+            (nonunif_scales[j0 + 4] & 0x0f) | ((nonunif_scales[j0 - 4] >> 6) << 4)
+        };
+        let mn0 = if j0 < 4 {
+            nonunif_scales[j0 + 4] & 63
+        } else {
+            (nonunif_scales[j0 + 4] >> 4) | ((nonunif_scales[j0] >> 6) << 4)
+        };
+        let sc1 = if j1 < 4 {
+            nonunif_scales[j1] & 63
+        } else {
+            (nonunif_scales[j1 + 4] & 0x0f) | ((nonunif_scales[j1 - 4] >> 6) << 4)
+        };
+        let mn1 = if j1 < 4 {
+            nonunif_scales[j1 + 4] & 63
+        } else {
+            (nonunif_scales[j1 + 4] >> 4) | ((nonunif_scales[j1] >> 6) << 4)
+        };
         for l in 0..32 {
             let qb = nonunif_qs[sb * 32 + l];
             let w0 = (sc0 as f32) * 0.5 * ((qb & 0x0f) as f32) - (mn0 as f32) * 1.0;
@@ -370,13 +410,19 @@ fn t01_gguf_parser_validates_q4_quant_and_rejects_corruption() {
     let mut bad_magic = fs::read(&model_path).unwrap();
     bad_magic[0] = b'X';
     let p_bad_magic = write_file_bytes(&tmp.path, "bad_magic.gguf", &bad_magic);
-    assert_eq!(GgufModelFile::open(&p_bad_magic).err().unwrap().code, "invalid_gguf_magic");
+    assert_eq!(
+        GgufModelFile::open(&p_bad_magic).err().unwrap().code,
+        "invalid_gguf_magic"
+    );
 
     // Reject wrong version
     let mut bad_ver = fs::read(&model_path).unwrap();
     bad_ver[4..8].copy_from_slice(&2u32.to_le_bytes());
     let p_bad_ver = write_file_bytes(&tmp.path, "bad_ver.gguf", &bad_ver);
-    assert_eq!(GgufModelFile::open(&p_bad_ver).err().unwrap().code, "unsupported_gguf_version");
+    assert_eq!(
+        GgufModelFile::open(&p_bad_ver).err().unwrap().code,
+        "unsupported_gguf_version"
+    );
 
     // Reject overlapping tensor offsets
     let overlap_bytes = build_gguf_bytes(
@@ -401,7 +447,10 @@ fn t01_gguf_parser_validates_q4_quant_and_rejects_corruption() {
         ],
     );
     let p_overlap = write_file_bytes(&tmp.path, "overlap.gguf", &overlap_bytes);
-    assert_eq!(GgufModelFile::open(&p_overlap).err().unwrap().code, "overlapping_tensor_spans");
+    assert_eq!(
+        GgufModelFile::open(&p_overlap).err().unwrap().code,
+        "overlapping_tensor_spans"
+    );
 
     // Reject unaligned tensor offset
     let unaligned_bytes = build_gguf_bytes(
@@ -417,13 +466,19 @@ fn t01_gguf_parser_validates_q4_quant_and_rejects_corruption() {
         }],
     );
     let p_unaligned = write_file_bytes(&tmp.path, "unaligned.gguf", &unaligned_bytes);
-    assert_eq!(GgufModelFile::open(&p_unaligned).err().unwrap().code, "unaligned_tensor_offset");
+    assert_eq!(
+        GgufModelFile::open(&p_unaligned).err().unwrap().code,
+        "unaligned_tensor_offset"
+    );
 
     // Reject out-of-bounds truncated EOF
     let mut trunc = fs::read(&model_path).unwrap();
     trunc.truncate(trunc.len() - 16);
     let p_trunc = write_file_bytes(&tmp.path, "trunc.gguf", &trunc);
-    assert_eq!(GgufModelFile::open(&p_trunc).err().unwrap().code, "tensor_out_of_bounds");
+    assert_eq!(
+        GgufModelFile::open(&p_trunc).err().unwrap().code,
+        "tensor_out_of_bounds"
+    );
 }
 
 #[test]
@@ -491,14 +546,20 @@ fn t02_packed_moe_tensor_support_and_budget_profiles() {
         for i in 0..3 {
             assert_eq!(
                 model.tensors[i].role,
-                TensorRole::PackedExperts { layer: 0, expert_count: 2 },
+                TensorRole::PackedExperts {
+                    layer: 0,
+                    expert_count: 2
+                },
                 "tensor {} must be PackedExperts, not PinnedSpine",
                 model.tensors[i].name
             );
         }
         assert_eq!(
             model.tensors[3].role,
-            TensorRole::RoutedExpert { layer: 1, expert_id: 0 }
+            TensorRole::RoutedExpert {
+                layer: 1,
+                expert_id: 0
+            }
         );
         let mut streamer = MoeExpertFrustumStreamer::new(model, DeviceRamProfile::Pixel7).unwrap();
         assert_eq!(streamer.pinned_spine_bytes, 0);
@@ -543,8 +604,11 @@ fn t02_packed_moe_tensor_support_and_budget_profiles() {
     );
     let p_bad_sc = write_file_bytes(&tmp.path, "bad_scale.gguf", &bad_sc_bytes);
     let bad_sc_model = GgufModelFile::open(&p_bad_sc).unwrap();
-    let mut bad_sc_streamer = MoeExpertFrustumStreamer::new(bad_sc_model, DeviceRamProfile::Pixel7).unwrap();
-    let sc_err = bad_sc_streamer.step_layer(0, &[1.0_f32; 32], 2, None).unwrap_err();
+    let mut bad_sc_streamer =
+        MoeExpertFrustumStreamer::new(bad_sc_model, DeviceRamProfile::Pixel7).unwrap();
+    let sc_err = bad_sc_streamer
+        .step_layer(0, &[1.0_f32; 32], 2, None)
+        .unwrap_err();
     assert_eq!(sc_err.code, "unsupported_scale_tensor");
     assert_eq!(bad_sc_streamer.resident_expert_bytes(), 0);
 }
@@ -564,7 +628,9 @@ fn t03_frustum_streamer_enforces_ram_ceiling_lru_eviction_and_prefetch() {
     };
     let mut streamer = MoeExpertFrustumStreamer::new(model, profile).unwrap();
     assert!(streamer.pinned_spine_bytes > 0);
-    assert!(streamer.pinned_spine.contains_key("blk.0.ffn_gate_inp.weight"));
+    assert!(streamer
+        .pinned_spine
+        .contains_key("blk.0.ffn_gate_inp.weight"));
 
     let base_wn = streamer.telemetry().madvise.willneed_calls;
 
@@ -573,14 +639,22 @@ fn t03_frustum_streamer_enforces_ram_ceiling_lru_eviction_and_prefetch() {
     let out0 = streamer.step_layer(0, &h0, 1, None).unwrap();
     assert_eq!(out0.selected.len(), 1);
     assert_eq!(out0.selected[0].layer, 0);
-    assert_eq!(out0.prefetched_next_experts.len(), 1, "expected bounded layer 1 MADV_WILLNEED prefetch");
+    assert_eq!(
+        out0.prefetched_next_experts.len(),
+        1,
+        "expected bounded layer 1 MADV_WILLNEED prefetch"
+    );
     assert!(out0.telemetry.madvise.willneed_calls - base_wn >= 4);
     assert_eq!(out0.telemetry.resident_expert_bytes, 512);
 
     // Step layer 1 top_k=2 -> must evict layer 0 expert via LRU + MADV_DONTNEED while protecting both active experts <= 1024B!
     let h1 = vec![0.0, 0.0, 2.0, 2.0, 0.0, 0.0, 0.0, 0.0];
     let out1 = streamer.step_layer(1, &h1, 2, None).unwrap();
-    assert_eq!(out1.evicted_experts.len(), 1, "must evict older layer-0 expert");
+    assert_eq!(
+        out1.evicted_experts.len(),
+        1,
+        "must evict older layer-0 expert"
+    );
     assert!(out1.telemetry.evictions >= 1);
     assert!(out1.telemetry.madvise.dontneed_calls >= 2);
     assert!(out1.telemetry.resident_expert_bytes <= 1024);
@@ -625,14 +699,19 @@ fn t04_lora_overlay_toggle_does_not_mutate_base_weights() {
     // Rank-4 additive LoRA targeting layer 0, expert 0
     let a_mat = vec![vec![0.5_f32; 4]; 8];
     let b_mat = vec![vec![0.25_f32; 8]; 4];
-    let mut adapter = LoraDeltaAdapter::new("skill_lora_v1", 0, Some(0), 4, 4.0, a_mat, b_mat).unwrap();
+    let mut adapter =
+        LoraDeltaAdapter::new("skill_lora_v1", 0, Some(0), 4, 4.0, a_mat, b_mat).unwrap();
     let overlay_on = LoraOverlaySet {
         adapters: vec![adapter.clone()],
     };
     let with_lora = streamer.step_layer(0, &h, 2, Some(&overlay_on)).unwrap();
     assert_eq!(with_lora.lora_deltas_applied, 1);
     assert!(
-        with_lora.output.iter().zip(base_out.output.iter()).any(|(a, b)| (a - b).abs() > 1e-3),
+        with_lora
+            .output
+            .iter()
+            .zip(base_out.output.iter())
+            .any(|(a, b)| (a - b).abs() > 1e-3),
         "LoRA delta must perturb MoE expert output"
     );
 
@@ -646,7 +725,10 @@ fn t04_lora_overlay_toggle_does_not_mutate_base_weights() {
     assert_eq!(toggled_off.output, base_out.output);
 
     let bytes_after = sha256_bytes(&fs::read(&model_path).unwrap());
-    assert_eq!(bytes_before, bytes_after, "Base GGUF file must remain byte-identical");
+    assert_eq!(
+        bytes_before, bytes_after,
+        "Base GGUF file must remain byte-identical"
+    );
 }
 
 #[test]
@@ -654,7 +736,9 @@ fn t05_kv_snapshot_atomic_0600_mmap_roundtrip_and_readonly_gate() {
     let _guard = ENV_LOCK.lock().unwrap();
     let tmp = TempDir::new("kvsnap");
     let snap_path = tmp.path.join("memory_ctx.kv");
-    let kv_data: Vec<f32> = (0..(2 * 2 * 2 * 4 * 3)).map(|i| (i as f32) * 0.125 - 1.0).collect();
+    let kv_data: Vec<f32> = (0..(2 * 2 * 2 * 4 * 3))
+        .map(|i| (i as f32) * 0.125 - 1.0)
+        .collect();
     let prefix = sha256_bytes(b"gemma4-sovereign-prompt-prefix-v1");
 
     {
@@ -696,7 +780,10 @@ fn t05_kv_snapshot_atomic_0600_mmap_roundtrip_and_readonly_gate() {
     let last = tampered.len() - 1;
     tampered[last] ^= 0xff;
     let p_bad = write_file_bytes(&tmp.path, "bad_kv.kv", &tampered);
-    assert_eq!(KvSnapshotMmap::open(&p_bad).err().unwrap().code, "kv_payload_sha256_mismatch");
+    assert_eq!(
+        KvSnapshotMmap::open(&p_bad).err().unwrap().code,
+        "kv_payload_sha256_mismatch"
+    );
 }
 
 #[test]
@@ -740,8 +827,10 @@ fn t06_symlink_hardlink_and_traversal_refusals_return_rc65() {
 fn t07_hot_expert_registry_multi_moe_global_ram_ceiling_and_unmount() {
     let tmp = TempDir::new("multi_moe");
     // Build 3 signed MoE banks: Gemma-4-26B-A4B, Mixtral, and OLMoE (each expert ~512B).
-    let gemma_p = make_moe_gguf_model_arch(&tmp.path, "gemma4_26b_a4b.gguf", "gemma4", 1, 4, 8, 256);
-    let mixtral_p = make_moe_gguf_model_arch(&tmp.path, "mixtral_8x7b.gguf", "mixtral", 1, 4, 8, 256);
+    let gemma_p =
+        make_moe_gguf_model_arch(&tmp.path, "gemma4_26b_a4b.gguf", "gemma4", 1, 4, 8, 256);
+    let mixtral_p =
+        make_moe_gguf_model_arch(&tmp.path, "mixtral_8x7b.gguf", "mixtral", 1, 4, 8, 256);
     let olmoe_p = make_moe_gguf_model_arch(&tmp.path, "olmoe_1b_7b.gguf", "olmoe", 1, 4, 8, 256);
 
     let key_id = "fleet-signer-v1";
@@ -798,7 +887,10 @@ fn t07_hot_expert_registry_multi_moe_global_ram_ceiling_and_unmount() {
     // Fail-closed on bad signature & bad SHA-256
     let mut bad_sig_m = gemma_m.clone();
     bad_sig_m.hmac_sha256_hex = "0".repeat(64);
-    assert_eq!(reg.hot_mount_bank(bad_sig_m).err().unwrap().code, "invalid_bank_signature");
+    assert_eq!(
+        reg.hot_mount_bank(bad_sig_m).err().unwrap().code,
+        "invalid_bank_signature"
+    );
 
     let mut bad_sha_m = SignedMoeBankManifest::sign_with_key(
         "tampered_bank",
@@ -812,7 +904,10 @@ fn t07_hot_expert_registry_multi_moe_global_ram_ceiling_and_unmount() {
     )
     .unwrap();
     bad_sha_m.bank_id = "tampered_bank".to_string();
-    assert_eq!(reg.hot_mount_bank(bad_sha_m).err().unwrap().code, "bank_sha256_mismatch");
+    assert_eq!(
+        reg.hot_mount_bank(bad_sha_m).err().unwrap().code,
+        "bank_sha256_mismatch"
+    );
 
     // P2-1 regression: fail-closed on manifest vs parsed GGUF arch/layer mismatch
     let bad_arch_m = SignedMoeBankManifest::sign_with_key(
@@ -826,7 +921,10 @@ fn t07_hot_expert_registry_multi_moe_global_ram_ceiling_and_unmount() {
         4,
     )
     .unwrap();
-    assert_eq!(reg.hot_mount_bank(bad_arch_m).err().unwrap().code, "bank_arch_mismatch");
+    assert_eq!(
+        reg.hot_mount_bank(bad_arch_m).err().unwrap().code,
+        "bank_arch_mismatch"
+    );
 
     // Hot-mount Gemma4 + Mixtral concurrently with zero restart
     reg.hot_mount_bank(gemma_m).unwrap();
@@ -845,11 +943,21 @@ fn t07_hot_expert_registry_multi_moe_global_ram_ceiling_and_unmount() {
         .step_local_bank("gemma4_main", 0, &[1.0; 7], 2, None)
         .unwrap_err();
     assert_eq!(shape_err.code, "expert_shape_unsupported");
-    assert_eq!(reg.total_expert_bytes(), 0, "failed step must not strand cache bytes");
+    assert_eq!(
+        reg.total_expert_bytes(),
+        0,
+        "failed step must not strand cache bytes"
+    );
 
     // Healthy width-8 mixtral call succeeds, then fill gemma4_main -> fail width-7 on gemma4_main -> healthy mixtral call still succeeds
-    reg.step_local_bank("mixtral_code", 0, &[2.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 2, None)
-        .unwrap();
+    reg.step_local_bank(
+        "mixtral_code",
+        0,
+        &[2.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        2,
+        None,
+    )
+    .unwrap();
     assert_eq!(reg.total_expert_bytes(), 1024);
 
     // Step Gemma4 (admits 2 experts = 1024B -> fills global ceiling), verify failed width-7 doesn't wedge mixtral_code!
@@ -857,7 +965,9 @@ fn t07_hot_expert_registry_multi_moe_global_ram_ceiling_and_unmount() {
     reg.step_local_bank("gemma4_main", 0, &h, 2, None).unwrap();
     assert_eq!(reg.total_expert_bytes(), 1024);
     assert_eq!(
-        reg.step_local_bank("gemma4_main", 0, &[1.0; 7], 2, None).unwrap_err().code,
+        reg.step_local_bank("gemma4_main", 0, &[1.0; 7], 2, None)
+            .unwrap_err()
+            .code,
         "expert_shape_unsupported"
     );
 
@@ -894,8 +1004,16 @@ impl RemoteMeshExpertClient for MockMeshClient {
         } else {
             peer.pinned_bank_sha256_hex.clone()
         };
-        let layer = if self.mode == "bad_layer" { req.layer + 9 } else { req.layer };
-        let rtt_ms = if self.mode == "slow_rtt" { peer.max_rtt_ms + 50 } else { 14 };
+        let layer = if self.mode == "bad_layer" {
+            req.layer + 9
+        } else {
+            req.layer
+        };
+        let rtt_ms = if self.mode == "slow_rtt" {
+            peer.max_rtt_ms + 50
+        } else {
+            14
+        };
         let mut resp = RemoteExpertResponse::sign_for_peer(
             &req.request_id,
             &peer.peer_id,
@@ -1075,7 +1193,12 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     reg.add_trusted_key(key_id, key_bytes.clone()).unwrap();
 
     // P2-2 regression: reject non-VPQN public IPs / scheme URLs (SSRF fail-closed)
-    for bad_addr in [format!("{}:8443", std::net::Ipv4Addr::new(8, 8, 8, 8)).as_str(), format!("{}:8443", std::net::Ipv4Addr::new(192, 168, 1, 50)).as_str(), format!("http://{}:8443", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str(), "evil.example.com:443"] {
+    for bad_addr in [
+        format!("{}:8443", std::net::Ipv4Addr::new(8, 8, 8, 8)).as_str(),
+        format!("{}:8443", std::net::Ipv4Addr::new(192, 168, 1, 50)).as_str(),
+        format!("http://{}:8443", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str(),
+        "evil.example.com:443",
+    ] {
         let ssrf = reg
             .register_mesh_peer(PeerDeviceEndpoint {
                 peer_id: "ssrf-peer".to_string(),
@@ -1098,7 +1221,9 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     reg.register_mesh_peer(PeerDeviceEndpoint {
         peer_id: "s25-ultra-edge".to_string(),
         node_kind: PeerNodeKind::S25Ultra,
-        mesh_addr: format!("{}:8443", std::net::Ipv4Addr::new(100, 64, 0, 12)).as_str().to_string(),
+        mesh_addr: format!("{}:8443", std::net::Ipv4Addr::new(100, 64, 0, 12))
+            .as_str()
+            .to_string(),
         bank_id: "mixtral_remote".to_string(),
         family: MoeModelFamily::Mixtral,
         pinned_bank_sha256_hex: pinned_sha.clone(),
@@ -1121,7 +1246,9 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         .route_with_mesh_fallback("mixtral_remote", 0, &h, 1, None, &ok_client)
         .unwrap();
     let out1 = match res1 {
-        HybridRouteOutcome::Remote { selected, output, .. } => {
+        HybridRouteOutcome::Remote {
+            selected, output, ..
+        } => {
             assert_eq!(selected.len(), 1);
             output
         }
@@ -1151,7 +1278,10 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         HybridRouteOutcome::Local(_) => panic!("expected remote mesh dispatch"),
     };
     assert_eq!(reg.telemetry().remote_dispatches, 3);
-    assert_ne!(out1, out2, "top_k=1 vs top_k=2 with distinct experts must produce distinct weighted outputs");
+    assert_ne!(
+        out1, out2,
+        "top_k=1 vs top_k=2 with distinct experts must produce distinct weighted outputs"
+    );
 
     // Refuse unsupported overlays on remote dispatch
     let ov = LoraOverlaySet {
@@ -1204,7 +1334,9 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     let par_path = write_file_bytes(&tmp_par.path, "parity.gguf", &par_bytes);
     let par_sha = sha256_hex(&par_bytes);
     let mut reg_local = HotExpertRegistry::new(DeviceRamProfile::Pixel7).unwrap();
-    reg_local.add_trusted_key(key_id, key_bytes.clone()).unwrap();
+    reg_local
+        .add_trusted_key(key_id, key_bytes.clone())
+        .unwrap();
     let par_manifest = SignedMoeBankManifest::sign_with_key(
         "parity_bank",
         MoeModelFamily::Mixtral,
@@ -1217,12 +1349,16 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     )
     .unwrap();
     reg_local.hot_mount_bank(par_manifest).unwrap();
-    let local_out = reg_local.step_local_bank("parity_bank", 0, &h, 2, None).unwrap();
+    let local_out = reg_local
+        .step_local_bank("parity_bank", 0, &h, 2, None)
+        .unwrap();
 
     reg.register_mesh_peer(PeerDeviceEndpoint {
         peer_id: "peer-parity".to_string(),
         node_kind: PeerNodeKind::WorkstationHost,
-        mesh_addr: format!("{}:8443", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str().to_string(),
+        mesh_addr: format!("{}:8443", std::net::Ipv4Addr::new(127, 0, 0, 1))
+            .as_str()
+            .to_string(),
         bank_id: "parity_bank".to_string(),
         family: MoeModelFamily::Mixtral,
         pinned_bank_sha256_hex: par_sha,
@@ -1235,7 +1371,11 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     .unwrap();
     let peer_client = ParityPeerClient {
         peer_model: std::cell::RefCell::new(
-            MoeExpertFrustumStreamer::new(GgufModelFile::open(&par_path).unwrap(), DeviceRamProfile::Pixel7).unwrap(),
+            MoeExpertFrustumStreamer::new(
+                GgufModelFile::open(&par_path).unwrap(),
+                DeviceRamProfile::Pixel7,
+            )
+            .unwrap(),
         ),
         key_bytes: key_bytes.clone(),
     };
@@ -1243,7 +1383,9 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         .route_with_mesh_fallback("parity_bank", 0, &h, 2, None, &peer_client)
         .unwrap();
     let (remote_sel, remote_out) = match remote_res {
-        HybridRouteOutcome::Remote { selected, output, .. } => (selected, output),
+        HybridRouteOutcome::Remote {
+            selected, output, ..
+        } => (selected, output),
         HybridRouteOutcome::Local(_) => panic!("expected remote"),
     };
     assert_eq!(remote_sel, local_out.selected);
@@ -1319,10 +1461,7 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         });
     }
     let perm_gate: [f32; 16] = [
-        0.0, 0.0, 1.0, 0.0,
-        0.0, 0.0, 0.0, 1.0,
-        0.0, 1.0, 0.0, 0.0,
-        1.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
     ];
     gated_tensors.push(SyntheticTensor {
         name: "blk.0.ffn_gate_inp.weight".to_string(),
@@ -1345,7 +1484,9 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     let gated_path = write_file_bytes(&tmp_par.path, "gated_parity.gguf", &gated_bytes);
     let gated_sha = sha256_hex(&gated_bytes);
     let mut reg_gated_local = HotExpertRegistry::new(DeviceRamProfile::Pixel7).unwrap();
-    reg_gated_local.add_trusted_key(key_id, key_bytes.clone()).unwrap();
+    reg_gated_local
+        .add_trusted_key(key_id, key_bytes.clone())
+        .unwrap();
     let gated_manifest = SignedMoeBankManifest::sign_with_key(
         "gated_bank",
         MoeModelFamily::Mixtral,
@@ -1358,9 +1499,15 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     )
     .unwrap();
     reg_gated_local.hot_mount_bank(gated_manifest).unwrap();
-    let local_gated = reg_gated_local.step_local_bank("gated_bank", 0, &h, 2, None).unwrap();
+    let local_gated = reg_gated_local
+        .step_local_bank("gated_bank", 0, &h, 2, None)
+        .unwrap();
     let local_gated_eids: Vec<usize> = local_gated.selected.iter().map(|r| r.expert_id).collect();
-    assert_eq!(local_gated_eids, vec![2, 3], "learned gate must select experts [2, 3]");
+    assert_eq!(
+        local_gated_eids,
+        vec![2, 3],
+        "learned gate must select experts [2, 3]"
+    );
     assert!(
         (local_gated.output[0] - 2.7017062).abs() < 1e-4,
         "unexpected learned-gate output[0]={}",
@@ -1368,7 +1515,9 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     );
 
     let mut reg_gated = HotExpertRegistry::new(DeviceRamProfile::Pixel7).unwrap();
-    reg_gated.add_trusted_key(key_id, key_bytes.clone()).unwrap();
+    reg_gated
+        .add_trusted_key(key_id, key_bytes.clone())
+        .unwrap();
 
     // Path A: PinnedLearnedGates extracted directly from the pinned bank GGUF
     let pinned_policy = RemoteRoutingPolicy::from_pinned_gguf(&gated_path, &gated_sha).unwrap();
@@ -1376,7 +1525,9 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         .register_mesh_peer(PeerDeviceEndpoint {
             peer_id: "peer-gated-pinned".to_string(),
             node_kind: PeerNodeKind::WorkstationHost,
-            mesh_addr: format!("{}:8443", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str().to_string(),
+            mesh_addr: format!("{}:8443", std::net::Ipv4Addr::new(127, 0, 0, 1))
+                .as_str()
+                .to_string(),
             bank_id: "gated_pinned_bank".to_string(),
             family: MoeModelFamily::Mixtral,
             pinned_bank_sha256_hex: gated_sha.clone(),
@@ -1389,7 +1540,11 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         .unwrap();
     let gated_client = ParityPeerClient {
         peer_model: std::cell::RefCell::new(
-            MoeExpertFrustumStreamer::new(GgufModelFile::open(&gated_path).unwrap(), DeviceRamProfile::Pixel7).unwrap(),
+            MoeExpertFrustumStreamer::new(
+                GgufModelFile::open(&gated_path).unwrap(),
+                DeviceRamProfile::Pixel7,
+            )
+            .unwrap(),
         ),
         key_bytes: key_bytes.clone(),
     };
@@ -1397,12 +1552,20 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         .route_with_mesh_fallback("gated_pinned_bank", 0, &h, 2, None, &gated_client)
         .unwrap();
     let (pinned_sel, pinned_out) = match pinned_res {
-        HybridRouteOutcome::Remote { selected, output, .. } => (selected, output),
+        HybridRouteOutcome::Remote {
+            selected, output, ..
+        } => (selected, output),
         HybridRouteOutcome::Local(_) => panic!("expected remote"),
     };
-    assert_eq!(pinned_sel, local_gated.selected, "PinnedLearnedGates must match local gate selection");
+    assert_eq!(
+        pinned_sel, local_gated.selected,
+        "PinnedLearnedGates must match local gate selection"
+    );
     for (a, b) in pinned_out.iter().zip(local_gated.output.iter()) {
-        assert!((a - b).abs() < 1e-5, "PinnedLearnedGates local vs peer mismatch: {a} != {b}");
+        assert!(
+            (a - b).abs() < 1e-5,
+            "PinnedLearnedGates local vs peer mismatch: {a} != {b}"
+        );
     }
 
     // Path B: PeerDelegatedLayer evaluates full layer + learned gate on peer and signs (selected, output)
@@ -1410,7 +1573,9 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         .register_mesh_peer(PeerDeviceEndpoint {
             peer_id: "peer-gated-delegated".to_string(),
             node_kind: PeerNodeKind::WorkstationHost,
-            mesh_addr: format!("{}:8444", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str().to_string(),
+            mesh_addr: format!("{}:8444", std::net::Ipv4Addr::new(127, 0, 0, 1))
+                .as_str()
+                .to_string(),
             bank_id: "gated_delegated_bank".to_string(),
             family: MoeModelFamily::Mixtral,
             pinned_bank_sha256_hex: gated_sha.clone(),
@@ -1425,24 +1590,35 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         .route_with_mesh_fallback("gated_delegated_bank", 0, &h, 2, None, &gated_client)
         .unwrap();
     let (deleg_sel, deleg_out) = match deleg_res {
-        HybridRouteOutcome::Remote { selected, output, .. } => (selected, output),
+        HybridRouteOutcome::Remote {
+            selected, output, ..
+        } => (selected, output),
         HybridRouteOutcome::Local(_) => panic!("expected remote"),
     };
-    assert_eq!(deleg_sel, local_gated.selected, "PeerDelegatedLayer must match local gate selection");
+    assert_eq!(
+        deleg_sel, local_gated.selected,
+        "PeerDelegatedLayer must match local gate selection"
+    );
     for (a, b) in deleg_out.iter().zip(local_gated.output.iter()) {
-        assert!((a - b).abs() < 1e-5, "PeerDelegatedLayer local vs peer mismatch: {a} != {b}");
+        assert!(
+            (a - b).abs() < 1e-5,
+            "PeerDelegatedLayer local vs peer mismatch: {a} != {b}"
+        );
     }
 
     // Fail-closed & policy verification cases
     assert_eq!(
-        RemoteRoutingPolicy::from_pinned_gguf(&gated_path, &"0".repeat(64)).unwrap_err().code,
+        RemoteRoutingPolicy::from_pinned_gguf(&gated_path, &"0".repeat(64))
+            .unwrap_err()
+            .code,
         "bank_sha256_mismatch"
     );
     assert_eq!(
         RemoteRoutingPolicy::from_pinned_gguf(&par_path, &sha256_hex(&par_bytes)).unwrap(),
         RemoteRoutingPolicy::DeterministicFallback
     );
-    let mut bad_gate_sha = PinnedRouterGate::from_raw(0, GgmlType::F32, hdim, hdim, f32_tensor_bytes(&perm_gate));
+    let mut bad_gate_sha =
+        PinnedRouterGate::from_raw(0, GgmlType::F32, hdim, hdim, f32_tensor_bytes(&perm_gate));
     bad_gate_sha.tensor_sha256_hex = "0".repeat(64);
     let mut bad_sha_gates = BTreeMap::new();
     bad_sha_gates.insert(0, bad_gate_sha);
@@ -1451,7 +1627,9 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
             .register_mesh_peer(PeerDeviceEndpoint {
                 peer_id: "peer-bad-gate-sha".to_string(),
                 node_kind: PeerNodeKind::WorkstationHost,
-                mesh_addr: format!("{}:8445", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str().to_string(),
+                mesh_addr: format!("{}:8445", std::net::Ipv4Addr::new(127, 0, 0, 1))
+                    .as_str()
+                    .to_string(),
                 bank_id: "bad_gate_sha_bank".to_string(),
                 family: MoeModelFamily::Mixtral,
                 pinned_bank_sha256_hex: gated_sha.clone(),
@@ -1471,7 +1649,9 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
             .register_mesh_peer(PeerDeviceEndpoint {
                 peer_id: "peer-empty-gates".to_string(),
                 node_kind: PeerNodeKind::WorkstationHost,
-                mesh_addr: format!("{}:8445", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str().to_string(),
+                mesh_addr: format!("{}:8445", std::net::Ipv4Addr::new(127, 0, 0, 1))
+                    .as_str()
+                    .to_string(),
                 bank_id: "empty_gates_bank".to_string(),
                 family: MoeModelFamily::Mixtral,
                 pinned_bank_sha256_hex: gated_sha.clone(),
@@ -1485,13 +1665,16 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
             .code,
         "unsupported_routing_policy"
     );
-    let gate_only_l0 = PinnedRouterGate::from_raw(0, GgmlType::F32, hdim, hdim, f32_tensor_bytes(&perm_gate));
+    let gate_only_l0 =
+        PinnedRouterGate::from_raw(0, GgmlType::F32, hdim, hdim, f32_tensor_bytes(&perm_gate));
     empty_gates.insert(0, gate_only_l0);
     reg_gated
         .register_mesh_peer(PeerDeviceEndpoint {
             peer_id: "peer-missing-l1".to_string(),
             node_kind: PeerNodeKind::WorkstationHost,
-            mesh_addr: format!("{}:8446", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str().to_string(),
+            mesh_addr: format!("{}:8446", std::net::Ipv4Addr::new(127, 0, 0, 1))
+                .as_str()
+                .to_string(),
             bank_id: "missing_l1_bank".to_string(),
             family: MoeModelFamily::Mixtral,
             pinned_bank_sha256_hex: gated_sha,

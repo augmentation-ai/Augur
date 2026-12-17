@@ -85,15 +85,12 @@ pub struct GptOssConfig {
 }
 
 fn req_pos_usize(v: &JsonValue, key: &str) -> Result<usize> {
-    let raw = v
-        .get(key)
-        .and_then(|x| x.as_u64())
-        .ok_or_else(|| {
-            InferError::policy(
-                "invalid_config_field",
-                format!("field '{key}' must be a non-negative integer"),
-            )
-        })?;
+    let raw = v.get(key).and_then(|x| x.as_u64()).ok_or_else(|| {
+        InferError::policy(
+            "invalid_config_field",
+            format!("field '{key}' must be a non-negative integer"),
+        )
+    })?;
     let val = usize::try_from(raw)
         .map_err(|_| InferError::policy("config_overflow", format!("overflow for '{key}'")))?;
     if val == 0 {
@@ -109,7 +106,10 @@ fn opt_bool_field(obj: &BTreeMap<String, JsonValue>, key: &str, default: bool) -
     match obj.get(key) {
         None => Ok(default),
         Some(v) => v.as_bool().ok_or_else(|| {
-            InferError::policy("invalid_config_field", format!("field '{key}' must be a boolean"))
+            InferError::policy(
+                "invalid_config_field",
+                format!("field '{key}' must be a boolean"),
+            )
         }),
     }
 }
@@ -119,7 +119,10 @@ fn opt_pos_f32_field(obj: &BTreeMap<String, JsonValue>, key: &str, default: f32)
         None => Ok(default),
         Some(v) => {
             let fv = v.as_f64().ok_or_else(|| {
-                InferError::policy("invalid_config_field", format!("field '{key}' must be a number"))
+                InferError::policy(
+                    "invalid_config_field",
+                    format!("field '{key}' must be a number"),
+                )
             })?;
             let f = fv as f32;
             if !fv.is_finite() || !f.is_finite() || f <= 0.0 {
@@ -138,7 +141,10 @@ fn opt_finite_f32_field(obj: &BTreeMap<String, JsonValue>, key: &str, default: f
         None => Ok(default),
         Some(v) => {
             let fv = v.as_f64().ok_or_else(|| {
-                InferError::policy("invalid_config_field", format!("field '{key}' must be a number"))
+                InferError::policy(
+                    "invalid_config_field",
+                    format!("field '{key}' must be a number"),
+                )
             })?;
             let f = fv as f32;
             if !fv.is_finite() || !f.is_finite() {
@@ -157,7 +163,10 @@ fn opt_some_pos_f32(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Opti
         None | Some(JsonValue::Null) => Ok(None),
         Some(v) => {
             let fv = v.as_f64().ok_or_else(|| {
-                InferError::policy("invalid_config_field", format!("field '{key}' must be a number"))
+                InferError::policy(
+                    "invalid_config_field",
+                    format!("field '{key}' must be a number"),
+                )
             })?;
             let f = fv as f32;
             if !fv.is_finite() || !f.is_finite() || f <= 0.0 {
@@ -173,13 +182,15 @@ fn opt_some_pos_f32(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Opti
 
 impl GptOssConfig {
     pub fn from_json(v: &JsonValue) -> Result<Self> {
-        let obj = v
-            .as_obj()
-            .ok_or_else(|| InferError::policy("invalid_config", "manifest config must be an object"))?;
+        let obj = v.as_obj().ok_or_else(|| {
+            InferError::policy("invalid_config", "manifest config must be an object")
+        })?;
         let model_id = obj
             .get("model_id")
             .and_then(|x| x.as_str())
-            .ok_or_else(|| InferError::policy("missing_model_id", "manifest missing string model_id"))?
+            .ok_or_else(|| {
+                InferError::policy("missing_model_id", "manifest missing string model_id")
+            })?
             .to_string();
         // NEVER fabricate `"Apache-2.0"` when `license` is missing, null, or non-string.
         let license = obj
@@ -244,8 +255,9 @@ impl GptOssConfig {
                         "sliding_window must be a positive integer or null",
                     )
                 })?;
-                let w = usize::try_from(sw)
-                    .map_err(|_| InferError::policy("config_overflow", "sliding_window overflow"))?;
+                let w = usize::try_from(sw).map_err(|_| {
+                    InferError::policy("config_overflow", "sliding_window overflow")
+                })?;
                 if w == 0 {
                     return Err(InferError::policy(
                         "invalid_config_field",
@@ -568,9 +580,9 @@ impl GptOssEngine {
                 format!("unexpected manifest schema '{schema}'"),
             ));
         }
-        let cfg_val = manifest
-            .get("config")
-            .ok_or_else(|| InferError::policy("missing_config", "manifest missing config object"))?;
+        let cfg_val = manifest.get("config").ok_or_else(|| {
+            InferError::policy("missing_config", "manifest missing config object")
+        })?;
         let config = GptOssConfig::from_json(cfg_val)?;
 
         // Validate tokenizer metadata strictly against vocab size (`rc=65` on mismatch).
@@ -599,32 +611,32 @@ impl GptOssEngine {
 
         let mut offset = 0usize;
         let mut alloc_f32_slice = |elems: usize| -> Result<(usize, usize)> {
-            let bytes = elems
-                .checked_mul(4)
-                .ok_or_else(|| InferError::policy("dense_layout_overflow", "dense size overflow"))?;
-            let end = offset
-                .checked_add(bytes)
-                .ok_or_else(|| InferError::policy("dense_layout_overflow", "dense offset overflow"))?;
+            let bytes = elems.checked_mul(4).ok_or_else(|| {
+                InferError::policy("dense_layout_overflow", "dense size overflow")
+            })?;
+            let end = offset.checked_add(bytes).ok_or_else(|| {
+                InferError::policy("dense_layout_overflow", "dense offset overflow")
+            })?;
             let pair = (offset, bytes);
             offset = end;
             Ok(pair)
         };
 
-        let vh_elems = v
-            .checked_mul(h)
-            .ok_or_else(|| InferError::policy("dense_layout_overflow", "vocab * hidden overflow"))?;
-        let qh_elems = q_dim
-            .checked_mul(h)
-            .ok_or_else(|| InferError::policy("dense_layout_overflow", "q_dim * hidden overflow"))?;
-        let kvh_elems = kv_dim
-            .checked_mul(h)
-            .ok_or_else(|| InferError::policy("dense_layout_overflow", "kv_dim * hidden overflow"))?;
-        let rh_elems = config
-            .num_local_experts
-            .checked_mul(h)
-            .ok_or_else(|| {
-                InferError::policy("dense_layout_overflow", "num_local_experts * hidden overflow")
-            })?;
+        let vh_elems = v.checked_mul(h).ok_or_else(|| {
+            InferError::policy("dense_layout_overflow", "vocab * hidden overflow")
+        })?;
+        let qh_elems = q_dim.checked_mul(h).ok_or_else(|| {
+            InferError::policy("dense_layout_overflow", "q_dim * hidden overflow")
+        })?;
+        let kvh_elems = kv_dim.checked_mul(h).ok_or_else(|| {
+            InferError::policy("dense_layout_overflow", "kv_dim * hidden overflow")
+        })?;
+        let rh_elems = config.num_local_experts.checked_mul(h).ok_or_else(|| {
+            InferError::policy(
+                "dense_layout_overflow",
+                "num_local_experts * hidden overflow",
+            )
+        })?;
 
         let embed_range = alloc_f32_slice(vh_elems)?;
         let final_norm_range = alloc_f32_slice(h)?;
@@ -692,10 +704,7 @@ impl GptOssEngine {
         )?)
         .map_err(|_| InferError::policy("experts_index_utf8", "experts_index.json not UTF-8"))?;
         let idx_val = strict_json_parse(&idx_raw)?;
-        let idx_schema = idx_val
-            .get("schema")
-            .and_then(|x| x.as_str())
-            .unwrap_or("");
+        let idx_schema = idx_val.get("schema").and_then(|x| x.as_str()).unwrap_or("");
         if idx_schema != SCHEMA_GPT_OSS_EXPERT_PACK {
             return Err(InferError::policy(
                 "bad_experts_index_schema",
@@ -1005,7 +1014,8 @@ impl GptOssEngine {
                 self.config.swiglu_limit,
             );
         }
-        let mut out = matvec_mxfp4_parallel(&pack[down_off..bias_off], h, inter, &hidden_mid, threads)?;
+        let mut out =
+            matvec_mxfp4_parallel(&pack[down_off..bias_off], h, inter, &hidden_mid, threads)?;
         if self.config.expert_bias {
             let db = read_f32_slice(&pack[bias_off + inter * 8..bias_off + inter * 8 + h * 4])?;
             for (o, &b) in out.iter_mut().zip(db.iter()) {
@@ -1042,7 +1052,9 @@ impl GptOssEngine {
         let (inv_freq, rope_attn_scale) = compute_rope_table(&self.config);
 
         let seq_len = tokens.len();
-        let embed_bytes = self.dense_mmap.slice(self.embed_range.0, self.embed_range.1)?;
+        let embed_bytes = self
+            .dense_mmap
+            .slice(self.embed_range.0, self.embed_range.1)?;
         let mut states = Vec::with_capacity(seq_len);
         for &tok in tokens {
             if (tok as usize) >= self.config.vocab_size {
@@ -1066,7 +1078,8 @@ impl GptOssEngine {
         }
 
         for (layer_idx, ls) in self.layers.iter().enumerate() {
-            let in_norm_w = read_f32_slice(self.dense_mmap.slice(ls.input_norm.0, ls.input_norm.1)?)?;
+            let in_norm_w =
+                read_f32_slice(self.dense_mmap.slice(ls.input_norm.0, ls.input_norm.1)?)?;
             let post_norm_w = read_f32_slice(
                 self.dense_mmap
                     .slice(ls.post_attn_norm.0, ls.post_attn_norm.1)?,
@@ -1135,7 +1148,9 @@ impl GptOssEngine {
             }
             for t in 0..seq_len {
                 let key_start = match (ltype, self.config.sliding_window) {
-                    (LayerAttnType::SlidingAttention, Some(w)) => t.saturating_sub(w.saturating_sub(1)),
+                    (LayerAttnType::SlidingAttention, Some(w)) => {
+                        t.saturating_sub(w.saturating_sub(1))
+                    }
                     _ => 0,
                 };
                 let mut attn_concat = vec![0.0f32; q_dim];
@@ -1243,7 +1258,10 @@ impl GptOssEngine {
         }
         let pos = cache.pos;
         if pos >= MAX_SEQ_LEN {
-            return Err(InferError::policy("seq_too_long", "sequence exceeds MAX_SEQ_LEN"));
+            return Err(InferError::policy(
+                "seq_too_long",
+                "sequence exceeds MAX_SEQ_LEN",
+            ));
         }
         let tid = token_id as usize;
         if tid >= self.config.vocab_size {
@@ -1299,8 +1317,10 @@ impl GptOssEngine {
                 let ls = &self.layers[layer_idx];
                 let in_norm_w =
                     read_f32_slice(self.dense_mmap.slice(ls.input_norm.0, ls.input_norm.1)?)?;
-                let post_norm_w =
-                    read_f32_slice(self.dense_mmap.slice(ls.post_attn_norm.0, ls.post_attn_norm.1)?)?;
+                let post_norm_w = read_f32_slice(
+                    self.dense_mmap
+                        .slice(ls.post_attn_norm.0, ls.post_attn_norm.1)?,
+                )?;
                 let q_bytes = self.dense_mmap.slice(ls.q_proj.0, ls.q_proj.1)?;
                 let k_bytes = self.dense_mmap.slice(ls.k_proj.0, ls.k_proj.1)?;
                 let v_bytes = self.dense_mmap.slice(ls.v_proj.0, ls.v_proj.1)?;
@@ -1362,7 +1382,9 @@ impl GptOssEngine {
 
                 let ltype = self.config.layer_types[layer_idx];
                 let key_start = match (ltype, self.config.sliding_window) {
-                    (LayerAttnType::SlidingAttention, Some(w)) => pos.saturating_sub(w.saturating_sub(1)),
+                    (LayerAttnType::SlidingAttention, Some(w)) => {
+                        pos.saturating_sub(w.saturating_sub(1))
+                    }
                     _ => 0,
                 };
                 let mut attn_concat = vec![0.0f32; q_dim];
@@ -1470,7 +1492,10 @@ impl GptOssEngine {
         agg: &mut GptOssTelemetry,
     ) -> Result<Vec<f32>> {
         if tokens.is_empty() {
-            return Err(InferError::policy("empty_prompt", "cannot prefill empty prompt"));
+            return Err(InferError::policy(
+                "empty_prompt",
+                "cannot prefill empty prompt",
+            ));
         }
         let mut last_logits = Vec::new();
         for &tok in tokens {
@@ -1527,7 +1552,8 @@ impl GptOssEngine {
         };
         let mut finish_reason = FinishReason::Length;
         let mut kv_cache = GptOssKvCache::new(self.config.num_hidden_layers);
-        let mut step_logits: Option<Vec<f32>> = if opts.max_tokens > 0 && tokens.len() < MAX_SEQ_LEN {
+        let mut step_logits: Option<Vec<f32>> = if opts.max_tokens > 0 && tokens.len() < MAX_SEQ_LEN
+        {
             Some(self.prefill_prompt_kv(&tokens, &mut kv_cache, opts.threads, &mut agg)?)
         } else {
             None
@@ -1542,7 +1568,8 @@ impl GptOssEngine {
                 Some(l) => l,
                 None => {
                     let prev_tok = *tokens.last().unwrap();
-                    let (l, step_tel) = self.forward_step_cached(prev_tok, &mut kv_cache, opts.threads)?;
+                    let (l, step_tel) =
+                        self.forward_step_cached(prev_tok, &mut kv_cache, opts.threads)?;
                     agg.peak_live_expert_mmaps = agg
                         .peak_live_expert_mmaps
                         .max(step_tel.peak_live_expert_mmaps);
@@ -1612,7 +1639,8 @@ impl GptOssEngine {
         let mut finish_reason = FinishReason::Length;
         let mut emitted_bytes = 0usize;
         let mut kv_cache = GptOssKvCache::new(self.config.num_hidden_layers);
-        let mut step_logits: Option<Vec<f32>> = if opts.max_tokens > 0 && tokens.len() < MAX_SEQ_LEN {
+        let mut step_logits: Option<Vec<f32>> = if opts.max_tokens > 0 && tokens.len() < MAX_SEQ_LEN
+        {
             Some(self.prefill_prompt_kv(&tokens, &mut kv_cache, opts.threads, &mut agg)?)
         } else {
             None
@@ -1627,7 +1655,8 @@ impl GptOssEngine {
                 Some(l) => l,
                 None => {
                     let prev_tok = *tokens.last().unwrap();
-                    let (l, step_tel) = self.forward_step_cached(prev_tok, &mut kv_cache, opts.threads)?;
+                    let (l, step_tel) =
+                        self.forward_step_cached(prev_tok, &mut kv_cache, opts.threads)?;
                     agg.peak_live_expert_mmaps = agg
                         .peak_live_expert_mmaps
                         .max(step_tel.peak_live_expert_mmaps);
@@ -1675,7 +1704,8 @@ impl GptOssEngine {
             emitted_bytes = emitted_bytes.max(safe_end);
         }
         let text = tokenizer.decode(&generated);
-        if emitted_bytes < text.len() && on_piece(tokenizer.eos_id, &text[emitted_bytes..]).is_err() {
+        if emitted_bytes < text.len() && on_piece(tokenizer.eos_id, &text[emitted_bytes..]).is_err()
+        {
             return Err(InferError::new(
                 "stream_aborted",
                 "client disconnected during streaming flush",
@@ -1821,7 +1851,11 @@ pub fn expected_expert_pack_bytes(cfg: &GptOssConfig) -> Result<usize> {
     let bias_b = if cfg.expert_bias {
         cfg.intermediate_size
             .checked_mul(8)
-            .and_then(|v| cfg.hidden_size.checked_mul(4).and_then(|d| v.checked_add(d)))
+            .and_then(|v| {
+                cfg.hidden_size
+                    .checked_mul(4)
+                    .and_then(|d| v.checked_add(d))
+            })
             .ok_or_else(|| InferError::policy("expert_pack_overflow", "expert bias overflow"))?
     } else {
         0usize
@@ -1856,7 +1890,11 @@ pub fn validate_expert_pack_bytes(cfg: &GptOssConfig, bytes: &[u8]) -> Result<()
     let d_off = u_off + up_b;
     validate_mxfp4_matrix(&bytes[g_off..u_off], cfg.intermediate_size, cfg.hidden_size)?;
     validate_mxfp4_matrix(&bytes[u_off..d_off], cfg.intermediate_size, cfg.hidden_size)?;
-    validate_mxfp4_matrix(&bytes[d_off..d_off + down_b], cfg.hidden_size, cfg.intermediate_size)?;
+    validate_mxfp4_matrix(
+        &bytes[d_off..d_off + down_b],
+        cfg.hidden_size,
+        cfg.intermediate_size,
+    )?;
     Ok(())
 }
 
@@ -1946,8 +1984,8 @@ pub fn compute_rope_table(cfg: &GptOssConfig) -> (Vec<f32>, f32) {
                 let inv_interpolation = 1.0 / (factor * pos_freq);
                 let ramp = (((i as f64) - low) / span).clamp(0.0, 1.0);
                 let extrap_factor = 1.0 - ramp;
-                let mixed = inv_interpolation * (1.0 - extrap_factor)
-                    + inv_extrapolation * extrap_factor;
+                let mixed =
+                    inv_interpolation * (1.0 - extrap_factor) + inv_extrapolation * extrap_factor;
                 inv_freq.push(mixed as f32);
             }
             (inv_freq, attention_factor as f32)
@@ -2033,13 +2071,19 @@ pub fn topk_softmax_route(logits: &[f32], top_k: usize) -> Vec<(usize, f32)> {
 
 pub fn argmax_f32(vals: &[f32]) -> Result<u32> {
     if vals.is_empty() {
-        return Err(InferError::new("empty_logits", "cannot take argmax of empty logits"));
+        return Err(InferError::new(
+            "empty_logits",
+            "cannot take argmax of empty logits",
+        ));
     }
     let mut best_idx = 0usize;
     let mut best_val = f32::NEG_INFINITY;
     for (idx, &v) in vals.iter().enumerate() {
         if !v.is_finite() {
-            return Err(InferError::policy("nonfinite_logit", "non-finite model logit"));
+            return Err(InferError::policy(
+                "nonfinite_logit",
+                "non-finite model logit",
+            ));
         }
         if v > best_val {
             best_val = v;
@@ -2056,7 +2100,10 @@ pub fn sample_from_logits(
     rng_state: &mut u64,
 ) -> Result<u32> {
     if logits.is_empty() {
-        return Err(InferError::new("empty_logits", "cannot sample empty logits"));
+        return Err(InferError::new(
+            "empty_logits",
+            "cannot sample empty logits",
+        ));
     }
     let temp = temperature as f64;
     if !temp.is_finite() || temp <= 0.0 {
@@ -2139,7 +2186,10 @@ pub fn matvec_f32_parallel(
     threads: usize,
 ) -> Result<Vec<f32>> {
     if x.len() != cols {
-        return Err(InferError::policy("matvec_col_mismatch", "input len != cols"));
+        return Err(InferError::policy(
+            "matvec_col_mismatch",
+            "input len != cols",
+        ));
     }
     let row_b = cols
         .checked_mul(4)
@@ -2169,13 +2219,19 @@ pub fn matvec_f32_parallel(
             let end_row = (start_row + chunk_rows).min(rows);
             let n_local = end_row - start_row;
             let slice = &mat_bytes[start_row * row_b..end_row * row_b];
-            match std::thread::Builder::new().spawn_scoped(scope, move || -> Result<(usize, Vec<f32>)> {
-                let mut local = Vec::with_capacity(n_local);
-                for local_r in 0..n_local {
-                    local.push(dot_f32_bytes(&slice[local_r * row_b..(local_r + 1) * row_b], x)?);
-                }
-                Ok((start_row, local))
-            }) {
+            match std::thread::Builder::new().spawn_scoped(
+                scope,
+                move || -> Result<(usize, Vec<f32>)> {
+                    let mut local = Vec::with_capacity(n_local);
+                    for local_r in 0..n_local {
+                        local.push(dot_f32_bytes(
+                            &slice[local_r * row_b..(local_r + 1) * row_b],
+                            x,
+                        )?);
+                    }
+                    Ok((start_row, local))
+                },
+            ) {
                 Ok(h) => handles.push(h),
                 Err(_) => {
                     for local_r in 0..n_local {
@@ -2205,7 +2261,10 @@ pub fn matvec_mxfp4_parallel(
     threads: usize,
 ) -> Result<Vec<f32>> {
     if x.len() != cols {
-        return Err(InferError::policy("matvec_col_mismatch", "input len != cols"));
+        return Err(InferError::policy(
+            "matvec_col_mismatch",
+            "input len != cols",
+        ));
     }
     let row_b = mxfp4_row_bytes(cols)?;
     let want_b = mxfp4_matrix_bytes(rows, cols)?;
@@ -2233,16 +2292,19 @@ pub fn matvec_mxfp4_parallel(
             let end_row = (start_row + chunk_rows).min(rows);
             let n_local = end_row - start_row;
             let slice = &mat_bytes[start_row * row_b..end_row * row_b];
-            match std::thread::Builder::new().spawn_scoped(scope, move || -> Result<(usize, Vec<f32>)> {
-                let mut local = Vec::with_capacity(n_local);
-                for local_r in 0..n_local {
-                    local.push(dot_mxfp4_row_prepared(
-                        &slice[local_r * row_b..(local_r + 1) * row_b],
-                        prep_ref,
-                    )?);
-                }
-                Ok((start_row, local))
-            }) {
+            match std::thread::Builder::new().spawn_scoped(
+                scope,
+                move || -> Result<(usize, Vec<f32>)> {
+                    let mut local = Vec::with_capacity(n_local);
+                    for local_r in 0..n_local {
+                        local.push(dot_mxfp4_row_prepared(
+                            &slice[local_r * row_b..(local_r + 1) * row_b],
+                            prep_ref,
+                        )?);
+                    }
+                    Ok((start_row, local))
+                },
+            ) {
                 Ok(h) => handles.push(h),
                 Err(_) => {
                     for local_r in 0..n_local {
@@ -2484,7 +2546,8 @@ pub fn forward_naive_f32_reference(bundle_dir: &Path, tokens: &[u32]) -> Result<
                     .collect();
                 let mut d_out = naive_matvec(&down_f32, h, inter, &mid);
                 if eng.config.expert_bias {
-                    let db = read_f32_slice(&pack[bias_off + inter * 8..bias_off + inter * 8 + h * 4])?;
+                    let db =
+                        read_f32_slice(&pack[bias_off + inter * 8..bias_off + inter * 8 + h * 4])?;
                     add_bias_in_place(&mut d_out, &db);
                 }
                 for d in 0..h {
@@ -2501,7 +2564,10 @@ pub fn forward_naive_f32_reference(bundle_dir: &Path, tokens: &[u32]) -> Result<
         eng.dense_mmap
             .slice(eng.final_norm_range.0, eng.final_norm_range.1)?,
     )?;
-    let lm_w = read_f32_slice(eng.dense_mmap.slice(eng.lm_head_range.0, eng.lm_head_range.1)?)?;
+    let lm_w = read_f32_slice(
+        eng.dense_mmap
+            .slice(eng.lm_head_range.0, eng.lm_head_range.1)?,
+    )?;
     let normed = rms_norm(states.last().unwrap(), &final_nw, eng.config.rms_norm_eps);
     Ok(naive_matvec(&lm_w, eng.config.vocab_size, h, &normed))
 }

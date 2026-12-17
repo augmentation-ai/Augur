@@ -13,7 +13,11 @@ pub struct SocketDir(pub PathBuf);
 impl SocketDir {
     pub fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        for base in [std::env::temp_dir(), PathBuf::from("/dev/shm"), PathBuf::from("/var/tmp")] {
+        for base in [
+            std::env::temp_dir(),
+            PathBuf::from("/dev/shm"),
+            PathBuf::from("/var/tmp"),
+        ] {
             if !base.is_absolute() || base.as_os_str().len() > 40 {
                 continue;
             }

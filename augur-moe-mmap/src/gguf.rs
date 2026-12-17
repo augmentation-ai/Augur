@@ -83,8 +83,8 @@ impl GgmlType {
             GgmlType::F16 | GgmlType::Bf16 | GgmlType::I16 => (1, 2),
             GgmlType::I8 => (1, 1),
             GgmlType::I64 | GgmlType::F64 => (1, 8),
-            GgmlType::Q4_0 => (32, 18),      // 2B f16 scale + 16B nibbles
-            GgmlType::Q4_1 => (32, 20),      // 2B scale + 2B min + 16B nibbles
+            GgmlType::Q4_0 => (32, 18), // 2B f16 scale + 16B nibbles
+            GgmlType::Q4_1 => (32, 20), // 2B scale + 2B min + 16B nibbles
             GgmlType::Q5_0 => (32, 22),
             GgmlType::Q5_1 => (32, 24),
             GgmlType::Q8_0 => (32, 34),
@@ -102,11 +102,17 @@ impl GgmlType {
 
     pub fn byte_size(self, dims: &[u64]) -> Result<u64> {
         if dims.is_empty() {
-            return Err(MoeMmapError::format("empty_dims", "Tensor must have >= 1 dimension"));
+            return Err(MoeMmapError::format(
+                "empty_dims",
+                "Tensor must have >= 1 dimension",
+            ));
         }
         let ne0 = dims[0];
         if ne0 == 0 {
-            return Err(MoeMmapError::format("zero_dim", "Tensor dim[0] cannot be zero"));
+            return Err(MoeMmapError::format(
+                "zero_dim",
+                "Tensor dim[0] cannot be zero",
+            ));
         }
         let (blck_size, type_size) = self.block_layout();
         if !ne0.is_multiple_of(blck_size) {
@@ -122,7 +128,10 @@ impl GgmlType {
         let mut outer_elems: u64 = 1;
         for &d in &dims[1..] {
             if d == 0 {
-                return Err(MoeMmapError::format("zero_dim", "Outer tensor dim cannot be zero"));
+                return Err(MoeMmapError::format(
+                    "zero_dim",
+                    "Outer tensor dim cannot be zero",
+                ));
             }
             outer_elems = outer_elems.checked_mul(d).ok_or_else(|| {
                 MoeMmapError::format("tensor_dims_overflow", "Outer dim product overflow")
@@ -268,7 +277,10 @@ impl<'a> Cursor<'a> {
         let b: [u8; 4] = self.take(4)?.try_into().expect("4 bytes");
         let v = f32::from_le_bytes(b);
         if !v.is_finite() {
-            return Err(MoeMmapError::format("non_finite_gguf_f32", "Non-finite f32 in GGUF metadata"));
+            return Err(MoeMmapError::format(
+                "non_finite_gguf_f32",
+                "Non-finite f32 in GGUF metadata",
+            ));
         }
         Ok(v)
     }
@@ -277,7 +289,10 @@ impl<'a> Cursor<'a> {
         let b: [u8; 8] = self.take(8)?.try_into().expect("8 bytes");
         let v = f64::from_le_bytes(b);
         if !v.is_finite() {
-            return Err(MoeMmapError::format("non_finite_gguf_f64", "Non-finite f64 in GGUF metadata"));
+            return Err(MoeMmapError::format(
+                "non_finite_gguf_f64",
+                "Non-finite f64 in GGUF metadata",
+            ));
         }
         Ok(v)
     }
@@ -294,12 +309,17 @@ impl<'a> Cursor<'a> {
         let bytes = self.take(len)?;
         std::str::from_utf8(bytes)
             .map(|s| s.to_string())
-            .map_err(|e| MoeMmapError::format("invalid_gguf_utf8", format!("Invalid UTF-8 in GGUF: {e}")))
+            .map_err(|e| {
+                MoeMmapError::format("invalid_gguf_utf8", format!("Invalid UTF-8 in GGUF: {e}"))
+            })
     }
 
     fn meta_val_by_type(&mut self, tid: u32, depth: usize) -> Result<GgufMetaVal> {
         if depth > 8 {
-            return Err(MoeMmapError::format("gguf_array_depth", "GGUF nested array depth exceeded"));
+            return Err(MoeMmapError::format(
+                "gguf_array_depth",
+                "GGUF nested array depth exceeded",
+            ));
         }
         match tid {
             0 => Ok(GgufMetaVal::Uint8(self.u8()?)),
@@ -314,7 +334,10 @@ impl<'a> Cursor<'a> {
                 match b {
                     0 => Ok(GgufMetaVal::Bool(false)),
                     1 => Ok(GgufMetaVal::Bool(true)),
-                    _ => Err(MoeMmapError::format("invalid_gguf_bool", format!("Invalid GGUF bool byte {b}"))),
+                    _ => Err(MoeMmapError::format(
+                        "invalid_gguf_bool",
+                        format!("Invalid GGUF bool byte {b}"),
+                    )),
                 }
             }
             8 => Ok(GgufMetaVal::Str(self.gguf_string()?)),
@@ -366,7 +389,8 @@ fn classify_tensor_role(name: &str, dims: &[u64]) -> TensorRole {
             if matches!(
                 parts[2],
                 "ffn_gate_exps" | "ffn_up_exps" | "ffn_gate_up_exps" | "ffn_down_exps"
-            ) && (dims.len() >= 3 || (parts.get(3).copied() == Some("scale") && !dims.is_empty()))
+            ) && (dims.len() >= 3
+                || (parts.get(3).copied() == Some("scale") && !dims.is_empty()))
             {
                 let ec = dims[dims.len() - 1] as usize;
                 if ec > 0 {
@@ -389,7 +413,10 @@ impl GgufModelFile {
 
         let magic = cur.take(4)?;
         if magic != GGUF_MAGIC {
-            return Err(MoeMmapError::format("invalid_gguf_magic", "File does not begin with GGUF magic"));
+            return Err(MoeMmapError::format(
+                "invalid_gguf_magic",
+                "File does not begin with GGUF magic",
+            ));
         }
         let version = cur.u32_le()?;
         if version != GGUF_VERSION {
@@ -402,10 +429,16 @@ impl GgufModelFile {
         let tensor_count = cur.u64_le()?;
         let kv_count = cur.u64_le()?;
         if tensor_count > MAX_GGUF_TENSORS {
-            return Err(MoeMmapError::format("too_many_tensors", format!("tensor_count={tensor_count} exceeds ceiling")));
+            return Err(MoeMmapError::format(
+                "too_many_tensors",
+                format!("tensor_count={tensor_count} exceeds ceiling"),
+            ));
         }
         if kv_count > MAX_GGUF_KV {
-            return Err(MoeMmapError::format("too_many_kv", format!("kv_count={kv_count} exceeds ceiling")));
+            return Err(MoeMmapError::format(
+                "too_many_kv",
+                format!("kv_count={kv_count} exceeds ceiling"),
+            ));
         }
 
         let mut metadata = BTreeMap::new();
@@ -468,7 +501,10 @@ impl GgufModelFile {
         for _ in 0..tensor_count {
             let name = cur.gguf_string()?;
             if name.is_empty() {
-                return Err(MoeMmapError::format("empty_tensor_name", "Empty tensor name in GGUF"));
+                return Err(MoeMmapError::format(
+                    "empty_tensor_name",
+                    "Empty tensor name in GGUF",
+                ));
             }
             if !seen_names.insert(name.clone()) {
                 return Err(MoeMmapError::format(
@@ -511,7 +547,9 @@ impl GgufModelFile {
         let data_offset_u64 = pos_u64
             .checked_add(align_mask)
             .map(|v| v & !align_mask)
-            .ok_or_else(|| MoeMmapError::format("data_offset_overflow", "tensor_data_offset overflow"))?;
+            .ok_or_else(|| {
+                MoeMmapError::format("data_offset_overflow", "tensor_data_offset overflow")
+            })?;
         if data_offset_u64 > file_len {
             return Err(MoeMmapError::format(
                 "header_past_eof",
@@ -540,8 +578,9 @@ impl GgufModelFile {
                     ),
                 ));
             }
-            let abs_offset = usize::try_from(abs_u64)
-                .map_err(|_| MoeMmapError::format("offset_usize_overflow", "abs_offset overflow"))?;
+            let abs_offset = usize::try_from(abs_u64).map_err(|_| {
+                MoeMmapError::format("offset_usize_overflow", "abs_offset overflow")
+            })?;
             let byte_size = usize::try_from(ent.byte_size_u64)
                 .map_err(|_| MoeMmapError::format("size_usize_overflow", "byte_size overflow"))?;
             let role = classify_tensor_role(&ent.name, &ent.dims);
@@ -624,7 +663,11 @@ pub fn f16_to_f32(bits: u16) -> f32 {
         sign | ((exp + 112) << 23) | (frac << 13)
     };
     let f = f32::from_bits(out_bits);
-    if f.is_finite() { f } else { 0.0 }
+    if f.is_finite() {
+        f
+    } else {
+        0.0
+    }
 }
 
 #[inline]
@@ -650,15 +693,19 @@ pub fn eval_tensor_matvec(
     if input.len() != cols || rows == 0 || cols == 0 {
         return Err(MoeMmapError::format(
             "matvec_dim_mismatch",
-            format!("Expected input len {cols}, got {} (rows={rows})", input.len()),
+            format!(
+                "Expected input len {cols}, got {} (rows={rows})",
+                input.len()
+            ),
         ));
     }
     let mut out = vec![0.0_f32; rows];
     match ggml_type {
         GgmlType::F32 => {
-            let expected = rows.checked_mul(cols).and_then(|n| n.checked_mul(4)).ok_or_else(|| {
-                MoeMmapError::format("f32_size_overflow", "F32 span overflow")
-            })?;
+            let expected = rows
+                .checked_mul(cols)
+                .and_then(|n| n.checked_mul(4))
+                .ok_or_else(|| MoeMmapError::format("f32_size_overflow", "F32 span overflow"))?;
             if bytes.len() < expected {
                 return Err(MoeMmapError::format("f32_truncated", "F32 slice too small"));
             }
@@ -667,7 +714,12 @@ pub fn eval_tensor_matvec(
                 let base = r * cols * 4;
                 for (c, &xv) in input.iter().enumerate() {
                     let off = base + c * 4;
-                    let w = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+                    let w = f32::from_le_bytes([
+                        bytes[off],
+                        bytes[off + 1],
+                        bytes[off + 2],
+                        bytes[off + 3],
+                    ]);
                     acc += w * xv;
                 }
                 *out_val = acc;
@@ -675,17 +727,23 @@ pub fn eval_tensor_matvec(
         }
         GgmlType::Q4_0 => {
             if !cols.is_multiple_of(32) {
-                return Err(MoeMmapError::format("q4_0_cols_unaligned", "Q4_0 requires cols % 32 == 0"));
+                return Err(MoeMmapError::format(
+                    "q4_0_cols_unaligned",
+                    "Q4_0 requires cols % 32 == 0",
+                ));
             }
             let blocks_per_row = cols / 32;
-            let row_bytes = blocks_per_row
-                .checked_mul(18)
-                .ok_or_else(|| MoeMmapError::format("q4_0_size_overflow", "Q4_0 row_bytes overflow"))?;
+            let row_bytes = blocks_per_row.checked_mul(18).ok_or_else(|| {
+                MoeMmapError::format("q4_0_size_overflow", "Q4_0 row_bytes overflow")
+            })?;
             let total_bytes = rows
                 .checked_mul(row_bytes)
                 .ok_or_else(|| MoeMmapError::format("q4_0_size_overflow", "Q4_0 span overflow"))?;
             if bytes.len() < total_bytes {
-                return Err(MoeMmapError::format("q4_0_truncated", "Q4_0 slice too small"));
+                return Err(MoeMmapError::format(
+                    "q4_0_truncated",
+                    "Q4_0 slice too small",
+                ));
             }
             for (r, out_val) in out.iter_mut().enumerate() {
                 let mut acc = 0.0_f32;
@@ -698,7 +756,9 @@ pub fn eval_tensor_matvec(
                         let q = bytes[b_off + 2 + j];
                         let q0 = ((q & 0x0f) as i32) - 8;
                         let q1 = (((q >> 4) & 0x0f) as i32) - 8;
-                        acc += d * ((q0 as f32) * input[xbase + j] + (q1 as f32) * input[xbase + j + 16]);
+                        acc += d
+                            * ((q0 as f32) * input[xbase + j]
+                                + (q1 as f32) * input[xbase + j + 16]);
                     }
                 }
                 *out_val = acc;
@@ -706,17 +766,23 @@ pub fn eval_tensor_matvec(
         }
         GgmlType::Q4K => {
             if !cols.is_multiple_of(256) {
-                return Err(MoeMmapError::format("q4_k_cols_unaligned", "Q4_K requires cols % 256 == 0"));
+                return Err(MoeMmapError::format(
+                    "q4_k_cols_unaligned",
+                    "Q4_K requires cols % 256 == 0",
+                ));
             }
             let blocks_per_row = cols / 256;
-            let row_bytes = blocks_per_row
-                .checked_mul(144)
-                .ok_or_else(|| MoeMmapError::format("q4_k_size_overflow", "Q4_K row_bytes overflow"))?;
+            let row_bytes = blocks_per_row.checked_mul(144).ok_or_else(|| {
+                MoeMmapError::format("q4_k_size_overflow", "Q4_K row_bytes overflow")
+            })?;
             let total_bytes = rows
                 .checked_mul(row_bytes)
                 .ok_or_else(|| MoeMmapError::format("q4_k_size_overflow", "Q4_K span overflow"))?;
             if bytes.len() < total_bytes {
-                return Err(MoeMmapError::format("q4_k_truncated", "Q4_K slice too small"));
+                return Err(MoeMmapError::format(
+                    "q4_k_truncated",
+                    "Q4_K slice too small",
+                ));
             }
             for (r, out_val) in out.iter_mut().enumerate() {
                 let mut acc = 0.0_f32;
@@ -741,7 +807,8 @@ pub fn eval_tensor_matvec(
                             let qbyte = qs[q_off + l];
                             let w0 = sc0 * ((qbyte & 0x0f) as f32) - mn0;
                             let w1 = sc1 * (((qbyte >> 4) & 0x0f) as f32) - mn1;
-                            acc += w0 * input[xbase + sb * 64 + l] + w1 * input[xbase + sb * 64 + 32 + l];
+                            acc += w0 * input[xbase + sb * 64 + l]
+                                + w1 * input[xbase + sb * 64 + 32 + l];
                         }
                     }
                 }

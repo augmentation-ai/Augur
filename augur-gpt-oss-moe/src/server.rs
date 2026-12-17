@@ -85,7 +85,10 @@ pub fn bind_unix_listener_0600(sock_path: &Path) -> Result<(UnixListener, Socket
     let abs_sock = resolve_nofollow_path(sock_path)?;
 
     let parent = abs_sock.parent().ok_or_else(|| {
-        InferError::policy("invalid_socket_path", "socket path missing parent directory")
+        InferError::policy(
+            "invalid_socket_path",
+            "socket path missing parent directory",
+        )
     })?;
     let clean_parent = validate_dir_nofollow(parent)?;
     let fname = abs_sock.file_name().ok_or_else(|| {
@@ -144,7 +147,10 @@ pub fn bind_unix_listener_0600(sock_path: &Path) -> Result<(UnixListener, Socket
                 if UnixStream::connect(&canon_sock).is_ok() {
                     return Err(InferError::policy(
                         "socket_already_active",
-                        format!("active daemon already listening at {}", canon_sock.display()),
+                        format!(
+                            "active daemon already listening at {}",
+                            canon_sock.display()
+                        ),
                     ));
                 }
                 std::fs::remove_file(&canon_sock).map_err(|e| {
@@ -238,7 +244,11 @@ pub fn bind_unix_listener_0600(sock_path: &Path) -> Result<(UnixListener, Socket
         let _ = std::fs::remove_dir(&tmp_dir);
         return Err(InferError::new(
             "socket_bind_failed",
-            format!("rename {} -> {}: {e}", tmp_sock.display(), canon_sock.display()),
+            format!(
+                "rename {} -> {}: {e}",
+                tmp_sock.display(),
+                canon_sock.display()
+            ),
         ));
     }
     drop(dir_file);
@@ -307,7 +317,10 @@ fn is_http_tchar(b: u8) -> bool {
 fn http_err_json(code: &str, msg: &str) -> String {
     let mut err_obj = BTreeMap::new();
     err_obj.insert("message".to_string(), JsonValue::Str(msg.to_string()));
-    err_obj.insert("type".to_string(), JsonValue::Str("invalid_request_error".to_string()));
+    err_obj.insert(
+        "type".to_string(),
+        JsonValue::Str("invalid_request_error".to_string()),
+    );
     err_obj.insert("code".to_string(), JsonValue::Str(code.to_string()));
     let mut root = BTreeMap::new();
     root.insert("error".to_string(), JsonValue::Obj(err_obj));
@@ -343,10 +356,16 @@ pub fn read_http_request(
             ));
         }
         if shutdown.load(Ordering::Acquire) || DAEMON_SIGNAL_STOP.load(Ordering::Acquire) {
-            return Err((503, http_err_json("server_shutdown", "server shutting down")));
+            return Err((
+                503,
+                http_err_json("server_shutdown", "server shutting down"),
+            ));
         }
         if Instant::now() >= deadline {
-            return Err((408, http_err_json("request_timeout", "HTTP request header timeout")));
+            return Err((
+                408,
+                http_err_json("request_timeout", "HTTP request header timeout"),
+            ));
         }
         match stream.read(&mut chunk) {
             Ok(0) => {
@@ -365,33 +384,58 @@ pub fn read_http_request(
                 buf.extend_from_slice(&chunk[..n]);
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
-            Err(e) => return Err((400, http_err_json("read_error", &format!("read error: {e}")))),
+            Err(e) => {
+                return Err((
+                    400,
+                    http_err_json("read_error", &format!("read error: {e}")),
+                ))
+            }
         }
     };
 
     let hdr_total = hdr_end + 4;
-    let hdr_str = std::str::from_utf8(&buf[..hdr_end])
-        .map_err(|_| (400, http_err_json("invalid_utf8", "HTTP headers must be UTF-8")))?;
+    let hdr_str = std::str::from_utf8(&buf[..hdr_end]).map_err(|_| {
+        (
+            400,
+            http_err_json("invalid_utf8", "HTTP headers must be UTF-8"),
+        )
+    })?;
     let mut lines = hdr_str.split("\r\n");
-    let req_line = lines
-        .next()
-        .ok_or_else(|| (400, http_err_json("malformed_http", "missing HTTP request line")))?;
+    let req_line = lines.next().ok_or_else(|| {
+        (
+            400,
+            http_err_json("malformed_http", "missing HTTP request line"),
+        )
+    })?;
     if req_line.contains('\r') || req_line.contains('\n') {
-        return Err((400, http_err_json("malformed_http", "bare CR/LF in request line")));
+        return Err((
+            400,
+            http_err_json("malformed_http", "bare CR/LF in request line"),
+        ));
     }
     let mut parts = req_line.split(' ');
     let (Some(method), Some(raw_target), Some(version), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        return Err((400, http_err_json("malformed_http", "invalid HTTP request line")));
+        return Err((
+            400,
+            http_err_json("malformed_http", "invalid HTTP request line"),
+        ));
     };
-    if method.is_empty() || !matches!(version, "HTTP/1.1" | "HTTP/1.0") || !raw_target.starts_with('/') {
+    if method.is_empty()
+        || !matches!(version, "HTTP/1.1" | "HTTP/1.0")
+        || !raw_target.starts_with('/')
+    {
         return Err((
             400,
             http_err_json("malformed_http", "unsupported HTTP version or target"),
         ));
     }
-    let path = raw_target.split('?').next().unwrap_or(raw_target).to_string();
+    let path = raw_target
+        .split('?')
+        .next()
+        .unwrap_or(raw_target)
+        .to_string();
     let method = method.to_string();
 
     let mut content_len: Option<usize> = None;
@@ -402,7 +446,10 @@ pub fn read_http_request(
         }
         hdr_count += 1;
         if hdr_count > MAX_HTTP_HEADERS {
-            return Err((400, http_err_json("too_many_headers", "too many HTTP headers")));
+            return Err((
+                400,
+                http_err_json("too_many_headers", "too many HTTP headers"),
+            ));
         }
         let Some((k, v)) = line.split_once(':') else {
             return Err((400, http_err_json("malformed_http", "invalid HTTP header")));
@@ -440,7 +487,10 @@ pub fn read_http_request(
             if content_len.replace(parsed).is_some() {
                 return Err((
                     400,
-                    http_err_json("duplicate_content_length", "duplicate Content-Length header"),
+                    http_err_json(
+                        "duplicate_content_length",
+                        "duplicate Content-Length header",
+                    ),
                 ));
             }
         }
@@ -452,17 +502,26 @@ pub fn read_http_request(
         _ => {
             return Err((
                 413,
-                http_err_json("payload_too_large", "HTTP header + body exceeds 1 MiB limit"),
+                http_err_json(
+                    "payload_too_large",
+                    "HTTP header + body exceeds 1 MiB limit",
+                ),
             ));
         }
     };
 
     while buf.len() < total_len {
         if shutdown.load(Ordering::Acquire) || DAEMON_SIGNAL_STOP.load(Ordering::Acquire) {
-            return Err((503, http_err_json("server_shutdown", "server shutting down")));
+            return Err((
+                503,
+                http_err_json("server_shutdown", "server shutting down"),
+            ));
         }
         if Instant::now() >= deadline {
-            return Err((408, http_err_json("request_timeout", "HTTP request body timeout")));
+            return Err((
+                408,
+                http_err_json("request_timeout", "HTTP request body timeout"),
+            ));
         }
         match stream.read(&mut chunk) {
             Ok(0) => {
@@ -476,7 +535,12 @@ pub fn read_http_request(
                 buf.extend_from_slice(&chunk[..n.min(need)]);
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
-            Err(e) => return Err((400, http_err_json("read_error", &format!("read error: {e}")))),
+            Err(e) => {
+                return Err((
+                    400,
+                    http_err_json("read_error", &format!("read error: {e}")),
+                ))
+            }
         }
     }
 
@@ -499,14 +563,16 @@ fn parse_infer_request(
     parsed: &JsonValue,
     loaded_model_id: &str,
 ) -> std::result::Result<ParsedInferRequest, (&'static str, String)> {
-    let obj = parsed
-        .as_obj()
-        .ok_or(("invalid_json_type", "request payload must be a JSON object".to_string()))?;
+    let obj = parsed.as_obj().ok_or((
+        "invalid_json_type",
+        "request payload must be a JSON object".to_string(),
+    ))?;
 
     if let Some(m_val) = obj.get("model") {
-        let req_model = m_val
-            .as_str()
-            .ok_or(("invalid_model", "'model' field must be a string".to_string()))?;
+        let req_model = m_val.as_str().ok_or((
+            "invalid_model",
+            "'model' field must be a string".to_string(),
+        ))?;
         validate_gpt_oss_origin(req_model, None).map_err(|e| (e.code, e.message))?;
         if !req_model.eq_ignore_ascii_case(loaded_model_id) {
             return Err((
@@ -525,9 +591,8 @@ fn parse_infer_request(
                 "bad_max_tokens",
                 "'max_tokens' must be an integer in 1..=4096".to_string(),
             ))?;
-            usize::try_from(n).map_err(|_| {
-                ("bad_max_tokens", "'max_tokens' exceeds usize".to_string())
-            })?
+            usize::try_from(n)
+                .map_err(|_| ("bad_max_tokens", "'max_tokens' exceeds usize".to_string()))?
         }
     };
 
@@ -549,9 +614,10 @@ fn parse_infer_request(
 
     let seed = match obj.get("seed") {
         None => 0x9E37_79B9_7F4A_7C15u64,
-        Some(v) => v
-            .as_u64()
-            .ok_or(("bad_seed", "'seed' must be a non-negative integer".to_string()))?,
+        Some(v) => v.as_u64().ok_or((
+            "bad_seed",
+            "'seed' must be a non-negative integer".to_string(),
+        ))?,
     };
 
     let stream_flag = match obj.get("stream") {
@@ -564,9 +630,10 @@ fn parse_infer_request(
     validate_sampling_params(temperature, top_p, max_tokens).map_err(|e| (e.code, e.message))?;
 
     let prompt = if let Some(msgs_val) = obj.get("messages") {
-        let msgs = msgs_val
-            .as_arr()
-            .ok_or(("bad_messages", "'messages' must be a non-empty array".to_string()))?;
+        let msgs = msgs_val.as_arr().ok_or((
+            "bad_messages",
+            "'messages' must be a non-empty array".to_string(),
+        ))?;
         if msgs.is_empty() {
             return Err((
                 "empty_messages",
@@ -623,13 +690,22 @@ fn parse_infer_request(
 fn health_payload(engine: &GptOssEngine) -> String {
     let mut obj = BTreeMap::new();
     obj.insert("ok".to_string(), JsonValue::Bool(true));
-    obj.insert("model".to_string(), JsonValue::Str(engine.config.model_id.clone()));
-    obj.insert("license".to_string(), JsonValue::Str(engine.config.license.clone()));
+    obj.insert(
+        "model".to_string(),
+        JsonValue::Str(engine.config.model_id.clone()),
+    );
+    obj.insert(
+        "license".to_string(),
+        JsonValue::Str(engine.config.license.clone()),
+    );
     obj.insert(
         "simd_tier".to_string(),
         JsonValue::Str(detected_simd_tier().as_str().to_string()),
     );
-    obj.insert("peak_live_expert_mmaps_bound".to_string(), JsonValue::Int(1));
+    obj.insert(
+        "peak_live_expert_mmaps_bound".to_string(),
+        JsonValue::Int(1),
+    );
     obj.insert("origin_policy".to_string(), JsonValue::Bool(true));
     JsonValue::Obj(obj).to_json_string()
 }
@@ -708,7 +784,8 @@ fn run_http_client(mut stream: TcpStream, ctx: &DaemonCtx<'_>) {
                         "Connection: close\r\n",
                         "\r\n"
                     );
-                    if stream.write_all(sse_headers.as_bytes()).is_err() || stream.flush().is_err() {
+                    if stream.write_all(sse_headers.as_bytes()).is_err() || stream.flush().is_err()
+                    {
                         ctx.active_clients.fetch_sub(1, Ordering::AcqRel);
                         return;
                     }
@@ -722,7 +799,10 @@ fn run_http_client(mut stream: TcpStream, ctx: &DaemonCtx<'_>) {
                         |_tok_id, piece| {
                             let mut delta = BTreeMap::new();
                             if chunk_idx == 0 {
-                                delta.insert("role".to_string(), JsonValue::Str("assistant".to_string()));
+                                delta.insert(
+                                    "role".to_string(),
+                                    JsonValue::Str("assistant".to_string()),
+                                );
                             }
                             delta.insert("content".to_string(), JsonValue::Str(piece.to_string()));
                             chunk_idx += 1;
@@ -746,8 +826,10 @@ fn run_http_client(mut stream: TcpStream, ctx: &DaemonCtx<'_>) {
                                 "choices".to_string(),
                                 JsonValue::Arr(vec![JsonValue::Obj(choice)]),
                             );
-                            let line = format!("data: {}\n\n", JsonValue::Obj(root).to_json_string());
-                            if stream.write_all(line.as_bytes()).is_err() || stream.flush().is_err() {
+                            let line =
+                                format!("data: {}\n\n", JsonValue::Obj(root).to_json_string());
+                            if stream.write_all(line.as_bytes()).is_err() || stream.flush().is_err()
+                            {
                                 return Err(());
                             }
                             Ok(())
@@ -776,8 +858,10 @@ fn run_http_client(mut stream: TcpStream, ctx: &DaemonCtx<'_>) {
                                 "choices".to_string(),
                                 JsonValue::Arr(vec![JsonValue::Obj(choice)]),
                             );
-                            let final_line =
-                                format!("data: {}\n\ndata: [DONE]\n\n", JsonValue::Obj(root).to_json_string());
+                            let final_line = format!(
+                                "data: {}\n\ndata: [DONE]\n\n",
+                                JsonValue::Obj(root).to_json_string()
+                            );
                             let _ = stream.write_all(final_line.as_bytes());
                             let _ = stream.flush();
                         }
@@ -793,91 +877,90 @@ fn run_http_client(mut stream: TcpStream, ctx: &DaemonCtx<'_>) {
                         }
                     }
                 } else {
-                match ctx.engine.generate_with_options(
-                    ctx.tokenizer,
-                    &req.prompt,
-                    &opts,
-                ) {
-                    Ok(out) => {
-                        let seq_id = ctx.req_seq.fetch_add(1, Ordering::Relaxed) + 1;
-                        let mut msg = BTreeMap::new();
-                        msg.insert("role".to_string(), JsonValue::Str("assistant".to_string()));
-                        msg.insert("content".to_string(), JsonValue::Str(out.text));
+                    match ctx
+                        .engine
+                        .generate_with_options(ctx.tokenizer, &req.prompt, &opts)
+                    {
+                        Ok(out) => {
+                            let seq_id = ctx.req_seq.fetch_add(1, Ordering::Relaxed) + 1;
+                            let mut msg = BTreeMap::new();
+                            msg.insert("role".to_string(), JsonValue::Str("assistant".to_string()));
+                            msg.insert("content".to_string(), JsonValue::Str(out.text));
 
-                        let mut choice = BTreeMap::new();
-                        choice.insert("index".to_string(), JsonValue::Int(0));
-                        choice.insert("message".to_string(), JsonValue::Obj(msg));
-                        choice.insert(
-                            "finish_reason".to_string(),
-                            JsonValue::Str(out.finish_reason.as_str().to_string()),
-                        );
+                            let mut choice = BTreeMap::new();
+                            choice.insert("index".to_string(), JsonValue::Int(0));
+                            choice.insert("message".to_string(), JsonValue::Obj(msg));
+                            choice.insert(
+                                "finish_reason".to_string(),
+                                JsonValue::Str(out.finish_reason.as_str().to_string()),
+                            );
 
-                        let mut usage = BTreeMap::new();
-                        usage.insert(
-                            "prompt_tokens".to_string(),
-                            JsonValue::Int(out.prompt_tokens as i64),
-                        );
-                        usage.insert(
-                            "completion_tokens".to_string(),
-                            JsonValue::Int(out.token_ids.len() as i64),
-                        );
+                            let mut usage = BTreeMap::new();
+                            usage.insert(
+                                "prompt_tokens".to_string(),
+                                JsonValue::Int(out.prompt_tokens as i64),
+                            );
+                            usage.insert(
+                                "completion_tokens".to_string(),
+                                JsonValue::Int(out.token_ids.len() as i64),
+                            );
 
-                        let mut telemetry_obj = BTreeMap::new();
-                        telemetry_obj.insert(
-                            "peak_live_expert_mmaps".to_string(),
-                            JsonValue::Int(out.telemetry.peak_live_expert_mmaps as i64),
-                        );
-                        telemetry_obj.insert(
-                            "total_expert_calls".to_string(),
-                            JsonValue::Int(out.telemetry.total_expert_calls as i64),
-                        );
-                        telemetry_obj.insert(
-                            "verified_cache_hits".to_string(),
-                            JsonValue::Int(out.telemetry.verified_cache_hits as i64),
-                        );
-                        telemetry_obj.insert(
-                            "verified_cache_misses".to_string(),
-                            JsonValue::Int(out.telemetry.verified_cache_misses as i64),
-                        );
+                            let mut telemetry_obj = BTreeMap::new();
+                            telemetry_obj.insert(
+                                "peak_live_expert_mmaps".to_string(),
+                                JsonValue::Int(out.telemetry.peak_live_expert_mmaps as i64),
+                            );
+                            telemetry_obj.insert(
+                                "total_expert_calls".to_string(),
+                                JsonValue::Int(out.telemetry.total_expert_calls as i64),
+                            );
+                            telemetry_obj.insert(
+                                "verified_cache_hits".to_string(),
+                                JsonValue::Int(out.telemetry.verified_cache_hits as i64),
+                            );
+                            telemetry_obj.insert(
+                                "verified_cache_misses".to_string(),
+                                JsonValue::Int(out.telemetry.verified_cache_misses as i64),
+                            );
 
-                        let mut root = BTreeMap::new();
-                        root.insert(
-                            "id".to_string(),
-                            JsonValue::Str(format!("chatcmpl-gptoss-{seq_id}")),
-                        );
-                        root.insert(
-                            "object".to_string(),
-                            JsonValue::Str("chat.completion".to_string()),
-                        );
-                        root.insert(
-                            "model".to_string(),
-                            JsonValue::Str(ctx.engine.config.model_id.clone()),
-                        );
-                        root.insert(
-                            "choices".to_string(),
-                            JsonValue::Arr(vec![JsonValue::Obj(choice)]),
-                        );
-                        root.insert("usage".to_string(), JsonValue::Obj(usage));
-                        root.insert(
-                            "augur_telemetry".to_string(),
-                            JsonValue::Obj(telemetry_obj),
-                        );
-                        write_http_response(
-                            &mut stream,
-                            200,
-                            "OK",
-                            &JsonValue::Obj(root).to_json_string(),
-                        );
+                            let mut root = BTreeMap::new();
+                            root.insert(
+                                "id".to_string(),
+                                JsonValue::Str(format!("chatcmpl-gptoss-{seq_id}")),
+                            );
+                            root.insert(
+                                "object".to_string(),
+                                JsonValue::Str("chat.completion".to_string()),
+                            );
+                            root.insert(
+                                "model".to_string(),
+                                JsonValue::Str(ctx.engine.config.model_id.clone()),
+                            );
+                            root.insert(
+                                "choices".to_string(),
+                                JsonValue::Arr(vec![JsonValue::Obj(choice)]),
+                            );
+                            root.insert("usage".to_string(), JsonValue::Obj(usage));
+                            root.insert(
+                                "augur_telemetry".to_string(),
+                                JsonValue::Obj(telemetry_obj),
+                            );
+                            write_http_response(
+                                &mut stream,
+                                200,
+                                "OK",
+                                &JsonValue::Obj(root).to_json_string(),
+                            );
+                        }
+                        Err(e) => {
+                            write_http_response(
+                                &mut stream,
+                                500,
+                                "Internal Server Error",
+                                &http_err_json(e.code, &e.message),
+                            );
+                        }
                     }
-                    Err(e) => {
-                        write_http_response(
-                            &mut stream,
-                            500,
-                            "Internal Server Error",
-                            &http_err_json(e.code, &e.message),
-                        );
-                    }
-                }
                 }
             } else {
                 write_http_response(
@@ -940,7 +1023,12 @@ fn read_bounded_unix_line(
                 return NextLine::UnterminatedEof;
             }
             Ok(n) => pending.extend_from_slice(&chunk[..n]),
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) =>
+            {
                 continue;
             }
             Err(_) => return NextLine::IoErr,
@@ -971,7 +1059,10 @@ fn run_unix_client(mut stream: UnixStream, ctx: &DaemonCtx<'_>) {
                 let _ = writeln!(
                     writer,
                     "{}",
-                    http_err_json("line_too_large", "Unix socket request line exceeds 1 MiB limit")
+                    http_err_json(
+                        "line_too_large",
+                        "Unix socket request line exceeds 1 MiB limit"
+                    )
                 );
                 let _ = writer.flush();
                 break;
@@ -1052,7 +1143,9 @@ fn run_unix_client(mut stream: UnixStream, ctx: &DaemonCtx<'_>) {
                                         );
                                         obj.insert(
                                             "peak_live_expert_mmaps".to_string(),
-                                            JsonValue::Int(out.telemetry.peak_live_expert_mmaps as i64),
+                                            JsonValue::Int(
+                                                out.telemetry.peak_live_expert_mmaps as i64,
+                                            ),
                                         );
                                         let _ = writeln!(
                                             writer,
@@ -1171,7 +1264,11 @@ pub fn serve_daemon(
                         if prev >= MAX_CONCURRENT_CLIENTS {
                             active_clients.fetch_sub(1, Ordering::AcqRel);
                             let mut w = stream;
-                            let _ = writeln!(w, "{}", http_err_json("server_busy", "max clients reached"));
+                            let _ = writeln!(
+                                w,
+                                "{}",
+                                http_err_json("server_busy", "max clients reached")
+                            );
                         } else {
                             let res = std::thread::Builder::new().spawn_scoped(s, move || {
                                 run_unix_client(stream, ctx_ref);

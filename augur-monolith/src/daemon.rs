@@ -807,9 +807,9 @@ pub fn run_resident_daemon(cfg: ResidentDaemonConfig) -> Result<JsonValue> {
     let sock_path = match cfg.sock_path {
         Some(ref sp) => {
             assert_isolated_store_path(sp)?;
-            require(
-                !crate::security::reserved_lock(&sp.to_string_lossy().to_ascii_lowercase()),
-            )?;
+            require(!crate::security::reserved_lock(
+                &sp.to_string_lossy().to_ascii_lowercase(),
+            ))?;
             if let Some(p) = sp.parent() {
                 fs::DirBuilder::new()
                     .recursive(true)

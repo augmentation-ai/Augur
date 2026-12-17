@@ -6,9 +6,7 @@
 //! using `f64` accumulation across ALL tiers so model-width (2880+) dot products agree within `<= 1e-5`.
 
 pub use crate::mxfp4::{decode_mxfp4_row, e8m0_to_f32};
-use crate::mxfp4::{
-    mxfp4_row_bytes, E2M1_MAGS, E2M1_TABLE, MXFP4_BLOCK_BYTES, MXFP4_BLOCK_ELEMS,
-};
+use crate::mxfp4::{mxfp4_row_bytes, E2M1_MAGS, E2M1_TABLE, MXFP4_BLOCK_BYTES, MXFP4_BLOCK_ELEMS};
 use crate::{InferError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -798,7 +796,11 @@ impl PreparedMxfp4X {
                 ol[j] = x[base + j * 2 + 1] as f64;
                 eh[j] = x[base + (j + 8) * 2] as f64;
                 oh[j] = x[base + (j + 8) * 2 + 1] as f64;
-                m = m.max(el[j].abs()).max(ol[j].abs()).max(eh[j].abs()).max(oh[j].abs());
+                m = m
+                    .max(el[j].abs())
+                    .max(ol[j].abs())
+                    .max(eh[j].abs())
+                    .max(oh[j].abs());
             }
             even_lo.push(el);
             even_hi.push(eh);
@@ -874,10 +876,26 @@ pub unsafe fn dot_mxfp4_row_prepared_avx512f(
             )));
 
             let mut acc_pd = _mm512_setzero_pd();
-            acc_pd = _mm512_fmadd_pd(w0_lo, _mm512_loadu_pd(prep.even_lo[blk_idx].as_ptr()), acc_pd);
-            acc_pd = _mm512_fmadd_pd(w0_hi, _mm512_loadu_pd(prep.even_hi[blk_idx].as_ptr()), acc_pd);
-            acc_pd = _mm512_fmadd_pd(w1_lo, _mm512_loadu_pd(prep.odd_lo[blk_idx].as_ptr()), acc_pd);
-            acc_pd = _mm512_fmadd_pd(w1_hi, _mm512_loadu_pd(prep.odd_hi[blk_idx].as_ptr()), acc_pd);
+            acc_pd = _mm512_fmadd_pd(
+                w0_lo,
+                _mm512_loadu_pd(prep.even_lo[blk_idx].as_ptr()),
+                acc_pd,
+            );
+            acc_pd = _mm512_fmadd_pd(
+                w0_hi,
+                _mm512_loadu_pd(prep.even_hi[blk_idx].as_ptr()),
+                acc_pd,
+            );
+            acc_pd = _mm512_fmadd_pd(
+                w1_lo,
+                _mm512_loadu_pd(prep.odd_lo[blk_idx].as_ptr()),
+                acc_pd,
+            );
+            acc_pd = _mm512_fmadd_pd(
+                w1_hi,
+                _mm512_loadu_pd(prep.odd_hi[blk_idx].as_ptr()),
+                acc_pd,
+            );
             total += _mm512_reduce_add_pd(acc_pd) * scale;
         }
     }

@@ -45,7 +45,10 @@ impl LoraDeltaAdapter {
     ) -> Result<Self> {
         let bid = block_id.into();
         if bid.trim().is_empty() || bid.len() > 128 {
-            return Err(MoeMmapError::format("invalid_lora_id", "LoRA block_id invalid"));
+            return Err(MoeMmapError::format(
+                "invalid_lora_id",
+                "LoRA block_id invalid",
+            ));
         }
         if !matches!(rank, 4 | 8 | 16 | 32) {
             return Err(MoeMmapError::format(
@@ -54,10 +57,16 @@ impl LoraDeltaAdapter {
             ));
         }
         if !alpha.is_finite() || alpha <= 0.0 {
-            return Err(MoeMmapError::format("invalid_lora_alpha", "LoRA alpha must be finite > 0.0"));
+            return Err(MoeMmapError::format(
+                "invalid_lora_alpha",
+                "LoRA alpha must be finite > 0.0",
+            ));
         }
         if a_mat.is_empty() || b_mat.len() != rank || b_mat[0].is_empty() {
-            return Err(MoeMmapError::format("invalid_lora_shape", "LoRA A/B shape mismatch"));
+            return Err(MoeMmapError::format(
+                "invalid_lora_shape",
+                "LoRA A/B shape mismatch",
+            ));
         }
         let out_dim = a_mat.len();
         let in_dim = b_mat[0].len();
@@ -213,7 +222,9 @@ impl KvSnapshotHeader {
             .and_then(|v| v.checked_mul(nh))
             .and_then(|v| v.checked_mul(sl))
             .and_then(|v| v.checked_mul(hd))
-            .ok_or_else(|| MoeMmapError::format("kv_shape_overflow", "KV tensor element count overflow"))
+            .ok_or_else(|| {
+                MoeMmapError::format("kv_shape_overflow", "KV tensor element count overflow")
+            })
     }
 }
 
@@ -240,7 +251,10 @@ pub fn save_kv_snapshot(
         require_write_allowed("save_kv_snapshot")?;
     }
     if n_layers == 0 || n_kv_heads == 0 || head_dim == 0 || seq_len == 0 {
-        return Err(MoeMmapError::format("invalid_kv_dims", "All KV dims must be > 0"));
+        return Err(MoeMmapError::format(
+            "invalid_kv_dims",
+            "All KV dims must be > 0",
+        ));
     }
     check_finite_f32(kv_f32_data, "kv_f32_data")?;
 
@@ -258,7 +272,10 @@ pub fn save_kv_snapshot(
     if kv_f32_data.len() != expected {
         return Err(MoeMmapError::format(
             "kv_len_mismatch",
-            format!("Expected {expected} f32 elements, got {}", kv_f32_data.len()),
+            format!(
+                "Expected {expected} f32 elements, got {}",
+                kv_f32_data.len()
+            ),
         ));
     }
 
@@ -312,22 +329,34 @@ impl KvSnapshotMmap {
     pub fn open(path: &Path) -> Result<Self> {
         let mmap = MmapRegion::open_readonly(path)?;
         if mmap.len() < KV_SNAPSHOT_HEADER_BYTES {
-            return Err(MoeMmapError::format("kv_truncated_header", "KV snapshot smaller than 128B header"));
+            return Err(MoeMmapError::format(
+                "kv_truncated_header",
+                "KV snapshot smaller than 128B header",
+            ));
         }
         let buf = mmap.as_slice();
         if &buf[0..8] != KV_SNAPSHOT_MAGIC {
-            return Err(MoeMmapError::format("kv_bad_magic", "Invalid KV snapshot magic"));
+            return Err(MoeMmapError::format(
+                "kv_bad_magic",
+                "Invalid KV snapshot magic",
+            ));
         }
         let version = u32::from_le_bytes(buf[8..12].try_into().expect("4B"));
         if version != KV_SNAPSHOT_VERSION {
-            return Err(MoeMmapError::format("kv_bad_version", format!("Unsupported KV version {version}")));
+            return Err(MoeMmapError::format(
+                "kv_bad_version",
+                format!("Unsupported KV version {version}"),
+            ));
         }
         let n_layers = u32::from_le_bytes(buf[12..16].try_into().expect("4B"));
         let n_kv_heads = u32::from_le_bytes(buf[16..20].try_into().expect("4B"));
         let head_dim = u32::from_le_bytes(buf[20..24].try_into().expect("4B"));
         let seq_len = u32::from_le_bytes(buf[24..28].try_into().expect("4B"));
         if n_layers == 0 || n_kv_heads == 0 || head_dim == 0 || seq_len == 0 {
-            return Err(MoeMmapError::format("kv_zero_dim", "KV snapshot contains zero dimension"));
+            return Err(MoeMmapError::format(
+                "kv_zero_dim",
+                "KV snapshot contains zero dimension",
+            ));
         }
         let mut prefix_sha256 = [0u8; 32];
         prefix_sha256.copy_from_slice(&buf[28..60]);
@@ -346,16 +375,23 @@ impl KvSnapshotMmap {
             payload_sha256,
         };
         let expected_elems = header.expected_f32_count()?;
-        let expected_bytes = expected_elems.checked_mul(4).ok_or_else(|| {
-            MoeMmapError::format("kv_bytes_overflow", "KV byte length overflow")
-        })?;
+        let expected_bytes = expected_elems
+            .checked_mul(4)
+            .ok_or_else(|| MoeMmapError::format("kv_bytes_overflow", "KV byte length overflow"))?;
         if payload_len_bytes != expected_bytes as u64 {
-            return Err(MoeMmapError::format("kv_header_len_mismatch", "KV payload_len != expected shape bytes"));
+            return Err(MoeMmapError::format(
+                "kv_header_len_mismatch",
+                "KV payload_len != expected shape bytes",
+            ));
         }
         if mmap.len() != KV_SNAPSHOT_HEADER_BYTES + expected_bytes {
             return Err(MoeMmapError::format(
                 "kv_file_len_mismatch",
-                format!("KV file len {} != expected {}", mmap.len(), KV_SNAPSHOT_HEADER_BYTES + expected_bytes),
+                format!(
+                    "KV file len {} != expected {}",
+                    mmap.len(),
+                    KV_SNAPSHOT_HEADER_BYTES + expected_bytes
+                ),
             ));
         }
 
@@ -373,7 +409,10 @@ impl KvSnapshotMmap {
         for (idx, chunk) in payload.as_chunks::<4>().0.iter().enumerate() {
             let f = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
             if !f.is_finite() {
-                return Err(MoeMmapError::format("kv_non_finite", format!("Non-finite float at KV[{idx}]")));
+                return Err(MoeMmapError::format(
+                    "kv_non_finite",
+                    format!("Non-finite float at KV[{idx}]"),
+                ));
             }
         }
 
@@ -382,23 +421,32 @@ impl KvSnapshotMmap {
 
     pub fn layer_kv_f32(&self, layer: usize) -> Result<Vec<f32>> {
         if layer >= self.header.n_layers as usize {
-            return Err(MoeMmapError::format("kv_layer_oob", format!("layer {layer} out of range")));
+            return Err(MoeMmapError::format(
+                "kv_layer_oob",
+                format!("layer {layer} out of range"),
+            ));
         }
         let per_layer_elems = 2usize
             .checked_mul(self.header.n_kv_heads as usize)
             .and_then(|v| v.checked_mul(self.header.seq_len as usize))
             .and_then(|v| v.checked_mul(self.header.head_dim as usize))
-            .ok_or_else(|| MoeMmapError::format("kv_layer_elems_overflow", "KV layer element overflow"))?;
-        let per_layer_bytes = per_layer_elems
-            .checked_mul(4)
-            .ok_or_else(|| MoeMmapError::format("kv_layer_bytes_overflow", "KV layer byte overflow"))?;
+            .ok_or_else(|| {
+                MoeMmapError::format("kv_layer_elems_overflow", "KV layer element overflow")
+            })?;
+        let per_layer_bytes = per_layer_elems.checked_mul(4).ok_or_else(|| {
+            MoeMmapError::format("kv_layer_bytes_overflow", "KV layer byte overflow")
+        })?;
         let offset = layer
             .checked_mul(per_layer_bytes)
             .and_then(|v| KV_SNAPSHOT_HEADER_BYTES.checked_add(v))
-            .ok_or_else(|| MoeMmapError::format("kv_offset_overflow", "KV snapshot layer offset overflow"))?;
+            .ok_or_else(|| {
+                MoeMmapError::format("kv_offset_overflow", "KV snapshot layer offset overflow")
+            })?;
         let raw = self.mmap.slice(offset, per_layer_bytes)?;
         Ok(raw
-            .as_chunks::<4>().0.iter()
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect())
     }
@@ -406,7 +454,9 @@ impl KvSnapshotMmap {
     pub fn evict_pages(&self) -> Result<()> {
         let payload_len = self.header.payload_len_bytes as usize;
         if payload_len > 0 {
-            let _ = self.mmap.advise_dontneed(KV_SNAPSHOT_HEADER_BYTES, payload_len)?;
+            let _ = self
+                .mmap
+                .advise_dontneed(KV_SNAPSHOT_HEADER_BYTES, payload_len)?;
         }
         Ok(())
     }

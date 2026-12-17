@@ -401,9 +401,7 @@ fn validate_spec(spec: &KvPageSpec) -> Result<()> {
     {
         return Err(MemCodecError::policy(
             "invalid_model_fingerprint",
-            format!(
-                "model_fingerprint must be 1..={MAX_MODEL_FINGERPRINT_LEN} control-free bytes"
-            ),
+            format!("model_fingerprint must be 1..={MAX_MODEL_FINGERPRINT_LEN} control-free bytes"),
         ));
     }
     if spec.num_layers == 0 || spec.num_kv_heads == 0 || spec.head_dim == 0 || spec.seq_len == 0 {
@@ -469,7 +467,10 @@ fn decode_kv_blob(bytes: &[u8], spec: &KvPageSpec) -> Result<(u64, Vec<f32>, Vec
         ));
     }
     if &bytes[0..8] != KV_MAGIC {
-        return Err(MemCodecError::policy("bad_kv_magic", "invalid kv blob magic"));
+        return Err(MemCodecError::policy(
+            "bad_kv_magic",
+            "invalid kv blob magic",
+        ));
     }
     let body_end = bytes.len() - KV_BLOB_TRAILER_LEN;
     let expected_inner = sha256_hex(&bytes[..body_end]);
@@ -484,7 +485,10 @@ fn decode_kv_blob(bytes: &[u8], spec: &KvPageSpec) -> Result<(u64, Vec<f32>, Vec
     let nkh = u32::from_le_bytes(bytes[20..24].try_into().unwrap_or([0; 4]));
     let hd = u32::from_le_bytes(bytes[24..28].try_into().unwrap_or([0; 4]));
     let sl = u32::from_le_bytes(bytes[28..32].try_into().unwrap_or([0; 4]));
-    if nl != spec.num_layers || nkh != spec.num_kv_heads || hd != spec.head_dim || sl != spec.seq_len
+    if nl != spec.num_layers
+        || nkh != spec.num_kv_heads
+        || hd != spec.head_dim
+        || sl != spec.seq_len
     {
         return Err(MemCodecError::policy(
             "kv_header_mismatch",

@@ -35,7 +35,10 @@ fn require_val(args: &[String], idx: usize, flag: &str) -> String {
 fn cmd_health() {
     let mut obj = BTreeMap::new();
     obj.insert("ok".to_string(), JsonValue::Bool(true));
-    obj.insert("crate".to_string(), JsonValue::Str("augur_gpt_oss_moe".to_string()));
+    obj.insert(
+        "crate".to_string(),
+        JsonValue::Str("augur_gpt_oss_moe".to_string()),
+    );
     obj.insert(
         "runtime".to_string(),
         JsonValue::Str("pure-rust-mxfp4-moe-mmap-streaming".to_string()),
@@ -45,7 +48,10 @@ fn cmd_health() {
         JsonValue::Str(detected_simd_tier().as_str().to_string()),
     );
     obj.insert("top_k".to_string(), JsonValue::Int(DEFAULT_TOP_K as i64));
-    obj.insert("readonly_gated".to_string(), JsonValue::Bool(is_readonly_gated()));
+    obj.insert(
+        "readonly_gated".to_string(),
+        JsonValue::Bool(is_readonly_gated()),
+    );
     obj.insert("origin_policy".to_string(), JsonValue::Bool(true));
     obj.insert(
         "allowed_models".to_string(),
@@ -113,7 +119,9 @@ fn cmd_verify_model(args: &[String]) -> ! {
     let dir = match moe_bundle {
         Some(p) => p,
         None => {
-            eprintln!("augur-gpt-oss-moe verify-model requires --moe-bundle <dir> or --model-id <id>");
+            eprintln!(
+                "augur-gpt-oss-moe verify-model requires --moe-bundle <dir> or --model-id <id>"
+            );
             process::exit(2);
         }
     };
@@ -132,9 +140,7 @@ fn cmd_verify_model(args: &[String]) -> ! {
     );
     obj.insert(
         "experts_verified".to_string(),
-        JsonValue::Int(
-            (engine.config.num_hidden_layers * engine.config.num_local_experts) as i64,
-        ),
+        JsonValue::Int((engine.config.num_hidden_layers * engine.config.num_local_experts) as i64),
     );
     println!("{}", JsonValue::Obj(obj).to_json_string());
     process::exit(0);
@@ -436,9 +442,7 @@ fn main() {
         "serve" => cmd_serve(&args),
         "pack-hf" => cmd_pack_hf(&args),
         _ => {
-            eprintln!(
-                "usage: augur-gpt-oss-moe <health|verify-model|infer|serve|pack-hf> [flags]"
-            );
+            eprintln!("usage: augur-gpt-oss-moe <health|verify-model|infer|serve|pack-hf> [flags]");
             process::exit(2);
         }
     }

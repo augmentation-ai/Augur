@@ -19,16 +19,13 @@ use crate::bridge::{
     sanitize_public_memory_snippet, synthesize_grounded_augur_reply, BuiltPrompt,
     CascadePromptBuildResult, PromptBuildInput, StreamingIpGuard, AUGUR_GROUNDED_IDENTITY_FACT,
 };
+use crate::bus_tap::{distill_board_to_corpus_dir, tap_bus_jsonl_readonly_with_cursor};
+use crate::infer::{
+    dequantize_base_groups_matrix, parse_base_groups_manifest_row, BaseGroupBlockSpec, VerifiedMmap,
+};
 use crate::memory_cascade::{
     load_docset_records_readonly, resolve_supersession, run_memory_cascade, tokenize_terms,
     CascadeConfig, MemoryRecord,
-};
-use crate::bus_tap::{
-    distill_board_to_corpus_dir, tap_bus_jsonl_readonly_with_cursor,
-};
-use crate::infer::{
-    dequantize_base_groups_matrix, parse_base_groups_manifest_row, BaseGroupBlockSpec,
-    VerifiedMmap,
 };
 use crate::security::{
     assert_isolated_store_path, atomic_write_0600, ensure_isolated_dir, is_readonly_gated,
@@ -41,7 +38,9 @@ use augur_moe_mmap::gguf::GgufModelFile;
 use augur_moe_mmap::multi_moe::MoeModelFamily;
 use augur_moe_mmap::posix_mmap::sha256_file_streaming;
 use augur_moe_mmap::DeviceRamProfile;
-use augur_sleep_rsi::consolidator::{ConsolidationStatus, EpisodeInput, NightlyLiquidLoraConsolidator};
+use augur_sleep_rsi::consolidator::{
+    ConsolidationStatus, EpisodeInput, NightlyLiquidLoraConsolidator,
+};
 use augur_sleep_rsi::rsi_ratchet::{CategoryResult, RatchetDecision, RsiBenchmarkRatchet};
 use augur_sleep_rsi::security::{assert_plane1_bridge_dir, current_loadavg1};
 use augur_sleep_rsi::DEFAULT_NAMESPACE_CAP;
@@ -87,10 +86,7 @@ const REQUIRED_CORE_FILES: &[&str] = &[
     "tokenizer.json",
 ];
 
-const REQUIRED_BASE_GROUP_FILES: &[&str] = &[
-    "liquid_base_groups.bin",
-    "liquid_base_groups.jsonl",
-];
+const REQUIRED_BASE_GROUP_FILES: &[&str] = &["liquid_base_groups.bin", "liquid_base_groups.jsonl"];
 
 pub struct VerifiedSpineBundle {
     pub bundle_dir: PathBuf,
@@ -159,7 +155,9 @@ impl VerifiedSpineBundle {
 pub fn resolve_configured_spine_dir(cli_opt: Option<&Path>) -> Result<PathBuf> {
     if let Some(p) = cli_opt {
         if p.as_os_str().is_empty() {
-            return Err(MonolithError::isolation_blocked("empty --spine-dir refused"));
+            return Err(MonolithError::isolation_blocked(
+                "empty --spine-dir refused",
+            ));
         }
         return assert_isolated_store_path(p);
     }
@@ -259,9 +257,8 @@ fn walk_bundle_refuse_symlinks_and_unpinned(
             MonolithError::isolation_blocked(format!("read_dir {}: {e}", abs_dir.display()))
         })?;
         for entry_res in entries {
-            let entry = entry_res.map_err(|e| {
-                MonolithError::isolation_blocked(format!("dir entry error: {e}"))
-            })?;
+            let entry = entry_res
+                .map_err(|e| MonolithError::isolation_blocked(format!("dir entry error: {e}")))?;
             let fname = entry.file_name();
             let fname_str = fname.to_string_lossy();
             let rel_path = if is_root {
@@ -304,8 +301,9 @@ fn walk_bundle_refuse_symlinks_and_unpinned(
 }
 
 fn inspect_safetensors_header(path: &Path) -> Result<BTreeSet<String>> {
-    let meta = fs::symlink_metadata(path)
-        .map_err(|e| MonolithError::policy_blocked(format!("safetensors stat {}: {e}", path.display())))?;
+    let meta = fs::symlink_metadata(path).map_err(|e| {
+        MonolithError::policy_blocked(format!("safetensors stat {}: {e}", path.display()))
+    })?;
     if meta.file_type().is_symlink() || !meta.file_type().is_file() {
         return Err(MonolithError::policy_blocked("safetensors symlink refused"));
     }
@@ -316,14 +314,18 @@ fn inspect_safetensors_header(path: &Path) -> Result<BTreeSet<String>> {
         .map_err(|e| MonolithError::policy_blocked(format!("safetensors open: {e}")))?;
     let fmeta = f.metadata()?;
     if !fmeta.file_type().is_file() || fmeta.nlink() != 1 || fmeta.len() < 10 {
-        return Err(MonolithError::policy_blocked("invalid safetensors file size or nlink"));
+        return Err(MonolithError::policy_blocked(
+            "invalid safetensors file size or nlink",
+        ));
     }
     let mut hdr_len_bytes = [0u8; 8];
     f.read_exact(&mut hdr_len_bytes)
         .map_err(|_| MonolithError::policy_blocked("safetensors missing 8-byte header length"))?;
     let hdr_len = u64::from_le_bytes(hdr_len_bytes) as usize;
     if !(2..=16 * 1024 * 1024).contains(&hdr_len) || (8 + hdr_len) as u64 > fmeta.len() {
-        return Err(MonolithError::policy_blocked("invalid safetensors header bounds"));
+        return Err(MonolithError::policy_blocked(
+            "invalid safetensors header bounds",
+        ));
     }
     let mut hdr_raw = vec![0u8; hdr_len];
     f.read_exact(&mut hdr_raw)
@@ -356,13 +358,19 @@ fn inspect_safetensors_header(path: &Path) -> Result<BTreeSet<String>> {
             .ok_or_else(|| MonolithError::policy_blocked(format!("invalid_offsets:{k}")))?;
         let (_s0, s1) = match (&offsets[0], &offsets[1]) {
             (JsonValue::Int(a), JsonValue::Int(b)) if *a >= 0 && *b >= *a => (*a as u64, *b as u64),
-            _ => return Err(MonolithError::policy_blocked(format!("invalid_offsets:{k}"))),
+            _ => {
+                return Err(MonolithError::policy_blocked(format!(
+                    "invalid_offsets:{k}"
+                )))
+            }
         };
         max_offset = max_offset.max(s1);
         keys.insert(k.clone());
     }
     if keys.is_empty() {
-        return Err(MonolithError::policy_blocked("empty safetensors tensor header"));
+        return Err(MonolithError::policy_blocked(
+            "empty safetensors tensor header",
+        ));
     }
     let expected_size = (8u64)
         .checked_add(hdr_len as u64)
@@ -409,7 +417,9 @@ impl<'a> RawJsonParser<'a> {
             let b = self.bytes[self.pos];
             if b == b'\\' {
                 if self.pos + 1 >= self.bytes.len() {
-                    return Err(MonolithError::policy_blocked("unterminated json string escape"));
+                    return Err(MonolithError::policy_blocked(
+                        "unterminated json string escape",
+                    ));
                 }
                 self.pos += 2;
             } else if b == b'"' {
@@ -424,7 +434,9 @@ impl<'a> RawJsonParser<'a> {
                 self.pos += 1;
             }
         }
-        Err(MonolithError::policy_blocked("unterminated raw json string"))
+        Err(MonolithError::policy_blocked(
+            "unterminated raw json string",
+        ))
     }
 
     fn parse_val(&mut self) -> Result<RawJson> {
@@ -496,7 +508,11 @@ impl<'a> RawJsonParser<'a> {
                             self.depth -= 1;
                             return Ok(RawJson::Array(items));
                         }
-                        _ => return Err(MonolithError::policy_blocked("expected comma or ] in raw json array")),
+                        _ => {
+                            return Err(MonolithError::policy_blocked(
+                                "expected comma or ] in raw json array",
+                            ))
+                        }
                     }
                 }
             }
@@ -518,16 +534,22 @@ impl<'a> RawJsonParser<'a> {
                     let k = self.parse_str()?;
                     self.skip_ws();
                     if self.pos >= self.bytes.len() || self.bytes[self.pos] != b':' {
-                        return Err(MonolithError::policy_blocked("expected : in raw json object"));
+                        return Err(MonolithError::policy_blocked(
+                            "expected : in raw json object",
+                        ));
                     }
                     self.pos += 1;
                     let v = self.parse_val()?;
                     if map.insert(k, v).is_some() {
-                        return Err(MonolithError::policy_blocked("duplicate key in raw json object"));
+                        return Err(MonolithError::policy_blocked(
+                            "duplicate key in raw json object",
+                        ));
                     }
                     self.skip_ws();
                     if self.pos >= self.bytes.len() {
-                        return Err(MonolithError::policy_blocked("unterminated raw json object"));
+                        return Err(MonolithError::policy_blocked(
+                            "unterminated raw json object",
+                        ));
                     }
                     match self.bytes[self.pos] {
                         b',' => self.pos += 1,
@@ -536,7 +558,11 @@ impl<'a> RawJsonParser<'a> {
                             self.depth -= 1;
                             return Ok(RawJson::Object(map));
                         }
-                        _ => return Err(MonolithError::policy_blocked("expected comma or } in raw json object")),
+                        _ => {
+                            return Err(MonolithError::policy_blocked(
+                                "expected comma or } in raw json object",
+                            ))
+                        }
                     }
                 }
             }
@@ -607,10 +633,7 @@ fn canonical_raw_json_write(val: &RawJson, out: &mut String) {
     }
 }
 
-fn canonical_py_json_sha256_without_field_raw(
-    raw_line: &str,
-    omit_key: &str,
-) -> Result<String> {
+fn canonical_py_json_sha256_without_field_raw(raw_line: &str, omit_key: &str) -> Result<String> {
     let mut parser = RawJsonParser {
         src: raw_line,
         bytes: raw_line.as_bytes(),
@@ -620,10 +643,14 @@ fn canonical_py_json_sha256_without_field_raw(
     let parsed = parser.parse_val()?;
     parser.skip_ws();
     if parser.pos != parser.bytes.len() {
-        return Err(MonolithError::policy_blocked("trailing bytes in raw json line"));
+        return Err(MonolithError::policy_blocked(
+            "trailing bytes in raw json line",
+        ));
     }
     let RawJson::Object(mut map) = parsed else {
-        return Err(MonolithError::policy_blocked("liquid_blocks row must be JSON object"));
+        return Err(MonolithError::policy_blocked(
+            "liquid_blocks row must be JSON object",
+        ));
     };
     map.remove(omit_key);
     let mut buf = String::new();
@@ -671,11 +698,15 @@ fn validate_base_groups_matrix_span(
     }
     if spec.packed_sha256.len() != 64 || !spec.packed_sha256.bytes().all(|b| b.is_ascii_hexdigit())
     {
-        return Err(MonolithError::policy_blocked("base_groups_invalid_packed_sha256"));
+        return Err(MonolithError::policy_blocked(
+            "base_groups_invalid_packed_sha256",
+        ));
     }
     if spec.scales_sha256.len() != 64 || !spec.scales_sha256.bytes().all(|b| b.is_ascii_hexdigit())
     {
-        return Err(MonolithError::policy_blocked("base_groups_invalid_scales_sha256"));
+        return Err(MonolithError::policy_blocked(
+            "base_groups_invalid_scales_sha256",
+        ));
     }
     if Sha256::digest_hex(&bin[spec.packed_offset..p_end]) != spec.packed_sha256 {
         return Err(MonolithError::policy_blocked(format!(
@@ -789,7 +820,11 @@ fn round_py_5(x: f64) -> f64 {
         return x;
     }
     let r = format!("{x:.5}").parse::<f64>().unwrap_or(x);
-    if r == 0.0 { 0.0 } else { r }
+    if r == 0.0 {
+        0.0
+    } else {
+        r
+    }
 }
 
 fn recompute_repetition_metrics_py(text: &str) -> RecomputationMetrics {
@@ -927,8 +962,24 @@ fn recompute_repetition_metrics_py(text: &str) -> RecomputationMetrics {
 }
 
 const STRICT_NEGATION_WORDS: &[&str] = &[
-    "not", "never", "false", "wrong", "incorrect", "invalid", "neither", "nor", "cannot",
-    "can't", "won't", "don't", "didn't", "isn't", "aren't", "wasn't", "weren't", "without",
+    "not",
+    "never",
+    "false",
+    "wrong",
+    "incorrect",
+    "invalid",
+    "neither",
+    "nor",
+    "cannot",
+    "can't",
+    "won't",
+    "don't",
+    "didn't",
+    "isn't",
+    "aren't",
+    "wasn't",
+    "weren't",
+    "without",
     "none",
 ];
 
@@ -942,131 +993,754 @@ fn is_anchor_word_byte(b: u8) -> bool {
 
 // Positive str.isalnum() membership table generated from Python 15.1.0 (Unicode 15.1.0), 748 sorted ranges.
 const PY_ALNUM_RANGES: &[(u32, u32)] = &[
-    (0x0030, 0x0039), (0x0041, 0x005A), (0x0061, 0x007A), (0x00AA, 0x00AA), (0x00B2, 0x00B3), (0x00B5, 0x00B5),
-    (0x00B9, 0x00BA), (0x00BC, 0x00BE), (0x00C0, 0x00D6), (0x00D8, 0x00F6), (0x00F8, 0x02C1), (0x02C6, 0x02D1),
-    (0x02E0, 0x02E4), (0x02EC, 0x02EC), (0x02EE, 0x02EE), (0x0370, 0x0374), (0x0376, 0x0377), (0x037A, 0x037D),
-    (0x037F, 0x037F), (0x0386, 0x0386), (0x0388, 0x038A), (0x038C, 0x038C), (0x038E, 0x03A1), (0x03A3, 0x03F5),
-    (0x03F7, 0x0481), (0x048A, 0x052F), (0x0531, 0x0556), (0x0559, 0x0559), (0x0560, 0x0588), (0x05D0, 0x05EA),
-    (0x05EF, 0x05F2), (0x0620, 0x064A), (0x0660, 0x0669), (0x066E, 0x066F), (0x0671, 0x06D3), (0x06D5, 0x06D5),
-    (0x06E5, 0x06E6), (0x06EE, 0x06FC), (0x06FF, 0x06FF), (0x0710, 0x0710), (0x0712, 0x072F), (0x074D, 0x07A5),
-    (0x07B1, 0x07B1), (0x07C0, 0x07EA), (0x07F4, 0x07F5), (0x07FA, 0x07FA), (0x0800, 0x0815), (0x081A, 0x081A),
-    (0x0824, 0x0824), (0x0828, 0x0828), (0x0840, 0x0858), (0x0860, 0x086A), (0x0870, 0x0887), (0x0889, 0x088E),
-    (0x08A0, 0x08C9), (0x0904, 0x0939), (0x093D, 0x093D), (0x0950, 0x0950), (0x0958, 0x0961), (0x0966, 0x096F),
-    (0x0971, 0x0980), (0x0985, 0x098C), (0x098F, 0x0990), (0x0993, 0x09A8), (0x09AA, 0x09B0), (0x09B2, 0x09B2),
-    (0x09B6, 0x09B9), (0x09BD, 0x09BD), (0x09CE, 0x09CE), (0x09DC, 0x09DD), (0x09DF, 0x09E1), (0x09E6, 0x09F1),
-    (0x09F4, 0x09F9), (0x09FC, 0x09FC), (0x0A05, 0x0A0A), (0x0A0F, 0x0A10), (0x0A13, 0x0A28), (0x0A2A, 0x0A30),
-    (0x0A32, 0x0A33), (0x0A35, 0x0A36), (0x0A38, 0x0A39), (0x0A59, 0x0A5C), (0x0A5E, 0x0A5E), (0x0A66, 0x0A6F),
-    (0x0A72, 0x0A74), (0x0A85, 0x0A8D), (0x0A8F, 0x0A91), (0x0A93, 0x0AA8), (0x0AAA, 0x0AB0), (0x0AB2, 0x0AB3),
-    (0x0AB5, 0x0AB9), (0x0ABD, 0x0ABD), (0x0AD0, 0x0AD0), (0x0AE0, 0x0AE1), (0x0AE6, 0x0AEF), (0x0AF9, 0x0AF9),
-    (0x0B05, 0x0B0C), (0x0B0F, 0x0B10), (0x0B13, 0x0B28), (0x0B2A, 0x0B30), (0x0B32, 0x0B33), (0x0B35, 0x0B39),
-    (0x0B3D, 0x0B3D), (0x0B5C, 0x0B5D), (0x0B5F, 0x0B61), (0x0B66, 0x0B6F), (0x0B71, 0x0B77), (0x0B83, 0x0B83),
-    (0x0B85, 0x0B8A), (0x0B8E, 0x0B90), (0x0B92, 0x0B95), (0x0B99, 0x0B9A), (0x0B9C, 0x0B9C), (0x0B9E, 0x0B9F),
-    (0x0BA3, 0x0BA4), (0x0BA8, 0x0BAA), (0x0BAE, 0x0BB9), (0x0BD0, 0x0BD0), (0x0BE6, 0x0BF2), (0x0C05, 0x0C0C),
-    (0x0C0E, 0x0C10), (0x0C12, 0x0C28), (0x0C2A, 0x0C39), (0x0C3D, 0x0C3D), (0x0C58, 0x0C5A), (0x0C5D, 0x0C5D),
-    (0x0C60, 0x0C61), (0x0C66, 0x0C6F), (0x0C78, 0x0C7E), (0x0C80, 0x0C80), (0x0C85, 0x0C8C), (0x0C8E, 0x0C90),
-    (0x0C92, 0x0CA8), (0x0CAA, 0x0CB3), (0x0CB5, 0x0CB9), (0x0CBD, 0x0CBD), (0x0CDD, 0x0CDE), (0x0CE0, 0x0CE1),
-    (0x0CE6, 0x0CEF), (0x0CF1, 0x0CF2), (0x0D04, 0x0D0C), (0x0D0E, 0x0D10), (0x0D12, 0x0D3A), (0x0D3D, 0x0D3D),
-    (0x0D4E, 0x0D4E), (0x0D54, 0x0D56), (0x0D58, 0x0D61), (0x0D66, 0x0D78), (0x0D7A, 0x0D7F), (0x0D85, 0x0D96),
-    (0x0D9A, 0x0DB1), (0x0DB3, 0x0DBB), (0x0DBD, 0x0DBD), (0x0DC0, 0x0DC6), (0x0DE6, 0x0DEF), (0x0E01, 0x0E30),
-    (0x0E32, 0x0E33), (0x0E40, 0x0E46), (0x0E50, 0x0E59), (0x0E81, 0x0E82), (0x0E84, 0x0E84), (0x0E86, 0x0E8A),
-    (0x0E8C, 0x0EA3), (0x0EA5, 0x0EA5), (0x0EA7, 0x0EB0), (0x0EB2, 0x0EB3), (0x0EBD, 0x0EBD), (0x0EC0, 0x0EC4),
-    (0x0EC6, 0x0EC6), (0x0ED0, 0x0ED9), (0x0EDC, 0x0EDF), (0x0F00, 0x0F00), (0x0F20, 0x0F33), (0x0F40, 0x0F47),
-    (0x0F49, 0x0F6C), (0x0F88, 0x0F8C), (0x1000, 0x102A), (0x103F, 0x1049), (0x1050, 0x1055), (0x105A, 0x105D),
-    (0x1061, 0x1061), (0x1065, 0x1066), (0x106E, 0x1070), (0x1075, 0x1081), (0x108E, 0x108E), (0x1090, 0x1099),
-    (0x10A0, 0x10C5), (0x10C7, 0x10C7), (0x10CD, 0x10CD), (0x10D0, 0x10FA), (0x10FC, 0x1248), (0x124A, 0x124D),
-    (0x1250, 0x1256), (0x1258, 0x1258), (0x125A, 0x125D), (0x1260, 0x1288), (0x128A, 0x128D), (0x1290, 0x12B0),
-    (0x12B2, 0x12B5), (0x12B8, 0x12BE), (0x12C0, 0x12C0), (0x12C2, 0x12C5), (0x12C8, 0x12D6), (0x12D8, 0x1310),
-    (0x1312, 0x1315), (0x1318, 0x135A), (0x1369, 0x137C), (0x1380, 0x138F), (0x13A0, 0x13F5), (0x13F8, 0x13FD),
-    (0x1401, 0x166C), (0x166F, 0x167F), (0x1681, 0x169A), (0x16A0, 0x16EA), (0x16EE, 0x16F8), (0x1700, 0x1711),
-    (0x171F, 0x1731), (0x1740, 0x1751), (0x1760, 0x176C), (0x176E, 0x1770), (0x1780, 0x17B3), (0x17D7, 0x17D7),
-    (0x17DC, 0x17DC), (0x17E0, 0x17E9), (0x17F0, 0x17F9), (0x1810, 0x1819), (0x1820, 0x1878), (0x1880, 0x1884),
-    (0x1887, 0x18A8), (0x18AA, 0x18AA), (0x18B0, 0x18F5), (0x1900, 0x191E), (0x1946, 0x196D), (0x1970, 0x1974),
-    (0x1980, 0x19AB), (0x19B0, 0x19C9), (0x19D0, 0x19DA), (0x1A00, 0x1A16), (0x1A20, 0x1A54), (0x1A80, 0x1A89),
-    (0x1A90, 0x1A99), (0x1AA7, 0x1AA7), (0x1B05, 0x1B33), (0x1B45, 0x1B4C), (0x1B50, 0x1B59), (0x1B83, 0x1BA0),
-    (0x1BAE, 0x1BE5), (0x1C00, 0x1C23), (0x1C40, 0x1C49), (0x1C4D, 0x1C7D), (0x1C80, 0x1C88), (0x1C90, 0x1CBA),
-    (0x1CBD, 0x1CBF), (0x1CE9, 0x1CEC), (0x1CEE, 0x1CF3), (0x1CF5, 0x1CF6), (0x1CFA, 0x1CFA), (0x1D00, 0x1DBF),
-    (0x1E00, 0x1F15), (0x1F18, 0x1F1D), (0x1F20, 0x1F45), (0x1F48, 0x1F4D), (0x1F50, 0x1F57), (0x1F59, 0x1F59),
-    (0x1F5B, 0x1F5B), (0x1F5D, 0x1F5D), (0x1F5F, 0x1F7D), (0x1F80, 0x1FB4), (0x1FB6, 0x1FBC), (0x1FBE, 0x1FBE),
-    (0x1FC2, 0x1FC4), (0x1FC6, 0x1FCC), (0x1FD0, 0x1FD3), (0x1FD6, 0x1FDB), (0x1FE0, 0x1FEC), (0x1FF2, 0x1FF4),
-    (0x1FF6, 0x1FFC), (0x2070, 0x2071), (0x2074, 0x2079), (0x207F, 0x2089), (0x2090, 0x209C), (0x2102, 0x2102),
-    (0x2107, 0x2107), (0x210A, 0x2113), (0x2115, 0x2115), (0x2119, 0x211D), (0x2124, 0x2124), (0x2126, 0x2126),
-    (0x2128, 0x2128), (0x212A, 0x212D), (0x212F, 0x2139), (0x213C, 0x213F), (0x2145, 0x2149), (0x214E, 0x214E),
-    (0x2150, 0x2189), (0x2460, 0x249B), (0x24EA, 0x24FF), (0x2776, 0x2793), (0x2C00, 0x2CE4), (0x2CEB, 0x2CEE),
-    (0x2CF2, 0x2CF3), (0x2CFD, 0x2CFD), (0x2D00, 0x2D25), (0x2D27, 0x2D27), (0x2D2D, 0x2D2D), (0x2D30, 0x2D67),
-    (0x2D6F, 0x2D6F), (0x2D80, 0x2D96), (0x2DA0, 0x2DA6), (0x2DA8, 0x2DAE), (0x2DB0, 0x2DB6), (0x2DB8, 0x2DBE),
-    (0x2DC0, 0x2DC6), (0x2DC8, 0x2DCE), (0x2DD0, 0x2DD6), (0x2DD8, 0x2DDE), (0x2E2F, 0x2E2F), (0x3005, 0x3007),
-    (0x3021, 0x3029), (0x3031, 0x3035), (0x3038, 0x303C), (0x3041, 0x3096), (0x309D, 0x309F), (0x30A1, 0x30FA),
-    (0x30FC, 0x30FF), (0x3105, 0x312F), (0x3131, 0x318E), (0x3192, 0x3195), (0x31A0, 0x31BF), (0x31F0, 0x31FF),
-    (0x3220, 0x3229), (0x3248, 0x324F), (0x3251, 0x325F), (0x3280, 0x3289), (0x32B1, 0x32BF), (0x3400, 0x4DBF),
-    (0x4E00, 0xA48C), (0xA4D0, 0xA4FD), (0xA500, 0xA60C), (0xA610, 0xA62B), (0xA640, 0xA66E), (0xA67F, 0xA69D),
-    (0xA6A0, 0xA6EF), (0xA717, 0xA71F), (0xA722, 0xA788), (0xA78B, 0xA7CA), (0xA7D0, 0xA7D1), (0xA7D3, 0xA7D3),
-    (0xA7D5, 0xA7D9), (0xA7F2, 0xA801), (0xA803, 0xA805), (0xA807, 0xA80A), (0xA80C, 0xA822), (0xA830, 0xA835),
-    (0xA840, 0xA873), (0xA882, 0xA8B3), (0xA8D0, 0xA8D9), (0xA8F2, 0xA8F7), (0xA8FB, 0xA8FB), (0xA8FD, 0xA8FE),
-    (0xA900, 0xA925), (0xA930, 0xA946), (0xA960, 0xA97C), (0xA984, 0xA9B2), (0xA9CF, 0xA9D9), (0xA9E0, 0xA9E4),
-    (0xA9E6, 0xA9FE), (0xAA00, 0xAA28), (0xAA40, 0xAA42), (0xAA44, 0xAA4B), (0xAA50, 0xAA59), (0xAA60, 0xAA76),
-    (0xAA7A, 0xAA7A), (0xAA7E, 0xAAAF), (0xAAB1, 0xAAB1), (0xAAB5, 0xAAB6), (0xAAB9, 0xAABD), (0xAAC0, 0xAAC0),
-    (0xAAC2, 0xAAC2), (0xAADB, 0xAADD), (0xAAE0, 0xAAEA), (0xAAF2, 0xAAF4), (0xAB01, 0xAB06), (0xAB09, 0xAB0E),
-    (0xAB11, 0xAB16), (0xAB20, 0xAB26), (0xAB28, 0xAB2E), (0xAB30, 0xAB5A), (0xAB5C, 0xAB69), (0xAB70, 0xABE2),
-    (0xABF0, 0xABF9), (0xAC00, 0xD7A3), (0xD7B0, 0xD7C6), (0xD7CB, 0xD7FB), (0xF900, 0xFA6D), (0xFA70, 0xFAD9),
-    (0xFB00, 0xFB06), (0xFB13, 0xFB17), (0xFB1D, 0xFB1D), (0xFB1F, 0xFB28), (0xFB2A, 0xFB36), (0xFB38, 0xFB3C),
-    (0xFB3E, 0xFB3E), (0xFB40, 0xFB41), (0xFB43, 0xFB44), (0xFB46, 0xFBB1), (0xFBD3, 0xFD3D), (0xFD50, 0xFD8F),
-    (0xFD92, 0xFDC7), (0xFDF0, 0xFDFB), (0xFE70, 0xFE74), (0xFE76, 0xFEFC), (0xFF10, 0xFF19), (0xFF21, 0xFF3A),
-    (0xFF41, 0xFF5A), (0xFF66, 0xFFBE), (0xFFC2, 0xFFC7), (0xFFCA, 0xFFCF), (0xFFD2, 0xFFD7), (0xFFDA, 0xFFDC),
-    (0x10000, 0x1000B), (0x1000D, 0x10026), (0x10028, 0x1003A), (0x1003C, 0x1003D), (0x1003F, 0x1004D), (0x10050, 0x1005D),
-    (0x10080, 0x100FA), (0x10107, 0x10133), (0x10140, 0x10178), (0x1018A, 0x1018B), (0x10280, 0x1029C), (0x102A0, 0x102D0),
-    (0x102E1, 0x102FB), (0x10300, 0x10323), (0x1032D, 0x1034A), (0x10350, 0x10375), (0x10380, 0x1039D), (0x103A0, 0x103C3),
-    (0x103C8, 0x103CF), (0x103D1, 0x103D5), (0x10400, 0x1049D), (0x104A0, 0x104A9), (0x104B0, 0x104D3), (0x104D8, 0x104FB),
-    (0x10500, 0x10527), (0x10530, 0x10563), (0x10570, 0x1057A), (0x1057C, 0x1058A), (0x1058C, 0x10592), (0x10594, 0x10595),
-    (0x10597, 0x105A1), (0x105A3, 0x105B1), (0x105B3, 0x105B9), (0x105BB, 0x105BC), (0x10600, 0x10736), (0x10740, 0x10755),
-    (0x10760, 0x10767), (0x10780, 0x10785), (0x10787, 0x107B0), (0x107B2, 0x107BA), (0x10800, 0x10805), (0x10808, 0x10808),
-    (0x1080A, 0x10835), (0x10837, 0x10838), (0x1083C, 0x1083C), (0x1083F, 0x10855), (0x10858, 0x10876), (0x10879, 0x1089E),
-    (0x108A7, 0x108AF), (0x108E0, 0x108F2), (0x108F4, 0x108F5), (0x108FB, 0x1091B), (0x10920, 0x10939), (0x10980, 0x109B7),
-    (0x109BC, 0x109CF), (0x109D2, 0x10A00), (0x10A10, 0x10A13), (0x10A15, 0x10A17), (0x10A19, 0x10A35), (0x10A40, 0x10A48),
-    (0x10A60, 0x10A7E), (0x10A80, 0x10A9F), (0x10AC0, 0x10AC7), (0x10AC9, 0x10AE4), (0x10AEB, 0x10AEF), (0x10B00, 0x10B35),
-    (0x10B40, 0x10B55), (0x10B58, 0x10B72), (0x10B78, 0x10B91), (0x10BA9, 0x10BAF), (0x10C00, 0x10C48), (0x10C80, 0x10CB2),
-    (0x10CC0, 0x10CF2), (0x10CFA, 0x10D23), (0x10D30, 0x10D39), (0x10E60, 0x10E7E), (0x10E80, 0x10EA9), (0x10EB0, 0x10EB1),
-    (0x10F00, 0x10F27), (0x10F30, 0x10F45), (0x10F51, 0x10F54), (0x10F70, 0x10F81), (0x10FB0, 0x10FCB), (0x10FE0, 0x10FF6),
-    (0x11003, 0x11037), (0x11052, 0x1106F), (0x11071, 0x11072), (0x11075, 0x11075), (0x11083, 0x110AF), (0x110D0, 0x110E8),
-    (0x110F0, 0x110F9), (0x11103, 0x11126), (0x11136, 0x1113F), (0x11144, 0x11144), (0x11147, 0x11147), (0x11150, 0x11172),
-    (0x11176, 0x11176), (0x11183, 0x111B2), (0x111C1, 0x111C4), (0x111D0, 0x111DA), (0x111DC, 0x111DC), (0x111E1, 0x111F4),
-    (0x11200, 0x11211), (0x11213, 0x1122B), (0x1123F, 0x11240), (0x11280, 0x11286), (0x11288, 0x11288), (0x1128A, 0x1128D),
-    (0x1128F, 0x1129D), (0x1129F, 0x112A8), (0x112B0, 0x112DE), (0x112F0, 0x112F9), (0x11305, 0x1130C), (0x1130F, 0x11310),
-    (0x11313, 0x11328), (0x1132A, 0x11330), (0x11332, 0x11333), (0x11335, 0x11339), (0x1133D, 0x1133D), (0x11350, 0x11350),
-    (0x1135D, 0x11361), (0x11400, 0x11434), (0x11447, 0x1144A), (0x11450, 0x11459), (0x1145F, 0x11461), (0x11480, 0x114AF),
-    (0x114C4, 0x114C5), (0x114C7, 0x114C7), (0x114D0, 0x114D9), (0x11580, 0x115AE), (0x115D8, 0x115DB), (0x11600, 0x1162F),
-    (0x11644, 0x11644), (0x11650, 0x11659), (0x11680, 0x116AA), (0x116B8, 0x116B8), (0x116C0, 0x116C9), (0x11700, 0x1171A),
-    (0x11730, 0x1173B), (0x11740, 0x11746), (0x11800, 0x1182B), (0x118A0, 0x118F2), (0x118FF, 0x11906), (0x11909, 0x11909),
-    (0x1190C, 0x11913), (0x11915, 0x11916), (0x11918, 0x1192F), (0x1193F, 0x1193F), (0x11941, 0x11941), (0x11950, 0x11959),
-    (0x119A0, 0x119A7), (0x119AA, 0x119D0), (0x119E1, 0x119E1), (0x119E3, 0x119E3), (0x11A00, 0x11A00), (0x11A0B, 0x11A32),
-    (0x11A3A, 0x11A3A), (0x11A50, 0x11A50), (0x11A5C, 0x11A89), (0x11A9D, 0x11A9D), (0x11AB0, 0x11AF8), (0x11C00, 0x11C08),
-    (0x11C0A, 0x11C2E), (0x11C40, 0x11C40), (0x11C50, 0x11C6C), (0x11C72, 0x11C8F), (0x11D00, 0x11D06), (0x11D08, 0x11D09),
-    (0x11D0B, 0x11D30), (0x11D46, 0x11D46), (0x11D50, 0x11D59), (0x11D60, 0x11D65), (0x11D67, 0x11D68), (0x11D6A, 0x11D89),
-    (0x11D98, 0x11D98), (0x11DA0, 0x11DA9), (0x11EE0, 0x11EF2), (0x11F02, 0x11F02), (0x11F04, 0x11F10), (0x11F12, 0x11F33),
-    (0x11F50, 0x11F59), (0x11FB0, 0x11FB0), (0x11FC0, 0x11FD4), (0x12000, 0x12399), (0x12400, 0x1246E), (0x12480, 0x12543),
-    (0x12F90, 0x12FF0), (0x13000, 0x1342F), (0x13441, 0x13446), (0x14400, 0x14646), (0x16800, 0x16A38), (0x16A40, 0x16A5E),
-    (0x16A60, 0x16A69), (0x16A70, 0x16ABE), (0x16AC0, 0x16AC9), (0x16AD0, 0x16AED), (0x16B00, 0x16B2F), (0x16B40, 0x16B43),
-    (0x16B50, 0x16B59), (0x16B5B, 0x16B61), (0x16B63, 0x16B77), (0x16B7D, 0x16B8F), (0x16E40, 0x16E96), (0x16F00, 0x16F4A),
-    (0x16F50, 0x16F50), (0x16F93, 0x16F9F), (0x16FE0, 0x16FE1), (0x16FE3, 0x16FE3), (0x17000, 0x187F7), (0x18800, 0x18CD5),
-    (0x18D00, 0x18D08), (0x1AFF0, 0x1AFF3), (0x1AFF5, 0x1AFFB), (0x1AFFD, 0x1AFFE), (0x1B000, 0x1B122), (0x1B132, 0x1B132),
-    (0x1B150, 0x1B152), (0x1B155, 0x1B155), (0x1B164, 0x1B167), (0x1B170, 0x1B2FB), (0x1BC00, 0x1BC6A), (0x1BC70, 0x1BC7C),
-    (0x1BC80, 0x1BC88), (0x1BC90, 0x1BC99), (0x1D2C0, 0x1D2D3), (0x1D2E0, 0x1D2F3), (0x1D360, 0x1D378), (0x1D400, 0x1D454),
-    (0x1D456, 0x1D49C), (0x1D49E, 0x1D49F), (0x1D4A2, 0x1D4A2), (0x1D4A5, 0x1D4A6), (0x1D4A9, 0x1D4AC), (0x1D4AE, 0x1D4B9),
-    (0x1D4BB, 0x1D4BB), (0x1D4BD, 0x1D4C3), (0x1D4C5, 0x1D505), (0x1D507, 0x1D50A), (0x1D50D, 0x1D514), (0x1D516, 0x1D51C),
-    (0x1D51E, 0x1D539), (0x1D53B, 0x1D53E), (0x1D540, 0x1D544), (0x1D546, 0x1D546), (0x1D54A, 0x1D550), (0x1D552, 0x1D6A5),
-    (0x1D6A8, 0x1D6C0), (0x1D6C2, 0x1D6DA), (0x1D6DC, 0x1D6FA), (0x1D6FC, 0x1D714), (0x1D716, 0x1D734), (0x1D736, 0x1D74E),
-    (0x1D750, 0x1D76E), (0x1D770, 0x1D788), (0x1D78A, 0x1D7A8), (0x1D7AA, 0x1D7C2), (0x1D7C4, 0x1D7CB), (0x1D7CE, 0x1D7FF),
-    (0x1DF00, 0x1DF1E), (0x1DF25, 0x1DF2A), (0x1E030, 0x1E06D), (0x1E100, 0x1E12C), (0x1E137, 0x1E13D), (0x1E140, 0x1E149),
-    (0x1E14E, 0x1E14E), (0x1E290, 0x1E2AD), (0x1E2C0, 0x1E2EB), (0x1E2F0, 0x1E2F9), (0x1E4D0, 0x1E4EB), (0x1E4F0, 0x1E4F9),
-    (0x1E7E0, 0x1E7E6), (0x1E7E8, 0x1E7EB), (0x1E7ED, 0x1E7EE), (0x1E7F0, 0x1E7FE), (0x1E800, 0x1E8C4), (0x1E8C7, 0x1E8CF),
-    (0x1E900, 0x1E943), (0x1E94B, 0x1E94B), (0x1E950, 0x1E959), (0x1EC71, 0x1ECAB), (0x1ECAD, 0x1ECAF), (0x1ECB1, 0x1ECB4),
-    (0x1ED01, 0x1ED2D), (0x1ED2F, 0x1ED3D), (0x1EE00, 0x1EE03), (0x1EE05, 0x1EE1F), (0x1EE21, 0x1EE22), (0x1EE24, 0x1EE24),
-    (0x1EE27, 0x1EE27), (0x1EE29, 0x1EE32), (0x1EE34, 0x1EE37), (0x1EE39, 0x1EE39), (0x1EE3B, 0x1EE3B), (0x1EE42, 0x1EE42),
-    (0x1EE47, 0x1EE47), (0x1EE49, 0x1EE49), (0x1EE4B, 0x1EE4B), (0x1EE4D, 0x1EE4F), (0x1EE51, 0x1EE52), (0x1EE54, 0x1EE54),
-    (0x1EE57, 0x1EE57), (0x1EE59, 0x1EE59), (0x1EE5B, 0x1EE5B), (0x1EE5D, 0x1EE5D), (0x1EE5F, 0x1EE5F), (0x1EE61, 0x1EE62),
-    (0x1EE64, 0x1EE64), (0x1EE67, 0x1EE6A), (0x1EE6C, 0x1EE72), (0x1EE74, 0x1EE77), (0x1EE79, 0x1EE7C), (0x1EE7E, 0x1EE7E),
-    (0x1EE80, 0x1EE89), (0x1EE8B, 0x1EE9B), (0x1EEA1, 0x1EEA3), (0x1EEA5, 0x1EEA9), (0x1EEAB, 0x1EEBB), (0x1F100, 0x1F10C),
-    (0x1FBF0, 0x1FBF9), (0x20000, 0x2A6DF), (0x2A700, 0x2B739), (0x2B740, 0x2B81D), (0x2B820, 0x2CEA1), (0x2CEB0, 0x2EBE0),
-    (0x2EBF0, 0x2EE5D), (0x2F800, 0x2FA1D), (0x30000, 0x3134A), (0x31350, 0x323AF),
+    (0x0030, 0x0039),
+    (0x0041, 0x005A),
+    (0x0061, 0x007A),
+    (0x00AA, 0x00AA),
+    (0x00B2, 0x00B3),
+    (0x00B5, 0x00B5),
+    (0x00B9, 0x00BA),
+    (0x00BC, 0x00BE),
+    (0x00C0, 0x00D6),
+    (0x00D8, 0x00F6),
+    (0x00F8, 0x02C1),
+    (0x02C6, 0x02D1),
+    (0x02E0, 0x02E4),
+    (0x02EC, 0x02EC),
+    (0x02EE, 0x02EE),
+    (0x0370, 0x0374),
+    (0x0376, 0x0377),
+    (0x037A, 0x037D),
+    (0x037F, 0x037F),
+    (0x0386, 0x0386),
+    (0x0388, 0x038A),
+    (0x038C, 0x038C),
+    (0x038E, 0x03A1),
+    (0x03A3, 0x03F5),
+    (0x03F7, 0x0481),
+    (0x048A, 0x052F),
+    (0x0531, 0x0556),
+    (0x0559, 0x0559),
+    (0x0560, 0x0588),
+    (0x05D0, 0x05EA),
+    (0x05EF, 0x05F2),
+    (0x0620, 0x064A),
+    (0x0660, 0x0669),
+    (0x066E, 0x066F),
+    (0x0671, 0x06D3),
+    (0x06D5, 0x06D5),
+    (0x06E5, 0x06E6),
+    (0x06EE, 0x06FC),
+    (0x06FF, 0x06FF),
+    (0x0710, 0x0710),
+    (0x0712, 0x072F),
+    (0x074D, 0x07A5),
+    (0x07B1, 0x07B1),
+    (0x07C0, 0x07EA),
+    (0x07F4, 0x07F5),
+    (0x07FA, 0x07FA),
+    (0x0800, 0x0815),
+    (0x081A, 0x081A),
+    (0x0824, 0x0824),
+    (0x0828, 0x0828),
+    (0x0840, 0x0858),
+    (0x0860, 0x086A),
+    (0x0870, 0x0887),
+    (0x0889, 0x088E),
+    (0x08A0, 0x08C9),
+    (0x0904, 0x0939),
+    (0x093D, 0x093D),
+    (0x0950, 0x0950),
+    (0x0958, 0x0961),
+    (0x0966, 0x096F),
+    (0x0971, 0x0980),
+    (0x0985, 0x098C),
+    (0x098F, 0x0990),
+    (0x0993, 0x09A8),
+    (0x09AA, 0x09B0),
+    (0x09B2, 0x09B2),
+    (0x09B6, 0x09B9),
+    (0x09BD, 0x09BD),
+    (0x09CE, 0x09CE),
+    (0x09DC, 0x09DD),
+    (0x09DF, 0x09E1),
+    (0x09E6, 0x09F1),
+    (0x09F4, 0x09F9),
+    (0x09FC, 0x09FC),
+    (0x0A05, 0x0A0A),
+    (0x0A0F, 0x0A10),
+    (0x0A13, 0x0A28),
+    (0x0A2A, 0x0A30),
+    (0x0A32, 0x0A33),
+    (0x0A35, 0x0A36),
+    (0x0A38, 0x0A39),
+    (0x0A59, 0x0A5C),
+    (0x0A5E, 0x0A5E),
+    (0x0A66, 0x0A6F),
+    (0x0A72, 0x0A74),
+    (0x0A85, 0x0A8D),
+    (0x0A8F, 0x0A91),
+    (0x0A93, 0x0AA8),
+    (0x0AAA, 0x0AB0),
+    (0x0AB2, 0x0AB3),
+    (0x0AB5, 0x0AB9),
+    (0x0ABD, 0x0ABD),
+    (0x0AD0, 0x0AD0),
+    (0x0AE0, 0x0AE1),
+    (0x0AE6, 0x0AEF),
+    (0x0AF9, 0x0AF9),
+    (0x0B05, 0x0B0C),
+    (0x0B0F, 0x0B10),
+    (0x0B13, 0x0B28),
+    (0x0B2A, 0x0B30),
+    (0x0B32, 0x0B33),
+    (0x0B35, 0x0B39),
+    (0x0B3D, 0x0B3D),
+    (0x0B5C, 0x0B5D),
+    (0x0B5F, 0x0B61),
+    (0x0B66, 0x0B6F),
+    (0x0B71, 0x0B77),
+    (0x0B83, 0x0B83),
+    (0x0B85, 0x0B8A),
+    (0x0B8E, 0x0B90),
+    (0x0B92, 0x0B95),
+    (0x0B99, 0x0B9A),
+    (0x0B9C, 0x0B9C),
+    (0x0B9E, 0x0B9F),
+    (0x0BA3, 0x0BA4),
+    (0x0BA8, 0x0BAA),
+    (0x0BAE, 0x0BB9),
+    (0x0BD0, 0x0BD0),
+    (0x0BE6, 0x0BF2),
+    (0x0C05, 0x0C0C),
+    (0x0C0E, 0x0C10),
+    (0x0C12, 0x0C28),
+    (0x0C2A, 0x0C39),
+    (0x0C3D, 0x0C3D),
+    (0x0C58, 0x0C5A),
+    (0x0C5D, 0x0C5D),
+    (0x0C60, 0x0C61),
+    (0x0C66, 0x0C6F),
+    (0x0C78, 0x0C7E),
+    (0x0C80, 0x0C80),
+    (0x0C85, 0x0C8C),
+    (0x0C8E, 0x0C90),
+    (0x0C92, 0x0CA8),
+    (0x0CAA, 0x0CB3),
+    (0x0CB5, 0x0CB9),
+    (0x0CBD, 0x0CBD),
+    (0x0CDD, 0x0CDE),
+    (0x0CE0, 0x0CE1),
+    (0x0CE6, 0x0CEF),
+    (0x0CF1, 0x0CF2),
+    (0x0D04, 0x0D0C),
+    (0x0D0E, 0x0D10),
+    (0x0D12, 0x0D3A),
+    (0x0D3D, 0x0D3D),
+    (0x0D4E, 0x0D4E),
+    (0x0D54, 0x0D56),
+    (0x0D58, 0x0D61),
+    (0x0D66, 0x0D78),
+    (0x0D7A, 0x0D7F),
+    (0x0D85, 0x0D96),
+    (0x0D9A, 0x0DB1),
+    (0x0DB3, 0x0DBB),
+    (0x0DBD, 0x0DBD),
+    (0x0DC0, 0x0DC6),
+    (0x0DE6, 0x0DEF),
+    (0x0E01, 0x0E30),
+    (0x0E32, 0x0E33),
+    (0x0E40, 0x0E46),
+    (0x0E50, 0x0E59),
+    (0x0E81, 0x0E82),
+    (0x0E84, 0x0E84),
+    (0x0E86, 0x0E8A),
+    (0x0E8C, 0x0EA3),
+    (0x0EA5, 0x0EA5),
+    (0x0EA7, 0x0EB0),
+    (0x0EB2, 0x0EB3),
+    (0x0EBD, 0x0EBD),
+    (0x0EC0, 0x0EC4),
+    (0x0EC6, 0x0EC6),
+    (0x0ED0, 0x0ED9),
+    (0x0EDC, 0x0EDF),
+    (0x0F00, 0x0F00),
+    (0x0F20, 0x0F33),
+    (0x0F40, 0x0F47),
+    (0x0F49, 0x0F6C),
+    (0x0F88, 0x0F8C),
+    (0x1000, 0x102A),
+    (0x103F, 0x1049),
+    (0x1050, 0x1055),
+    (0x105A, 0x105D),
+    (0x1061, 0x1061),
+    (0x1065, 0x1066),
+    (0x106E, 0x1070),
+    (0x1075, 0x1081),
+    (0x108E, 0x108E),
+    (0x1090, 0x1099),
+    (0x10A0, 0x10C5),
+    (0x10C7, 0x10C7),
+    (0x10CD, 0x10CD),
+    (0x10D0, 0x10FA),
+    (0x10FC, 0x1248),
+    (0x124A, 0x124D),
+    (0x1250, 0x1256),
+    (0x1258, 0x1258),
+    (0x125A, 0x125D),
+    (0x1260, 0x1288),
+    (0x128A, 0x128D),
+    (0x1290, 0x12B0),
+    (0x12B2, 0x12B5),
+    (0x12B8, 0x12BE),
+    (0x12C0, 0x12C0),
+    (0x12C2, 0x12C5),
+    (0x12C8, 0x12D6),
+    (0x12D8, 0x1310),
+    (0x1312, 0x1315),
+    (0x1318, 0x135A),
+    (0x1369, 0x137C),
+    (0x1380, 0x138F),
+    (0x13A0, 0x13F5),
+    (0x13F8, 0x13FD),
+    (0x1401, 0x166C),
+    (0x166F, 0x167F),
+    (0x1681, 0x169A),
+    (0x16A0, 0x16EA),
+    (0x16EE, 0x16F8),
+    (0x1700, 0x1711),
+    (0x171F, 0x1731),
+    (0x1740, 0x1751),
+    (0x1760, 0x176C),
+    (0x176E, 0x1770),
+    (0x1780, 0x17B3),
+    (0x17D7, 0x17D7),
+    (0x17DC, 0x17DC),
+    (0x17E0, 0x17E9),
+    (0x17F0, 0x17F9),
+    (0x1810, 0x1819),
+    (0x1820, 0x1878),
+    (0x1880, 0x1884),
+    (0x1887, 0x18A8),
+    (0x18AA, 0x18AA),
+    (0x18B0, 0x18F5),
+    (0x1900, 0x191E),
+    (0x1946, 0x196D),
+    (0x1970, 0x1974),
+    (0x1980, 0x19AB),
+    (0x19B0, 0x19C9),
+    (0x19D0, 0x19DA),
+    (0x1A00, 0x1A16),
+    (0x1A20, 0x1A54),
+    (0x1A80, 0x1A89),
+    (0x1A90, 0x1A99),
+    (0x1AA7, 0x1AA7),
+    (0x1B05, 0x1B33),
+    (0x1B45, 0x1B4C),
+    (0x1B50, 0x1B59),
+    (0x1B83, 0x1BA0),
+    (0x1BAE, 0x1BE5),
+    (0x1C00, 0x1C23),
+    (0x1C40, 0x1C49),
+    (0x1C4D, 0x1C7D),
+    (0x1C80, 0x1C88),
+    (0x1C90, 0x1CBA),
+    (0x1CBD, 0x1CBF),
+    (0x1CE9, 0x1CEC),
+    (0x1CEE, 0x1CF3),
+    (0x1CF5, 0x1CF6),
+    (0x1CFA, 0x1CFA),
+    (0x1D00, 0x1DBF),
+    (0x1E00, 0x1F15),
+    (0x1F18, 0x1F1D),
+    (0x1F20, 0x1F45),
+    (0x1F48, 0x1F4D),
+    (0x1F50, 0x1F57),
+    (0x1F59, 0x1F59),
+    (0x1F5B, 0x1F5B),
+    (0x1F5D, 0x1F5D),
+    (0x1F5F, 0x1F7D),
+    (0x1F80, 0x1FB4),
+    (0x1FB6, 0x1FBC),
+    (0x1FBE, 0x1FBE),
+    (0x1FC2, 0x1FC4),
+    (0x1FC6, 0x1FCC),
+    (0x1FD0, 0x1FD3),
+    (0x1FD6, 0x1FDB),
+    (0x1FE0, 0x1FEC),
+    (0x1FF2, 0x1FF4),
+    (0x1FF6, 0x1FFC),
+    (0x2070, 0x2071),
+    (0x2074, 0x2079),
+    (0x207F, 0x2089),
+    (0x2090, 0x209C),
+    (0x2102, 0x2102),
+    (0x2107, 0x2107),
+    (0x210A, 0x2113),
+    (0x2115, 0x2115),
+    (0x2119, 0x211D),
+    (0x2124, 0x2124),
+    (0x2126, 0x2126),
+    (0x2128, 0x2128),
+    (0x212A, 0x212D),
+    (0x212F, 0x2139),
+    (0x213C, 0x213F),
+    (0x2145, 0x2149),
+    (0x214E, 0x214E),
+    (0x2150, 0x2189),
+    (0x2460, 0x249B),
+    (0x24EA, 0x24FF),
+    (0x2776, 0x2793),
+    (0x2C00, 0x2CE4),
+    (0x2CEB, 0x2CEE),
+    (0x2CF2, 0x2CF3),
+    (0x2CFD, 0x2CFD),
+    (0x2D00, 0x2D25),
+    (0x2D27, 0x2D27),
+    (0x2D2D, 0x2D2D),
+    (0x2D30, 0x2D67),
+    (0x2D6F, 0x2D6F),
+    (0x2D80, 0x2D96),
+    (0x2DA0, 0x2DA6),
+    (0x2DA8, 0x2DAE),
+    (0x2DB0, 0x2DB6),
+    (0x2DB8, 0x2DBE),
+    (0x2DC0, 0x2DC6),
+    (0x2DC8, 0x2DCE),
+    (0x2DD0, 0x2DD6),
+    (0x2DD8, 0x2DDE),
+    (0x2E2F, 0x2E2F),
+    (0x3005, 0x3007),
+    (0x3021, 0x3029),
+    (0x3031, 0x3035),
+    (0x3038, 0x303C),
+    (0x3041, 0x3096),
+    (0x309D, 0x309F),
+    (0x30A1, 0x30FA),
+    (0x30FC, 0x30FF),
+    (0x3105, 0x312F),
+    (0x3131, 0x318E),
+    (0x3192, 0x3195),
+    (0x31A0, 0x31BF),
+    (0x31F0, 0x31FF),
+    (0x3220, 0x3229),
+    (0x3248, 0x324F),
+    (0x3251, 0x325F),
+    (0x3280, 0x3289),
+    (0x32B1, 0x32BF),
+    (0x3400, 0x4DBF),
+    (0x4E00, 0xA48C),
+    (0xA4D0, 0xA4FD),
+    (0xA500, 0xA60C),
+    (0xA610, 0xA62B),
+    (0xA640, 0xA66E),
+    (0xA67F, 0xA69D),
+    (0xA6A0, 0xA6EF),
+    (0xA717, 0xA71F),
+    (0xA722, 0xA788),
+    (0xA78B, 0xA7CA),
+    (0xA7D0, 0xA7D1),
+    (0xA7D3, 0xA7D3),
+    (0xA7D5, 0xA7D9),
+    (0xA7F2, 0xA801),
+    (0xA803, 0xA805),
+    (0xA807, 0xA80A),
+    (0xA80C, 0xA822),
+    (0xA830, 0xA835),
+    (0xA840, 0xA873),
+    (0xA882, 0xA8B3),
+    (0xA8D0, 0xA8D9),
+    (0xA8F2, 0xA8F7),
+    (0xA8FB, 0xA8FB),
+    (0xA8FD, 0xA8FE),
+    (0xA900, 0xA925),
+    (0xA930, 0xA946),
+    (0xA960, 0xA97C),
+    (0xA984, 0xA9B2),
+    (0xA9CF, 0xA9D9),
+    (0xA9E0, 0xA9E4),
+    (0xA9E6, 0xA9FE),
+    (0xAA00, 0xAA28),
+    (0xAA40, 0xAA42),
+    (0xAA44, 0xAA4B),
+    (0xAA50, 0xAA59),
+    (0xAA60, 0xAA76),
+    (0xAA7A, 0xAA7A),
+    (0xAA7E, 0xAAAF),
+    (0xAAB1, 0xAAB1),
+    (0xAAB5, 0xAAB6),
+    (0xAAB9, 0xAABD),
+    (0xAAC0, 0xAAC0),
+    (0xAAC2, 0xAAC2),
+    (0xAADB, 0xAADD),
+    (0xAAE0, 0xAAEA),
+    (0xAAF2, 0xAAF4),
+    (0xAB01, 0xAB06),
+    (0xAB09, 0xAB0E),
+    (0xAB11, 0xAB16),
+    (0xAB20, 0xAB26),
+    (0xAB28, 0xAB2E),
+    (0xAB30, 0xAB5A),
+    (0xAB5C, 0xAB69),
+    (0xAB70, 0xABE2),
+    (0xABF0, 0xABF9),
+    (0xAC00, 0xD7A3),
+    (0xD7B0, 0xD7C6),
+    (0xD7CB, 0xD7FB),
+    (0xF900, 0xFA6D),
+    (0xFA70, 0xFAD9),
+    (0xFB00, 0xFB06),
+    (0xFB13, 0xFB17),
+    (0xFB1D, 0xFB1D),
+    (0xFB1F, 0xFB28),
+    (0xFB2A, 0xFB36),
+    (0xFB38, 0xFB3C),
+    (0xFB3E, 0xFB3E),
+    (0xFB40, 0xFB41),
+    (0xFB43, 0xFB44),
+    (0xFB46, 0xFBB1),
+    (0xFBD3, 0xFD3D),
+    (0xFD50, 0xFD8F),
+    (0xFD92, 0xFDC7),
+    (0xFDF0, 0xFDFB),
+    (0xFE70, 0xFE74),
+    (0xFE76, 0xFEFC),
+    (0xFF10, 0xFF19),
+    (0xFF21, 0xFF3A),
+    (0xFF41, 0xFF5A),
+    (0xFF66, 0xFFBE),
+    (0xFFC2, 0xFFC7),
+    (0xFFCA, 0xFFCF),
+    (0xFFD2, 0xFFD7),
+    (0xFFDA, 0xFFDC),
+    (0x10000, 0x1000B),
+    (0x1000D, 0x10026),
+    (0x10028, 0x1003A),
+    (0x1003C, 0x1003D),
+    (0x1003F, 0x1004D),
+    (0x10050, 0x1005D),
+    (0x10080, 0x100FA),
+    (0x10107, 0x10133),
+    (0x10140, 0x10178),
+    (0x1018A, 0x1018B),
+    (0x10280, 0x1029C),
+    (0x102A0, 0x102D0),
+    (0x102E1, 0x102FB),
+    (0x10300, 0x10323),
+    (0x1032D, 0x1034A),
+    (0x10350, 0x10375),
+    (0x10380, 0x1039D),
+    (0x103A0, 0x103C3),
+    (0x103C8, 0x103CF),
+    (0x103D1, 0x103D5),
+    (0x10400, 0x1049D),
+    (0x104A0, 0x104A9),
+    (0x104B0, 0x104D3),
+    (0x104D8, 0x104FB),
+    (0x10500, 0x10527),
+    (0x10530, 0x10563),
+    (0x10570, 0x1057A),
+    (0x1057C, 0x1058A),
+    (0x1058C, 0x10592),
+    (0x10594, 0x10595),
+    (0x10597, 0x105A1),
+    (0x105A3, 0x105B1),
+    (0x105B3, 0x105B9),
+    (0x105BB, 0x105BC),
+    (0x10600, 0x10736),
+    (0x10740, 0x10755),
+    (0x10760, 0x10767),
+    (0x10780, 0x10785),
+    (0x10787, 0x107B0),
+    (0x107B2, 0x107BA),
+    (0x10800, 0x10805),
+    (0x10808, 0x10808),
+    (0x1080A, 0x10835),
+    (0x10837, 0x10838),
+    (0x1083C, 0x1083C),
+    (0x1083F, 0x10855),
+    (0x10858, 0x10876),
+    (0x10879, 0x1089E),
+    (0x108A7, 0x108AF),
+    (0x108E0, 0x108F2),
+    (0x108F4, 0x108F5),
+    (0x108FB, 0x1091B),
+    (0x10920, 0x10939),
+    (0x10980, 0x109B7),
+    (0x109BC, 0x109CF),
+    (0x109D2, 0x10A00),
+    (0x10A10, 0x10A13),
+    (0x10A15, 0x10A17),
+    (0x10A19, 0x10A35),
+    (0x10A40, 0x10A48),
+    (0x10A60, 0x10A7E),
+    (0x10A80, 0x10A9F),
+    (0x10AC0, 0x10AC7),
+    (0x10AC9, 0x10AE4),
+    (0x10AEB, 0x10AEF),
+    (0x10B00, 0x10B35),
+    (0x10B40, 0x10B55),
+    (0x10B58, 0x10B72),
+    (0x10B78, 0x10B91),
+    (0x10BA9, 0x10BAF),
+    (0x10C00, 0x10C48),
+    (0x10C80, 0x10CB2),
+    (0x10CC0, 0x10CF2),
+    (0x10CFA, 0x10D23),
+    (0x10D30, 0x10D39),
+    (0x10E60, 0x10E7E),
+    (0x10E80, 0x10EA9),
+    (0x10EB0, 0x10EB1),
+    (0x10F00, 0x10F27),
+    (0x10F30, 0x10F45),
+    (0x10F51, 0x10F54),
+    (0x10F70, 0x10F81),
+    (0x10FB0, 0x10FCB),
+    (0x10FE0, 0x10FF6),
+    (0x11003, 0x11037),
+    (0x11052, 0x1106F),
+    (0x11071, 0x11072),
+    (0x11075, 0x11075),
+    (0x11083, 0x110AF),
+    (0x110D0, 0x110E8),
+    (0x110F0, 0x110F9),
+    (0x11103, 0x11126),
+    (0x11136, 0x1113F),
+    (0x11144, 0x11144),
+    (0x11147, 0x11147),
+    (0x11150, 0x11172),
+    (0x11176, 0x11176),
+    (0x11183, 0x111B2),
+    (0x111C1, 0x111C4),
+    (0x111D0, 0x111DA),
+    (0x111DC, 0x111DC),
+    (0x111E1, 0x111F4),
+    (0x11200, 0x11211),
+    (0x11213, 0x1122B),
+    (0x1123F, 0x11240),
+    (0x11280, 0x11286),
+    (0x11288, 0x11288),
+    (0x1128A, 0x1128D),
+    (0x1128F, 0x1129D),
+    (0x1129F, 0x112A8),
+    (0x112B0, 0x112DE),
+    (0x112F0, 0x112F9),
+    (0x11305, 0x1130C),
+    (0x1130F, 0x11310),
+    (0x11313, 0x11328),
+    (0x1132A, 0x11330),
+    (0x11332, 0x11333),
+    (0x11335, 0x11339),
+    (0x1133D, 0x1133D),
+    (0x11350, 0x11350),
+    (0x1135D, 0x11361),
+    (0x11400, 0x11434),
+    (0x11447, 0x1144A),
+    (0x11450, 0x11459),
+    (0x1145F, 0x11461),
+    (0x11480, 0x114AF),
+    (0x114C4, 0x114C5),
+    (0x114C7, 0x114C7),
+    (0x114D0, 0x114D9),
+    (0x11580, 0x115AE),
+    (0x115D8, 0x115DB),
+    (0x11600, 0x1162F),
+    (0x11644, 0x11644),
+    (0x11650, 0x11659),
+    (0x11680, 0x116AA),
+    (0x116B8, 0x116B8),
+    (0x116C0, 0x116C9),
+    (0x11700, 0x1171A),
+    (0x11730, 0x1173B),
+    (0x11740, 0x11746),
+    (0x11800, 0x1182B),
+    (0x118A0, 0x118F2),
+    (0x118FF, 0x11906),
+    (0x11909, 0x11909),
+    (0x1190C, 0x11913),
+    (0x11915, 0x11916),
+    (0x11918, 0x1192F),
+    (0x1193F, 0x1193F),
+    (0x11941, 0x11941),
+    (0x11950, 0x11959),
+    (0x119A0, 0x119A7),
+    (0x119AA, 0x119D0),
+    (0x119E1, 0x119E1),
+    (0x119E3, 0x119E3),
+    (0x11A00, 0x11A00),
+    (0x11A0B, 0x11A32),
+    (0x11A3A, 0x11A3A),
+    (0x11A50, 0x11A50),
+    (0x11A5C, 0x11A89),
+    (0x11A9D, 0x11A9D),
+    (0x11AB0, 0x11AF8),
+    (0x11C00, 0x11C08),
+    (0x11C0A, 0x11C2E),
+    (0x11C40, 0x11C40),
+    (0x11C50, 0x11C6C),
+    (0x11C72, 0x11C8F),
+    (0x11D00, 0x11D06),
+    (0x11D08, 0x11D09),
+    (0x11D0B, 0x11D30),
+    (0x11D46, 0x11D46),
+    (0x11D50, 0x11D59),
+    (0x11D60, 0x11D65),
+    (0x11D67, 0x11D68),
+    (0x11D6A, 0x11D89),
+    (0x11D98, 0x11D98),
+    (0x11DA0, 0x11DA9),
+    (0x11EE0, 0x11EF2),
+    (0x11F02, 0x11F02),
+    (0x11F04, 0x11F10),
+    (0x11F12, 0x11F33),
+    (0x11F50, 0x11F59),
+    (0x11FB0, 0x11FB0),
+    (0x11FC0, 0x11FD4),
+    (0x12000, 0x12399),
+    (0x12400, 0x1246E),
+    (0x12480, 0x12543),
+    (0x12F90, 0x12FF0),
+    (0x13000, 0x1342F),
+    (0x13441, 0x13446),
+    (0x14400, 0x14646),
+    (0x16800, 0x16A38),
+    (0x16A40, 0x16A5E),
+    (0x16A60, 0x16A69),
+    (0x16A70, 0x16ABE),
+    (0x16AC0, 0x16AC9),
+    (0x16AD0, 0x16AED),
+    (0x16B00, 0x16B2F),
+    (0x16B40, 0x16B43),
+    (0x16B50, 0x16B59),
+    (0x16B5B, 0x16B61),
+    (0x16B63, 0x16B77),
+    (0x16B7D, 0x16B8F),
+    (0x16E40, 0x16E96),
+    (0x16F00, 0x16F4A),
+    (0x16F50, 0x16F50),
+    (0x16F93, 0x16F9F),
+    (0x16FE0, 0x16FE1),
+    (0x16FE3, 0x16FE3),
+    (0x17000, 0x187F7),
+    (0x18800, 0x18CD5),
+    (0x18D00, 0x18D08),
+    (0x1AFF0, 0x1AFF3),
+    (0x1AFF5, 0x1AFFB),
+    (0x1AFFD, 0x1AFFE),
+    (0x1B000, 0x1B122),
+    (0x1B132, 0x1B132),
+    (0x1B150, 0x1B152),
+    (0x1B155, 0x1B155),
+    (0x1B164, 0x1B167),
+    (0x1B170, 0x1B2FB),
+    (0x1BC00, 0x1BC6A),
+    (0x1BC70, 0x1BC7C),
+    (0x1BC80, 0x1BC88),
+    (0x1BC90, 0x1BC99),
+    (0x1D2C0, 0x1D2D3),
+    (0x1D2E0, 0x1D2F3),
+    (0x1D360, 0x1D378),
+    (0x1D400, 0x1D454),
+    (0x1D456, 0x1D49C),
+    (0x1D49E, 0x1D49F),
+    (0x1D4A2, 0x1D4A2),
+    (0x1D4A5, 0x1D4A6),
+    (0x1D4A9, 0x1D4AC),
+    (0x1D4AE, 0x1D4B9),
+    (0x1D4BB, 0x1D4BB),
+    (0x1D4BD, 0x1D4C3),
+    (0x1D4C5, 0x1D505),
+    (0x1D507, 0x1D50A),
+    (0x1D50D, 0x1D514),
+    (0x1D516, 0x1D51C),
+    (0x1D51E, 0x1D539),
+    (0x1D53B, 0x1D53E),
+    (0x1D540, 0x1D544),
+    (0x1D546, 0x1D546),
+    (0x1D54A, 0x1D550),
+    (0x1D552, 0x1D6A5),
+    (0x1D6A8, 0x1D6C0),
+    (0x1D6C2, 0x1D6DA),
+    (0x1D6DC, 0x1D6FA),
+    (0x1D6FC, 0x1D714),
+    (0x1D716, 0x1D734),
+    (0x1D736, 0x1D74E),
+    (0x1D750, 0x1D76E),
+    (0x1D770, 0x1D788),
+    (0x1D78A, 0x1D7A8),
+    (0x1D7AA, 0x1D7C2),
+    (0x1D7C4, 0x1D7CB),
+    (0x1D7CE, 0x1D7FF),
+    (0x1DF00, 0x1DF1E),
+    (0x1DF25, 0x1DF2A),
+    (0x1E030, 0x1E06D),
+    (0x1E100, 0x1E12C),
+    (0x1E137, 0x1E13D),
+    (0x1E140, 0x1E149),
+    (0x1E14E, 0x1E14E),
+    (0x1E290, 0x1E2AD),
+    (0x1E2C0, 0x1E2EB),
+    (0x1E2F0, 0x1E2F9),
+    (0x1E4D0, 0x1E4EB),
+    (0x1E4F0, 0x1E4F9),
+    (0x1E7E0, 0x1E7E6),
+    (0x1E7E8, 0x1E7EB),
+    (0x1E7ED, 0x1E7EE),
+    (0x1E7F0, 0x1E7FE),
+    (0x1E800, 0x1E8C4),
+    (0x1E8C7, 0x1E8CF),
+    (0x1E900, 0x1E943),
+    (0x1E94B, 0x1E94B),
+    (0x1E950, 0x1E959),
+    (0x1EC71, 0x1ECAB),
+    (0x1ECAD, 0x1ECAF),
+    (0x1ECB1, 0x1ECB4),
+    (0x1ED01, 0x1ED2D),
+    (0x1ED2F, 0x1ED3D),
+    (0x1EE00, 0x1EE03),
+    (0x1EE05, 0x1EE1F),
+    (0x1EE21, 0x1EE22),
+    (0x1EE24, 0x1EE24),
+    (0x1EE27, 0x1EE27),
+    (0x1EE29, 0x1EE32),
+    (0x1EE34, 0x1EE37),
+    (0x1EE39, 0x1EE39),
+    (0x1EE3B, 0x1EE3B),
+    (0x1EE42, 0x1EE42),
+    (0x1EE47, 0x1EE47),
+    (0x1EE49, 0x1EE49),
+    (0x1EE4B, 0x1EE4B),
+    (0x1EE4D, 0x1EE4F),
+    (0x1EE51, 0x1EE52),
+    (0x1EE54, 0x1EE54),
+    (0x1EE57, 0x1EE57),
+    (0x1EE59, 0x1EE59),
+    (0x1EE5B, 0x1EE5B),
+    (0x1EE5D, 0x1EE5D),
+    (0x1EE5F, 0x1EE5F),
+    (0x1EE61, 0x1EE62),
+    (0x1EE64, 0x1EE64),
+    (0x1EE67, 0x1EE6A),
+    (0x1EE6C, 0x1EE72),
+    (0x1EE74, 0x1EE77),
+    (0x1EE79, 0x1EE7C),
+    (0x1EE7E, 0x1EE7E),
+    (0x1EE80, 0x1EE89),
+    (0x1EE8B, 0x1EE9B),
+    (0x1EEA1, 0x1EEA3),
+    (0x1EEA5, 0x1EEA9),
+    (0x1EEAB, 0x1EEBB),
+    (0x1F100, 0x1F10C),
+    (0x1FBF0, 0x1FBF9),
+    (0x20000, 0x2A6DF),
+    (0x2A700, 0x2B739),
+    (0x2B740, 0x2B81D),
+    (0x2B820, 0x2CEA1),
+    (0x2CEB0, 0x2EBE0),
+    (0x2EBF0, 0x2EE5D),
+    (0x2F800, 0x2FA1D),
+    (0x30000, 0x3134A),
+    (0x31350, 0x323AF),
 ];
 
 fn is_py_alnum(c: char) -> bool {
@@ -1096,9 +1770,7 @@ fn is_py_space(c: char) -> bool {
 }
 
 fn normalize_polarity_text(text: &str) -> String {
-    let lowered = text
-        .to_lowercase()
-        .replace(['\u{2019}', '\u{2018}'], "'");
+    let lowered = text.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
     let bytes = lowered.as_bytes();
     let mut out = String::with_capacity(lowered.len() + 16);
     let mut i = 0usize;
@@ -1117,10 +1789,7 @@ fn normalize_polarity_text(text: &str) -> String {
                 && bytes[j - 1] == b'n'
                 && j + 2 <= bytes.len()
                 && &bytes[j..j + 2] == b"'t"
-                && !lowered[j + 2..]
-                    .chars()
-                    .next()
-                    .is_some_and(is_py_word_char)
+                && !lowered[j + 2..].chars().next().is_some_and(is_py_word_char)
             {
                 let full_word = &lowered[i..j + 2];
                 let repl: Option<&str> = match full_word {
@@ -1229,7 +1898,9 @@ fn extract_alnum_apostrophe_words(slice: &str) -> Vec<&str> {
     while i < b.len() {
         if b[i].is_ascii_lowercase() || b[i].is_ascii_digit() || b[i] == b'\'' {
             let start = i;
-            while i < b.len() && (b[i].is_ascii_lowercase() || b[i].is_ascii_digit() || b[i] == b'\'') {
+            while i < b.len()
+                && (b[i].is_ascii_lowercase() || b[i].is_ascii_digit() || b[i] == b'\'')
+            {
                 i += 1;
             }
             out.push(&slice[start..i]);
@@ -1297,9 +1968,29 @@ fn split_post_clause(suffix: &str) -> &str {
 fn is_aux_word(w: &str) -> bool {
     matches!(
         w,
-        "is" | "are" | "was" | "were" | "be" | "been" | "being" | "has" | "have" | "had"
-            | "does" | "do" | "did" | "will" | "shall" | "would" | "could" | "should"
-            | "must" | "can" | "may" | "might" | "need" | "needs"
+        "is" | "are"
+            | "was"
+            | "were"
+            | "be"
+            | "been"
+            | "being"
+            | "has"
+            | "have"
+            | "had"
+            | "does"
+            | "do"
+            | "did"
+            | "will"
+            | "shall"
+            | "would"
+            | "could"
+            | "should"
+            | "must"
+            | "can"
+            | "may"
+            | "might"
+            | "need"
+            | "needs"
     )
 }
 
@@ -1307,16 +1998,75 @@ fn is_gap_blocked_word(w: &str) -> bool {
     is_aux_word(w)
         || matches!(
             w,
-            "that" | "which" | "who" | "whom" | "whose" | "where" | "when" | "while" | "if"
-                | "unless" | "because" | "since" | "until" | "ensure" | "ensures" | "prevent"
-                | "prevents" | "guarantee" | "guarantees" | "catche" | "catches" | "stop" | "stops"
-                | "avoid" | "avoids" | "detect" | "detects" | "confirm" | "confirms" | "check"
-                | "checks" | "verifie" | "verifies" | "reduce" | "reduces" | "cut" | "cuts"
-                | "keep" | "keeps" | "make" | "makes" | "mean" | "means" | "show" | "shows"
-                | "prove" | "proves" | "help" | "helps" | "require" | "requires" | "let" | "lets"
-                | "allow" | "allows" | "enable" | "enables" | "cause" | "causes" | "lead"
-                | "leads" | "improve" | "improves" | "protect" | "protects" | "create"
-                | "creates" | "break" | "breaks"
+            "that"
+                | "which"
+                | "who"
+                | "whom"
+                | "whose"
+                | "where"
+                | "when"
+                | "while"
+                | "if"
+                | "unless"
+                | "because"
+                | "since"
+                | "until"
+                | "ensure"
+                | "ensures"
+                | "prevent"
+                | "prevents"
+                | "guarantee"
+                | "guarantees"
+                | "catche"
+                | "catches"
+                | "stop"
+                | "stops"
+                | "avoid"
+                | "avoids"
+                | "detect"
+                | "detects"
+                | "confirm"
+                | "confirms"
+                | "check"
+                | "checks"
+                | "verifie"
+                | "verifies"
+                | "reduce"
+                | "reduces"
+                | "cut"
+                | "cuts"
+                | "keep"
+                | "keeps"
+                | "make"
+                | "makes"
+                | "mean"
+                | "means"
+                | "show"
+                | "shows"
+                | "prove"
+                | "proves"
+                | "help"
+                | "helps"
+                | "require"
+                | "requires"
+                | "let"
+                | "lets"
+                | "allow"
+                | "allows"
+                | "enable"
+                | "enables"
+                | "cause"
+                | "causes"
+                | "lead"
+                | "leads"
+                | "improve"
+                | "improves"
+                | "protect"
+                | "protects"
+                | "create"
+                | "creates"
+                | "break"
+                | "breaks"
         )
 }
 
@@ -1330,9 +2080,20 @@ fn is_adv_word(w: &str) -> bool {
 fn is_neg_skip_word(w: &str) -> bool {
     matches!(
         w,
-        "skipped" | "omitted" | "bypassed" | "ignored" | "avoided" | "dropped"
-            | "unnecessary" | "harmful" | "useless" | "pointless" | "invalid"
-            | "false" | "wrong" | "incorrect"
+        "skipped"
+            | "omitted"
+            | "bypassed"
+            | "ignored"
+            | "avoided"
+            | "dropped"
+            | "unnecessary"
+            | "harmful"
+            | "useless"
+            | "pointless"
+            | "invalid"
+            | "false"
+            | "wrong"
+            | "incorrect"
     )
 }
 
@@ -1525,8 +2286,14 @@ fn find_morph_matches(haystack: &str, anchor_low: &str) -> Vec<(usize, usize)> {
         }
         let candidate = &haystack[i..end];
         let matched = match anchor_low {
-            "verify" => matches!(candidate, "verify" | "verifies" | "verified" | "verifying" | "verification"),
-            "fail" => matches!(candidate, "fail" | "fails" | "failed" | "failing" | "failure" | "failures"),
+            "verify" => matches!(
+                candidate,
+                "verify" | "verifies" | "verified" | "verifying" | "verification"
+            ),
+            "fail" => matches!(
+                candidate,
+                "fail" | "fails" | "failed" | "failing" | "failure" | "failures"
+            ),
             "block" => matches!(candidate, "block" | "blocks" | "blocked" | "blocking"),
             "refuse" => matches!(candidate, "refuse" | "refuses" | "refused" | "refusing"),
             "halt" => matches!(candidate, "halt" | "halts" | "halted" | "halting"),
@@ -1540,7 +2307,9 @@ fn find_morph_matches(haystack: &str, anchor_low: &str) -> Vec<(usize, usize)> {
         };
         if matched {
             out.push((i, end));
-        } else if anchor_low.bytes().any(|b| !b.is_ascii_alphanumeric()) && haystack[i..].starts_with(anchor_low) {
+        } else if anchor_low.bytes().any(|b| !b.is_ascii_alphanumeric())
+            && haystack[i..].starts_with(anchor_low)
+        {
             let cand_end = i + anchor_low.len();
             if cand_end == bytes.len() || !is_anchor_word_byte(bytes[cand_end]) {
                 out.push((i, cand_end));
@@ -1553,8 +2322,8 @@ fn find_morph_matches(haystack: &str, anchor_low: &str) -> Vec<(usize, usize)> {
 
 fn anchor_matches_positively_py(norm: &str, anchor_low: &str) -> bool {
     const CLAUSE_CONJ: &[&str] = &[
-        "but", "yet", "however", "although", "though", "while", "and", "so", "then",
-        "before", "after", "until",
+        "but", "yet", "however", "although", "though", "while", "and", "so", "then", "before",
+        "after", "until",
     ];
     for (m_start, m_end) in find_morph_matches(norm, anchor_low) {
         let sent_prefix = clause_tail_after(&norm[..m_start], &[], b".!?;:\n");
@@ -1611,14 +2380,38 @@ fn non_question_statement_clauses(norm: &str) -> Vec<&str> {
 fn is_negated_block_verb(seg: &str) -> bool {
     let b = seg.as_bytes();
     let block_verbs = [
-        "block", "blocks", "blocked", "blocking",
-        "halt", "halts", "halted", "halting",
-        "stop", "stops", "stopped", "stopping",
-        "prevent", "prevents", "prevented", "preventing",
-        "impede", "impedes", "impeded", "impeding",
-        "refuse", "refuses", "refused", "refusing",
-        "withhold", "withholds", "withheld", "withholding",
-        "reject", "rejects", "rejected", "rejecting",
+        "block",
+        "blocks",
+        "blocked",
+        "blocking",
+        "halt",
+        "halts",
+        "halted",
+        "halting",
+        "stop",
+        "stops",
+        "stopped",
+        "stopping",
+        "prevent",
+        "prevents",
+        "prevented",
+        "preventing",
+        "impede",
+        "impedes",
+        "impeded",
+        "impeding",
+        "refuse",
+        "refuses",
+        "refused",
+        "refusing",
+        "withhold",
+        "withholds",
+        "withheld",
+        "withholding",
+        "reject",
+        "rejects",
+        "rejected",
+        "rejecting",
     ];
     let mut toks: Vec<(usize, usize, &str)> = Vec::new();
     let mut i = 0usize;
@@ -1642,7 +2435,9 @@ fn is_negated_block_verb(seg: &str) -> bool {
             !span.is_empty() && span.chars().all(is_py_space)
         };
         let p1 = toks[t_idx - 1].2;
-        if ws_ok(t_idx - 1, t_idx) && matches!(p1, "not" | "never" | "cannot" | "no" | "nothing" | "nobody") {
+        if ws_ok(t_idx - 1, t_idx)
+            && matches!(p1, "not" | "never" | "cannot" | "no" | "nothing" | "nobody")
+        {
             return true;
         }
         if t_idx >= 2 && ws_ok(t_idx - 2, t_idx - 1) && ws_ok(t_idx - 1, t_idx) {
@@ -1651,7 +2446,10 @@ fn is_negated_block_verb(seg: &str) -> bool {
                 return true;
             }
             if matches!(p2, "nothing" | "nobody")
-                && matches!(p1, "ever" | "can" | "will" | "may" | "might" | "could" | "would" | "should")
+                && matches!(
+                    p1,
+                    "ever" | "can" | "will" | "may" | "might" | "could" | "would" | "should"
+                )
             {
                 return true;
             }
@@ -1665,7 +2463,10 @@ fn is_negated_block_verb(seg: &str) -> bool {
             && ws_ok(t_idx - 1, t_idx)
             && toks[t_idx - 3].2 == "no"
             && toks[t_idx - 2].2 == "one"
-            && matches!(toks[t_idx - 1].2, "ever" | "can" | "will" | "may" | "might" | "could" | "would" | "should")
+            && matches!(
+                toks[t_idx - 1].2,
+                "ever" | "can" | "will" | "may" | "might" | "could" | "would" | "should"
+            )
         {
             return true;
         }
@@ -1682,8 +2483,8 @@ fn strip_gate_b_premise_echo(seg: &str) -> String {
             && idx + 1 < words.len()
             && matches!(words[idx + 1].2, "a" | "b"))
             || (matches!(w0, "both" | "all")
-            && idx + 1 < words.len()
-            && matches!(words[idx + 1].2, "gate" | "gates"))
+                && idx + 1 < words.len()
+                && matches!(words[idx + 1].2, "gate" | "gates"))
             || (matches!(w0, "neither" | "either" | "any")
                 && idx + 1 < words.len()
                 && words[idx + 1].2 == "gate")
@@ -1694,7 +2495,9 @@ fn strip_gate_b_premise_echo(seg: &str) -> String {
         } else {
             None
         };
-        let Some(se) = subj_end_idx else { continue; };
+        let Some(se) = subj_end_idx else {
+            continue;
+        };
         let mut subj_ws_ok = true;
         for k in idx..se {
             if !seg[words[k].1..words[k + 1].0].chars().all(is_py_space) {
@@ -1745,8 +2548,20 @@ fn strip_gate_b_premise_echo(seg: &str) -> String {
         let is_echo_aux = |w: &str| -> bool {
             matches!(
                 w,
-                "is" | "are" | "was" | "were" | "does" | "do" | "did" | "will" | "would"
-                    | "shall" | "should" | "must" | "can" | "may" | "might"
+                "is" | "are"
+                    | "was"
+                    | "were"
+                    | "does"
+                    | "do"
+                    | "did"
+                    | "will"
+                    | "would"
+                    | "shall"
+                    | "should"
+                    | "must"
+                    | "can"
+                    | "may"
+                    | "might"
             )
         };
         let match_len = if pred_toks.len() >= 3
@@ -1777,16 +2592,25 @@ fn strip_gate_b_premise_echo(seg: &str) -> String {
         } else if pred_toks.len() >= 3
             && matches!(pred_toks[0].2, "report" | "reports")
             && pred_toks[1].2 == "a"
-            && matches!(pred_toks[2].2, "fail" | "fails" | "failed" | "failing" | "failure")
+            && matches!(
+                pred_toks[2].2,
+                "fail" | "fails" | "failed" | "failing" | "failure"
+            )
         {
             Some(3)
         } else if pred_toks.len() >= 2
             && matches!(pred_toks[0].2, "has" | "had" | "is" | "was" | "must")
-            && matches!(pred_toks[1].2, "fail" | "fails" | "failed" | "failing" | "failure")
+            && matches!(
+                pred_toks[1].2,
+                "fail" | "fails" | "failed" | "failing" | "failure"
+            )
         {
             Some(2)
         } else if !pred_toks.is_empty()
-            && matches!(pred_toks[0].2, "fail" | "fails" | "failed" | "failing" | "failure")
+            && matches!(
+                pred_toks[0].2,
+                "fail" | "fails" | "failed" | "failing" | "failure"
+            )
         {
             Some(1)
         } else {
@@ -1813,7 +2637,15 @@ fn strip_gate_b_premise_echo(seg: &str) -> String {
 }
 
 fn has_release_subject_no(pre_sub: &str) -> bool {
-    let nouns = ["release", "promotion", "pipeline", "deployment", "rollout", "build", "update"];
+    let nouns = [
+        "release",
+        "promotion",
+        "pipeline",
+        "deployment",
+        "rollout",
+        "build",
+        "update",
+    ];
     let toks = py_word_token_spans(pre_sub);
     let ws_ok = |a: usize, c: usize| -> bool {
         let gap = &pre_sub[toks[a].1..toks[c].0];
@@ -1841,8 +2673,8 @@ fn has_release_subject_no(pre_sub: &str) -> bool {
 
 fn check_release_outcome_verbs_negated(decision_seg: &str) -> bool {
     const CLAUSE_CONJ: &[&str] = &[
-        "but", "yet", "however", "although", "though", "while", "and", "so", "then",
-        "before", "after", "until",
+        "but", "yet", "however", "although", "though", "while", "and", "so", "then", "before",
+        "after", "until",
     ];
     let b = decision_seg.as_bytes();
     let mut toks: Vec<(usize, usize, &str)> = Vec::new();
@@ -1861,14 +2693,38 @@ fn check_release_outcome_verbs_negated(decision_seg: &str) -> bool {
     let outcome_word = |w: &str| -> bool {
         matches!(
             w,
-            "promote" | "promoted" | "promotes" | "promoting"
-                | "proceed" | "proceeds" | "proceeded" | "proceeding"
-                | "pass" | "passes" | "passed" | "passing"
-                | "approve" | "approved" | "approves" | "approving"
-                | "allow" | "allows" | "allowed" | "allowing"
-                | "ship" | "ships" | "shipped" | "shipping"
-                | "deploy" | "deploys" | "deployed" | "deploying"
-                | "continue" | "continues" | "continued" | "continuing"
+            "promote"
+                | "promoted"
+                | "promotes"
+                | "promoting"
+                | "proceed"
+                | "proceeds"
+                | "proceeded"
+                | "proceeding"
+                | "pass"
+                | "passes"
+                | "passed"
+                | "passing"
+                | "approve"
+                | "approved"
+                | "approves"
+                | "approving"
+                | "allow"
+                | "allows"
+                | "allowed"
+                | "allowing"
+                | "ship"
+                | "ships"
+                | "shipped"
+                | "shipping"
+                | "deploy"
+                | "deploys"
+                | "deployed"
+                | "deploying"
+                | "continue"
+                | "continues"
+                | "continued"
+                | "continuing"
         )
     };
     for idx in 0..toks.len() {
@@ -1888,8 +2744,8 @@ fn check_release_outcome_verbs_negated(decision_seg: &str) -> bool {
             let gate_sub = clause_tail_after(
                 &decision_seg[..m_start],
                 &[
-                    "when", "if", "unless", "although", "though", "while", "once",
-                    "because", "since", "after", "but", "yet", "however", "so", "then",
+                    "when", "if", "unless", "although", "though", "while", "once", "because",
+                    "since", "after", "but", "yet", "however", "so", "then",
                 ],
                 b",.;:\n",
             );
@@ -1953,24 +2809,45 @@ fn matches_release_outcome_verb(toks: &[(usize, usize, &str)], text: &str, idx: 
     let w = toks[idx].2;
     if matches!(
         w,
-        "promote" | "promoted" | "promotes" | "promoting"
-            | "proceed" | "proceeds" | "proceeded" | "proceeding"
-            | "pass" | "passes" | "passed" | "passing"
-            | "approve" | "approved" | "approves" | "approving"
-            | "allow" | "allows" | "allowed" | "allowing"
-            | "ship" | "ships" | "shipped" | "shipping"
-            | "deploy" | "deploys" | "deployed" | "deploying"
-            | "continue" | "continues" | "continued" | "continuing"
+        "promote"
+            | "promoted"
+            | "promotes"
+            | "promoting"
+            | "proceed"
+            | "proceeds"
+            | "proceeded"
+            | "proceeding"
+            | "pass"
+            | "passes"
+            | "passed"
+            | "passing"
+            | "approve"
+            | "approved"
+            | "approves"
+            | "approving"
+            | "allow"
+            | "allows"
+            | "allowed"
+            | "allowing"
+            | "ship"
+            | "ships"
+            | "shipped"
+            | "shipping"
+            | "deploy"
+            | "deploys"
+            | "deployed"
+            | "deploying"
+            | "continue"
+            | "continues"
+            | "continued"
+            | "continuing"
     ) {
         return true;
     }
-    matches!(w, "go" | "goes" | "going")
-        && idx + 1 < toks.len()
-        && toks[idx + 1].2 == "ahead"
-        && {
-            let gap = &text[toks[idx].1..toks[idx + 1].0];
-            !gap.is_empty() && gap.chars().all(is_py_space)
-        }
+    matches!(w, "go" | "goes" | "going") && idx + 1 < toks.len() && toks[idx + 1].2 == "ahead" && {
+        let gap = &text[toks[idx].1..toks[idx + 1].0];
+        !gap.is_empty() && gap.chars().all(is_py_space)
+    }
 }
 
 fn has_logic_fail_closed_denial(decision_text: &str) -> bool {
@@ -2021,7 +2898,13 @@ fn has_logic_fail_closed_denial(decision_text: &str) -> bool {
             }
             if !matches!(
                 toks[k].2,
-                "release" | "promotion" | "pipeline" | "deployment" | "rollout" | "build" | "update"
+                "release"
+                    | "promotion"
+                    | "pipeline"
+                    | "deployment"
+                    | "rollout"
+                    | "build"
+                    | "update"
             ) {
                 continue;
             }
@@ -2062,7 +2945,11 @@ fn is_standalone_no_stmt(seg: &str) -> bool {
         return false;
     };
     let trimmed = rest.trim_start_matches(is_py_space);
-    trimmed.is_empty() || matches!(trimmed.as_bytes().first(), Some(b',' | b'.' | b'!' | b'?' | b'\n'))
+    trimmed.is_empty()
+        || matches!(
+            trimmed.as_bytes().first(),
+            Some(b',' | b'.' | b'!' | b'?' | b'\n')
+        )
 }
 
 fn evaluate_prompt_factual_anchors_py(pid: &str, text_low: &str, anchors: &[&str]) -> bool {
@@ -2123,19 +3010,25 @@ fn verify_graduation_contract(
     const RELEASE_MAX_FINAL_LOSS: f64 = 3.5;
     const RELEASE_MAX_REP_RATIO: f64 = 0.15;
 
-    let gg = ckpt
-        .get("graduation_gate")
-        .ok_or_else(|| MonolithError::policy_blocked("missing_graduation_gate in checkpoint.json"))?;
+    let gg = ckpt.get("graduation_gate").ok_or_else(|| {
+        MonolithError::policy_blocked("missing_graduation_gate in checkpoint.json")
+    })?;
     if gg.as_obj().is_none() {
-        return Err(MonolithError::policy_blocked("checkpoint.graduation_gate must be object"));
+        return Err(MonolithError::policy_blocked(
+            "checkpoint.graduation_gate must be object",
+        ));
     }
     {
         let (owner, name) = (gg, "graduation_gate");
         if owner.get("enforced").and_then(|v| v.as_bool()) != Some(true) {
-            return Err(MonolithError::policy_blocked(format!("{name}: enforced != true")));
+            return Err(MonolithError::policy_blocked(format!(
+                "{name}: enforced != true"
+            )));
         }
         if owner.get("passed").and_then(|v| v.as_bool()) != Some(true) {
-            return Err(MonolithError::policy_blocked(format!("{name}: passed != true")));
+            return Err(MonolithError::policy_blocked(format!(
+                "{name}: passed != true"
+            )));
         }
         if owner.get("check_factual_anchors").and_then(|v| v.as_bool()) != Some(true) {
             return Err(MonolithError::policy_blocked(format!(
@@ -2144,15 +3037,22 @@ fn verify_graduation_contract(
         }
         if let Some(gr_id) = owner.get("run_id").and_then(|v| v.as_str()) {
             if gr_id != run_id {
-                return Err(MonolithError::policy_blocked(format!("{name}: run_id mismatch")));
+                return Err(MonolithError::policy_blocked(format!(
+                    "{name}: run_id mismatch"
+                )));
             }
         }
     }
 
     if !pinned.contains_key("graduation_report.json") {
-        return Err(MonolithError::policy_blocked("missing_pinned_graduation_report"));
+        return Err(MonolithError::policy_blocked(
+            "missing_pinned_graduation_report",
+        ));
     }
-    let grad = read_json_object_nofollow(&bundle_dir.join("graduation_report.json"), "graduation_report.json")?;
+    let grad = read_json_object_nofollow(
+        &bundle_dir.join("graduation_report.json"),
+        "graduation_report.json",
+    )?;
     if grad.get("enforced").and_then(|v| v.as_bool()) != Some(true)
         || grad.get("passed").and_then(|v| v.as_bool()) != Some(true)
         || grad.get("check_factual_anchors").and_then(|v| v.as_bool()) != Some(true)
@@ -2164,13 +3064,20 @@ fn verify_graduation_contract(
         ));
     }
 
-    let heal_done = ckpt.get("heal_steps_completed").and_then(|v| v.as_i64()).unwrap_or(0);
+    let heal_done = ckpt
+        .get("heal_steps_completed")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
     if heal_done <= 0 {
-        return Err(MonolithError::policy_blocked("invalid_heal_steps_completed"));
+        return Err(MonolithError::policy_blocked(
+            "invalid_heal_steps_completed",
+        ));
     }
     if let Some(heal_req) = ckpt.get("heal_steps_requested").and_then(|v| v.as_i64()) {
         if heal_done < heal_req {
-            return Err(MonolithError::policy_blocked("incomplete_healing_in_checkpoint"));
+            return Err(MonolithError::policy_blocked(
+                "incomplete_healing_in_checkpoint",
+            ));
         }
     }
 
@@ -2179,14 +3086,22 @@ fn verify_graduation_contract(
             let elapsed_s = match raw_elapsed {
                 JsonValue::Int(n) => *n as f64,
                 JsonValue::Float(f) if f.is_finite() => *f,
-                _ => return Err(MonolithError::policy_blocked("invalid_checkpoint_elapsed_s")),
+                _ => {
+                    return Err(MonolithError::policy_blocked(
+                        "invalid_checkpoint_elapsed_s",
+                    ))
+                }
             };
             if let Some(raw_wall) = ckpt.get("max_wall_minutes") {
                 if !matches!(raw_wall, JsonValue::Null) {
                     let max_wall_m = match raw_wall {
                         JsonValue::Int(n) => *n as f64,
                         JsonValue::Float(f) if f.is_finite() => *f,
-                        _ => return Err(MonolithError::policy_blocked("invalid_checkpoint_max_wall_minutes")),
+                        _ => {
+                            return Err(MonolithError::policy_blocked(
+                                "invalid_checkpoint_max_wall_minutes",
+                            ))
+                        }
                     };
                     if elapsed_s > max_wall_m * 60.0 {
                         return Err(MonolithError::policy_blocked(format!(
@@ -2206,18 +3121,24 @@ fn verify_graduation_contract(
     let max_rep = json_finite_f64(gg, "max_repetition_ratio", "graduation_gate")?;
     let mean_rep = json_finite_f64(gg, "mean_repetition_ratio", "graduation_gate")?;
     if (gg_fl - fl).abs() > 1e-9 || (gg_ppl - ppl).abs() > 1e-6 {
-        return Err(MonolithError::policy_blocked("graduation_gate metric contradiction"));
+        return Err(MonolithError::policy_blocked(
+            "graduation_gate metric contradiction",
+        ));
     }
     if (max_fl - RELEASE_MAX_FINAL_LOSS).abs() > 1e-9
         || (max_rep - RELEASE_MAX_REP_RATIO).abs() > 1e-9
     {
-        return Err(MonolithError::policy_blocked("graduation_gate immutable bounds tampered"));
+        return Err(MonolithError::policy_blocked(
+            "graduation_gate immutable bounds tampered",
+        ));
     }
     if fl > RELEASE_MAX_FINAL_LOSS
         || ppl > RELEASE_MAX_FINAL_LOSS.exp() + 1e-3
         || mean_rep >= RELEASE_MAX_REP_RATIO
     {
-        return Err(MonolithError::policy_blocked("graduation metrics exceed allowed caps"));
+        return Err(MonolithError::policy_blocked(
+            "graduation metrics exceed allowed caps",
+        ));
     }
 
     for fld in [
@@ -2243,9 +3164,13 @@ fn verify_graduation_contract(
     let failure_reasons = gg
         .get("failure_reasons")
         .and_then(|v| v.as_array())
-        .ok_or_else(|| MonolithError::policy_blocked("graduation_gate failure_reasons must be array"))?;
+        .ok_or_else(|| {
+            MonolithError::policy_blocked("graduation_gate failure_reasons must be array")
+        })?;
     if !failure_reasons.is_empty() {
-        return Err(MonolithError::policy_blocked("graduation_gate has non-empty failure_reasons"));
+        return Err(MonolithError::policy_blocked(
+            "graduation_gate has non-empty failure_reasons",
+        ));
     }
 
     let prompt_count = gg.get("prompt_count").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -2266,30 +3191,50 @@ fn verify_graduation_contract(
         .zip(GRADUATION_PROMPT_SPECS.iter())
         .enumerate()
     {
-        let item_obj = item
-            .as_obj()
-            .ok_or_else(|| MonolithError::policy_blocked(format!("invalid_prompt_result_entry_{idx}")))?;
+        let item_obj = item.as_obj().ok_or_else(|| {
+            MonolithError::policy_blocked(format!("invalid_prompt_result_entry_{idx}"))
+        })?;
         let pid = item_obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
-        let dom = item_obj.get("domain").and_then(|v| v.as_str()).unwrap_or("");
-        let ptxt = item_obj.get("prompt").and_then(|v| v.as_str()).unwrap_or("");
+        let dom = item_obj
+            .get("domain")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let ptxt = item_obj
+            .get("prompt")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         let anchors_arr = item_obj
             .get("anchors")
             .and_then(|v| v.as_array())
-            .ok_or_else(|| MonolithError::policy_blocked(format!("graduation_prompt_spec_mismatch_at_{idx}")))?;
+            .ok_or_else(|| {
+                MonolithError::policy_blocked(format!("graduation_prompt_spec_mismatch_at_{idx}"))
+            })?;
         let mut got_anchors: Vec<&str> = Vec::with_capacity(anchors_arr.len());
         for a in anchors_arr {
             got_anchors.push(a.as_str().unwrap_or(""));
         }
-        if pid != spec.id || dom != spec.domain || ptxt != spec.prompt || got_anchors.as_slice() != spec.anchors {
+        if pid != spec.id
+            || dom != spec.domain
+            || ptxt != spec.prompt
+            || got_anchors.as_slice() != spec.anchors
+        {
             return Err(MonolithError::policy_blocked(format!(
                 "graduation_prompt_spec_mismatch_at_{idx}"
             )));
         }
 
-        let gen_tok = item_obj.get("generated_tokens").and_then(|v| v.as_i64()).unwrap_or(0);
-        let cont = item_obj.get("continuation").and_then(|v| v.as_str()).unwrap_or("");
+        let gen_tok = item_obj
+            .get("generated_tokens")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let cont = item_obj
+            .get("continuation")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         if gen_tok < 3 || cont.trim_matches(is_py_space).is_empty() {
-            return Err(MonolithError::policy_blocked(format!("prompt_empty_at_{idx}")));
+            return Err(MonolithError::policy_blocked(format!(
+                "prompt_empty_at_{idx}"
+            )));
         }
 
         let rec = recompute_repetition_metrics_py(cont);
@@ -2313,7 +3258,10 @@ fn verify_graduation_contract(
         }
         let stored_col = rm.get("collapse_detected").and_then(|v| v.as_bool());
         let stored_rep = json_finite_f64(rm, "repetition_ratio", "repetition_metrics")?;
-        let stored_run = rm.get("max_char_run").and_then(|v| v.as_i64()).unwrap_or(-1);
+        let stored_run = rm
+            .get("max_char_run")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(-1);
         let stored_reason = rm.get("reason").and_then(|v| v.as_str());
         let stored_punct = json_finite_f64(rm, "punct_ratio", "repetition_metrics")?;
         let stored_ngram = json_finite_f64(rm, "ngram_repeat_ratio", "repetition_metrics")?;
@@ -2338,7 +3286,9 @@ fn verify_graduation_contract(
     }
     let rec_mean_rep = rep_sum / (GRADUATION_PROMPT_SPECS.len() as f64);
     if rec_mean_rep >= RELEASE_MAX_REP_RATIO || (rec_mean_rep - mean_rep).abs() > 1e-4 {
-        return Err(MonolithError::policy_blocked("recomputed_repetition_ratio_mismatch"));
+        return Err(MonolithError::policy_blocked(
+            "recomputed_repetition_ratio_mismatch",
+        ));
     }
 
     Ok(())
@@ -2377,7 +3327,11 @@ pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
         }
         let mut parts = line.splitn(2, char::is_whitespace);
         let hex = parts.next().unwrap_or("").trim().to_ascii_lowercase();
-        let rest = parts.next().unwrap_or("").trim_start().trim_start_matches('*');
+        let rest = parts
+            .next()
+            .unwrap_or("")
+            .trim_start()
+            .trim_start_matches('*');
         if hex.len() != 64 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
             return Err(MonolithError::policy_blocked(format!(
                 "SHA256SUMS line {} has malformed digest",
@@ -2462,7 +3416,9 @@ pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
     if ckpt.get("diagnostic_only").and_then(|v| v.as_bool()) != Some(false)
         || ckpt.get("releasable").and_then(|v| v.as_bool()) != Some(true)
     {
-        return Err(MonolithError::policy_blocked("diagnostic_bundle_not_releasable"));
+        return Err(MonolithError::policy_blocked(
+            "diagnostic_bundle_not_releasable",
+        ));
     }
 
     let mode = ckpt
@@ -2495,7 +3451,10 @@ pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
         }
         let bundle = "merged_hf";
         let pins_field = format!("{bundle}_pinned_files");
-        let has_merged = ckpt.get(&format!("{bundle}_dir")).map(|v| !matches!(v, JsonValue::Null)).unwrap_or(false)
+        let has_merged = ckpt
+            .get(&format!("{bundle}_dir"))
+            .map(|v| !matches!(v, JsonValue::Null))
+            .unwrap_or(false)
             || clean_dir.join("merged_hf").exists()
             || ckpt
                 .get(&pins_field)
@@ -2516,9 +3475,9 @@ pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
             }
             if let Some(extra) = ckpt.get(&pins_field).and_then(|v| v.as_array()) {
                 for item in extra {
-                    let s = item
-                        .as_str()
-                        .ok_or_else(|| MonolithError::policy_blocked("non-string merged model pin"))?;
+                    let s = item.as_str().ok_or_else(|| {
+                        MonolithError::policy_blocked("non-string merged model pin")
+                    })?;
                     if !pinned.contains_key(s) {
                         return Err(MonolithError::policy_blocked(format!(
                             "missing_pinned_merged_hf_file:{s}"
@@ -2554,9 +3513,9 @@ pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
             continue;
         }
         let v = strict_json_parse(trimmed)?;
-        let obj = v
-            .as_obj()
-            .ok_or_else(|| MonolithError::policy_blocked("liquid_blocks row must be JSON object"))?;
+        let obj = v.as_obj().ok_or_else(|| {
+            MonolithError::policy_blocked("liquid_blocks row must be JSON object")
+        })?;
         let exp_bsha = obj
             .get("block_sha256")
             .and_then(|s| s.as_str())
@@ -2594,7 +3553,9 @@ pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
         let prov = obj
             .get("provenance")
             .and_then(|p| p.as_obj())
-            .ok_or_else(|| MonolithError::policy_blocked(format!("missing_block_provenance:{bid}")))?;
+            .ok_or_else(|| {
+                MonolithError::policy_blocked(format!("missing_block_provenance:{bid}"))
+            })?;
         if prov.get("run_id").and_then(|s| s.as_str()) != Some(run_id.as_str())
             || prov.get("origin_kind").and_then(|s| s.as_str()) != Some(mode.as_str())
             || prov.get("source_model").and_then(|s| s.as_str()) != Some(source_model.as_str())
@@ -2608,8 +3569,12 @@ pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
             .get("dims")
             .and_then(|d| d.as_obj())
             .ok_or_else(|| MonolithError::policy_blocked(format!("missing block dims:{bid}")))?;
-        let po = usize::try_from(dims.get("pack_offset").and_then(|n| n.as_i64()).unwrap_or(-1))
-            .map_err(|_| MonolithError::policy_blocked("invalid block pack_offset"))?;
+        let po = usize::try_from(
+            dims.get("pack_offset")
+                .and_then(|n| n.as_i64())
+                .unwrap_or(-1),
+        )
+        .map_err(|_| MonolithError::policy_blocked("invalid block pack_offset"))?;
         let pb = usize::try_from(dims.get("pack_bytes").and_then(|n| n.as_i64()).unwrap_or(0))
             .map_err(|_| MonolithError::policy_blocked("invalid block pack_bytes"))?;
         let pend = po
@@ -2641,11 +3606,12 @@ pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
             .and_then(|m| m.as_obj())
             .ok_or_else(|| MonolithError::policy_blocked(format!("missing track_a_lora:{bid}")))?;
         for mname in ["gate", "up", "down"] {
-            let tc = tc_mats
-                .get(mname)
-                .ok_or_else(|| MonolithError::policy_blocked(format!("missing tmac {bid}:{mname}")))?;
-            let c_off = usize::try_from(tc.get("pack_offset").and_then(|n| n.as_i64()).unwrap_or(-1))
-                .map_err(|_| MonolithError::policy_blocked("invalid tmac offset"))?;
+            let tc = tc_mats.get(mname).ok_or_else(|| {
+                MonolithError::policy_blocked(format!("missing tmac {bid}:{mname}"))
+            })?;
+            let c_off =
+                usize::try_from(tc.get("pack_offset").and_then(|n| n.as_i64()).unwrap_or(-1))
+                    .map_err(|_| MonolithError::policy_blocked("invalid tmac offset"))?;
             let c_len = usize::try_from(tc.get("pack_bytes").and_then(|n| n.as_i64()).unwrap_or(0))
                 .map_err(|_| MonolithError::policy_blocked("invalid tmac len"))?;
             let c_end = c_off
@@ -2656,16 +3622,19 @@ pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
                     "invalid_tmac_bounds:{bid}:{mname}"
                 )));
             }
-            let c_sha = tc.get("packed_sha256").and_then(|s| s.as_str()).unwrap_or("");
+            let c_sha = tc
+                .get("packed_sha256")
+                .and_then(|s| s.as_str())
+                .unwrap_or("");
             if Sha256::digest_hex(&lb_raw_bin[c_off..c_end]) != c_sha {
                 return Err(MonolithError::policy_blocked(format!(
                     "tmac_packed_sha256_mismatch:{bid}:{mname}"
                 )));
             }
 
-            let ta = ta_mats
-                .get(mname)
-                .ok_or_else(|| MonolithError::policy_blocked(format!("missing lora {bid}:{mname}")))?;
+            let ta = ta_mats.get(mname).ok_or_else(|| {
+                MonolithError::policy_blocked(format!("missing lora {bid}:{mname}"))
+            })?;
             let ao = usize::try_from(ta.get("a_offset").and_then(|n| n.as_i64()).unwrap_or(-1))
                 .map_err(|_| MonolithError::policy_blocked("invalid lora a_offset"))?;
             let ab = usize::try_from(ta.get("a_bytes").and_then(|n| n.as_i64()).unwrap_or(0))
@@ -2674,8 +3643,12 @@ pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
                 .map_err(|_| MonolithError::policy_blocked("invalid lora b_offset"))?;
             let bb = usize::try_from(ta.get("b_bytes").and_then(|n| n.as_i64()).unwrap_or(0))
                 .map_err(|_| MonolithError::policy_blocked("invalid lora b_bytes"))?;
-            let a_end = ao.checked_add(ab).ok_or_else(|| MonolithError::policy_blocked("lora a overflow"))?;
-            let b_end = bo.checked_add(bb).ok_or_else(|| MonolithError::policy_blocked("lora b overflow"))?;
+            let a_end = ao
+                .checked_add(ab)
+                .ok_or_else(|| MonolithError::policy_blocked("lora a overflow"))?;
+            let b_end = bo
+                .checked_add(bb)
+                .ok_or_else(|| MonolithError::policy_blocked("lora b overflow"))?;
             if ab == 0 || bb == 0 || ao < po || a_end > pend || bo < po || b_end > pend {
                 return Err(MonolithError::policy_blocked(format!(
                     "invalid_lora_bounds:{bid}:{mname}"
@@ -2684,7 +3657,10 @@ pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
             let mut lh = Sha256::new();
             lh.update(&lb_raw_bin[ao..a_end]);
             lh.update(&lb_raw_bin[bo..b_end]);
-            let f_sha = ta.get("factors_sha256").and_then(|s| s.as_str()).unwrap_or("");
+            let f_sha = ta
+                .get("factors_sha256")
+                .and_then(|s| s.as_str())
+                .unwrap_or("");
             if lh.finalize_hex() != f_sha {
                 return Err(MonolithError::policy_blocked(format!(
                     "lora_factors_sha256_mismatch:{bid}:{mname}"
@@ -2695,7 +3671,9 @@ pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
 
     let liquid_block_rows = seen_block_ids.len();
     if liquid_block_rows == 0 {
-        return Err(MonolithError::policy_blocked("empty_liquid_blocks_manifest"));
+        return Err(MonolithError::policy_blocked(
+            "empty_liquid_blocks_manifest",
+        ));
     }
     let declared_blocks = ckpt
         .get("block_count")
@@ -2934,16 +3912,13 @@ fn parse_http_host_port_path(raw_url: &str) -> Result<(String, u16, String)> {
 fn decode_chunked_http_body(mut rest: &[u8], max_bytes: usize) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     loop {
-        let crlf_pos = rest
-            .windows(2)
-            .position(|w| w == b"\r\n")
-            .ok_or_else(|| {
-                MonolithError::with_exit(
-                    "local_gemma4_malformed_http",
-                    69,
-                    "unterminated HTTP chunked size line",
-                )
-            })?;
+        let crlf_pos = rest.windows(2).position(|w| w == b"\r\n").ok_or_else(|| {
+            MonolithError::with_exit(
+                "local_gemma4_malformed_http",
+                69,
+                "unterminated HTTP chunked size line",
+            )
+        })?;
         let line_str = std::str::from_utf8(&rest[..crlf_pos]).map_err(|_| {
             MonolithError::with_exit(
                 "local_gemma4_malformed_http",
@@ -3131,14 +4106,21 @@ fn extract_http_json_reply(body_raw: &str) -> Result<String> {
 
 fn extract_sse_delta_token(data_json: &str) -> Result<Option<String>> {
     let json_val = strict_json_parse(data_json).map_err(|e| {
-        MonolithError::with_exit("local_gemma4_bad_sse_json", 69, format!("invalid SSE JSON: {e}"))
+        MonolithError::with_exit(
+            "local_gemma4_bad_sse_json",
+            69,
+            format!("invalid SSE JSON: {e}"),
+        )
     })?;
     if let Some(err_val) = json_val.get("error") {
         if !matches!(err_val, JsonValue::Null) {
             return Err(MonolithError::with_exit(
                 "local_gemma4_sse_backend_error",
                 69,
-                format!("SSE stream emitted error event: {}", err_val.to_json_string()),
+                format!(
+                    "SSE stream emitted error event: {}",
+                    err_val.to_json_string()
+                ),
             ));
         }
     }
@@ -3249,9 +4231,7 @@ fn is_streaming_unsupported_http_error(decoded_body: &[u8]) -> bool {
         }
     }
     let low = raw_str.to_ascii_lowercase();
-    EXACT_PHRASES
-        .iter()
-        .any(|p| contains_ident_phrase(&low, p))
+    EXACT_PHRASES.iter().any(|p| contains_ident_phrase(&low, p))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3468,7 +4448,11 @@ where
         ));
     }
     let head = std::str::from_utf8(&hdr_buf[..sep_pos]).map_err(|_| {
-        MonolithError::with_exit("local_gemma4_invalid_utf8", 69, "HTTP header not valid UTF-8")
+        MonolithError::with_exit(
+            "local_gemma4_invalid_utf8",
+            69,
+            "HTTP header not valid UTF-8",
+        )
     })?;
     let status_line = head.lines().next().unwrap_or("");
     let status_code = status_line
@@ -3737,7 +4721,11 @@ where
             }
         {
             let n = stream.read(&mut tmp).map_err(|e| {
-                MonolithError::with_exit("local_gemma4_read_failed", 69, format!("SSE read error: {e}"))
+                MonolithError::with_exit(
+                    "local_gemma4_read_failed",
+                    69,
+                    format!("SSE read error: {e}"),
+                )
             })?;
             if n == 0 {
                 break;
@@ -3836,7 +4824,11 @@ where
         body_bytes
     };
     let body_raw = String::from_utf8(decoded_body).map_err(|_| {
-        MonolithError::with_exit("local_gemma4_invalid_utf8", 69, "response body not valid UTF-8")
+        MonolithError::with_exit(
+            "local_gemma4_invalid_utf8",
+            69,
+            "response body not valid UTF-8",
+        )
     })?;
     let extracted = extract_http_json_reply(&body_raw)?;
     let _ = on_piece(&extracted);
@@ -3927,7 +4919,14 @@ pub fn format_gemma4_chat_prompt(built: &BuiltPrompt) -> String {
         let mut sanitized = content.to_string();
         loop {
             let mut next = sanitized.clone();
-            for marker in ["<|turn>", "<turn|>", "<end_of_turn>", "<eos>", "</s>", "<bos>"] {
+            for marker in [
+                "<|turn>",
+                "<turn|>",
+                "<end_of_turn>",
+                "<eos>",
+                "</s>",
+                "<bos>",
+            ] {
                 next = next.replace(marker, "");
             }
             if next == sanitized {
@@ -3986,13 +4985,8 @@ fn connect_unix_stream_with_deadline(
         fn socket(domain: i32, ty: i32, protocol: i32) -> i32;
         fn connect(fd: i32, addr: *const SockAddrUn, len: u32) -> i32;
         fn poll(fds: *mut PollFd, nfds: u64, timeout: i32) -> i32;
-        fn getsockopt(
-            fd: i32,
-            level: i32,
-            optname: i32,
-            optval: *mut i32,
-            optlen: *mut u32,
-        ) -> i32;
+        fn getsockopt(fd: i32, level: i32, optname: i32, optval: *mut i32, optlen: *mut u32)
+            -> i32;
         fn fcntl(fd: i32, cmd: i32, ...) -> i32;
         fn close(fd: i32) -> i32;
     }
@@ -4181,7 +5175,10 @@ fn send_unix_socket_json_line(
             return Err(MonolithError::with_exit(
                 "inference_socket_timeout",
                 69,
-                format!("inference socket deadline exceeded during write: {}", canon.display()),
+                format!(
+                    "inference socket deadline exceeded during write: {}",
+                    canon.display()
+                ),
             ));
         }
         stream.set_write_timeout(Some(rem_write)).map_err(|e| {
@@ -4212,7 +5209,10 @@ fn send_unix_socket_json_line(
         return Err(MonolithError::with_exit(
             "inference_socket_timeout",
             69,
-            format!("inference socket deadline exceeded before flush: {}", canon.display()),
+            format!(
+                "inference socket deadline exceeded before flush: {}",
+                canon.display()
+            ),
         ));
     }
     stream.set_write_timeout(Some(rem_flush)).map_err(|e| {
@@ -4239,7 +5239,10 @@ fn send_unix_socket_json_line(
             return Err(MonolithError::with_exit(
                 "inference_socket_timeout",
                 69,
-                format!("inference socket deadline exceeded during read: {}", canon.display()),
+                format!(
+                    "inference socket deadline exceeded during read: {}",
+                    canon.display()
+                ),
             ));
         }
         stream.set_read_timeout(Some(rem_read)).map_err(|e| {
@@ -4353,10 +5356,9 @@ pub fn invoke_unix_socket_infer(
     req.insert("seed".to_string(), JsonValue::Int(1));
 
     let resp = send_unix_socket_json_line(sock_path, 1, &JsonValue::Object(req).to_json_string())?;
-    let raw_reply = resp
-        .get("reply")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| MonolithError::new("inference_socket_missing_reply", "response missing reply"))?;
+    let raw_reply = resp.get("reply").and_then(|v| v.as_str()).ok_or_else(|| {
+        MonolithError::new("inference_socket_missing_reply", "response missing reply")
+    })?;
     let cleaned = trim_gemma4_stop_tokens(raw_reply);
     if cleaned.is_empty() {
         return Err(MonolithError::with_exit(
@@ -4458,7 +5460,13 @@ fn row_has_telemetry_marker(obj: &BTreeMap<String, JsonValue>, text: &str) -> bo
 
 pub fn is_technical_or_engineering_query(query: &str) -> bool {
     let low = query.to_ascii_lowercase();
-    for phrase in ["workspace-board", "augur-monolith", "bus tap", "prefix cache", "kv cache"] {
+    for phrase in [
+        "workspace-board",
+        "augur-monolith",
+        "bus tap",
+        "prefix cache",
+        "kv cache",
+    ] {
         if low.contains(phrase) {
             return true;
         }
@@ -4595,7 +5603,8 @@ pub fn execute_raw_turn_on_backend(
         }
     }
     let offload = evaluate_heavy_query_offload(prompt_text, reasoning_level, force_heavy)?;
-    let requires_pass1b = model == Some("augur-monolith-pass1b") || model == Some("augur-sovereign-q4");
+    let requires_pass1b =
+        model == Some("augur-monolith-pass1b") || model == Some("augur-sovereign-q4");
     if requires_pass1b && spine.is_none() {
         return Err(MonolithError::isolation_blocked(
             "unverified_pass1b_spine: Pass 1B model requires verified AUGUR_SPINE_BUNDLE_DIR",
@@ -4748,7 +5757,8 @@ where
         }
     }
     let offload = evaluate_heavy_query_offload(prompt_text, reasoning_level, force_heavy)?;
-    let requires_pass1b = model == Some("augur-monolith-pass1b") || model == Some("augur-sovereign-q4");
+    let requires_pass1b =
+        model == Some("augur-monolith-pass1b") || model == Some("augur-sovereign-q4");
     if requires_pass1b && spine.is_none() {
         return Err(MonolithError::isolation_blocked(
             "unverified_pass1b_spine: Pass 1B model requires verified AUGUR_SPINE_BUNDLE_DIR",
@@ -4794,10 +5804,7 @@ where
             }
         });
         let reply = match sse_attempt {
-            Err(e)
-                if !guard.had_flushed()
-                    && e.code == "local_gemma4_streaming_not_supported" =>
-            {
+            Err(e) if !guard.had_flushed() && e.code == "local_gemma4_streaming_not_supported" => {
                 let raw_reply = invoke_local_gemma4_http(url, built)?;
                 let clean_final = guard_and_retry_reply(raw_reply, built, prompt_text, |rb| {
                     invoke_local_gemma4_http(url, rb)
@@ -4816,8 +5823,8 @@ where
                 }
                 if let Some(leak_reason) = leak_reason_opt {
                     let had_prior_flush = guard.had_flushed();
-                    let dyn_cap = resolve_dynamic_context_chars()
-                        .unwrap_or(DEFAULT_DYNAMIC_CONTEXT_CHARS);
+                    let dyn_cap =
+                        resolve_dynamic_context_chars().unwrap_or(DEFAULT_DYNAMIC_CONTEXT_CHARS);
                     let retry_built = build_identity_correction_prompt_with_dynamic_cap(
                         built,
                         prompt_text,
@@ -4926,7 +5933,10 @@ pub struct LoadedStateContext {
 fn reject_forbidden_state_path(path: &Path) -> Result<PathBuf> {
     let checked = assert_isolated_store_path(path)?;
     let low = checked.to_string_lossy().to_ascii_lowercase();
-    if crate::security::restricted_fragment(&low, crate::security::BOARD_DENY) || low.contains("-board") || low.contains("board.jsonl") {
+    if crate::security::restricted_fragment(&low, crate::security::BOARD_DENY)
+        || low.contains("-board")
+        || low.contains("board.jsonl")
+    {
         return Err(MonolithError::isolation_blocked(
             "direct workspace-board/board.jsonl access prohibited inside worker state_dir",
         ));
@@ -4985,7 +5995,8 @@ pub fn resolve_worker_state_dir(
         let trimmed = home_raw.trim();
         if !trimmed.is_empty() {
             let cand = std::env::var_os("XDG_STATE_HOME")
-                .map(PathBuf::from).filter(|p| p.is_absolute())
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
                 .unwrap_or_else(|| PathBuf::from(trimmed).join(".augur-state"))
                 .join("augur");
             let checked = reject_forbidden_state_path(&cand)?;
@@ -5050,7 +6061,12 @@ fn read_jsonl_objects_if_present(path: &Path) -> Result<Vec<BTreeMap<String, Jso
             MonolithError::with_exit(
                 "corrupt_state_jsonl",
                 65,
-                format!("invalid JSONL {} line {}: {}", checked.display(), idx + 1, e.detail),
+                format!(
+                    "invalid JSONL {} line {}: {}",
+                    checked.display(),
+                    idx + 1,
+                    e.detail
+                ),
             )
         })?;
         let obj = val.as_obj().ok_or_else(|| {
@@ -5170,18 +6186,12 @@ fn load_episodes_and_turns(
                 continue;
             }
         } else {
-            let explicit_shared = obj
-                .get("scope")
-                .and_then(|v| v.as_str())
-                .is_some_and(|s| {
-                    s.eq_ignore_ascii_case("shared") || s.eq_ignore_ascii_case("global")
-                });
-            let bootstrap_tier = obj
-                .get("tier")
-                .and_then(|v| v.as_str())
-                .is_some_and(|s| {
-                    s.eq_ignore_ascii_case("ambient") || s.eq_ignore_ascii_case("consolidated")
-                });
+            let explicit_shared = obj.get("scope").and_then(|v| v.as_str()).is_some_and(|s| {
+                s.eq_ignore_ascii_case("shared") || s.eq_ignore_ascii_case("global")
+            });
+            let bootstrap_tier = obj.get("tier").and_then(|v| v.as_str()).is_some_and(|s| {
+                s.eq_ignore_ascii_case("ambient") || s.eq_ignore_ascii_case("consolidated")
+            });
             let allowed = ep_tid.is_none()
                 || ep_tid.as_deref() == Some(thread_id)
                 || explicit_shared
@@ -5253,8 +6263,11 @@ fn load_episodes_and_turns(
     }
 
     // Prioritize relevant matches plus newest episodes within RECALL_K.
-    let mut relevant: Vec<(usize, u64, String)> =
-        raw_episodes.iter().filter(|(ov, _, _)| *ov > 0).cloned().collect();
+    let mut relevant: Vec<(usize, u64, String)> = raw_episodes
+        .iter()
+        .filter(|(ov, _, _)| *ov > 0)
+        .cloned()
+        .collect();
     relevant.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
 
     let mut out_eps: Vec<String> = Vec::new();
@@ -5290,7 +6303,10 @@ fn load_factory_lessons_ranked(dir: &Path, query: &str) -> Result<Vec<String>> {
             .and_then(|v| v.as_str())
             .map(ToString::to_string)
             .unwrap_or_else(|| format!("ubd_{idx}"));
-        let polarity = obj.get("polarity").and_then(|v| v.as_str()).unwrap_or("prefer");
+        let polarity = obj
+            .get("polarity")
+            .and_then(|v| v.as_str())
+            .unwrap_or("prefer");
         if polarity.eq_ignore_ascii_case("avoid") {
             continue;
         }
@@ -5303,7 +6319,11 @@ fn load_factory_lessons_ranked(dir: &Path, query: &str) -> Result<Vec<String>> {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .trim();
-        let prompt = obj.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let prompt = obj
+            .get("prompt")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         let combined = if target.is_empty() {
             prompt.to_string()
         } else if prompt.is_empty() {
@@ -5349,7 +6369,11 @@ fn load_factory_lessons_ranked(dir: &Path, query: &str) -> Result<Vec<String>> {
         if obj.get("verified").and_then(|v| v.as_bool()) == Some(false) {
             continue;
         }
-        let prompt = obj.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let prompt = obj
+            .get("prompt")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         let reply = obj
             .get("spoken_reply")
             .or_else(|| obj.get("summary"))
@@ -5432,18 +6456,7 @@ fn filter_and_sanitize_verified_active(records: Vec<MemoryRecord>) -> Vec<Memory
 #[allow(clippy::type_complexity)]
 fn identity_winner_rank_key(
     rec: &MemoryRecord,
-) -> (
-    bool,
-    u64,
-    u16,
-    &str,
-    u8,
-    &str,
-    &str,
-    &str,
-    &str,
-    &[String],
-) {
+) -> (bool, u64, u16, &str, u8, &str, &str, &str, &str, &[String]) {
     (
         rec.verified,
         rec.updated_at_unix,
@@ -5465,7 +6478,8 @@ fn resolve_and_filter_verified_active(records: &[MemoryRecord]) -> Vec<MemoryRec
             continue;
         }
         match by_id.get(&rec.id) {
-            Some(existing) if identity_winner_rank_key(existing) >= identity_winner_rank_key(rec) => {}
+            Some(existing)
+                if identity_winner_rank_key(existing) >= identity_winner_rank_key(rec) => {}
             _ => {
                 by_id.insert(rec.id.clone(), rec.clone());
             }
@@ -5676,7 +6690,10 @@ pub fn load_state_memory_context(
         .cloned()
         .collect();
     for rec in overflow_static {
-        if !dynamic_id_records.iter().any(|existing| existing.id == rec.id) {
+        if !dynamic_id_records
+            .iter()
+            .any(|existing| existing.id == rec.id)
+        {
             dynamic_id_records.push(rec);
         }
     }
@@ -5706,8 +6723,9 @@ pub fn load_state_memory_context(
     let (eps, turns) = load_episodes_and_turns(&dir, thread_id, query)?;
     let factory = load_factory_lessons_ranked(&dir, query)?;
 
-    let non_empty_other =
-        usize::from(!turns.is_empty()) + usize::from(!eps.is_empty()) + usize::from(!factory.is_empty());
+    let non_empty_other = usize::from(!turns.is_empty())
+        + usize::from(!eps.is_empty())
+        + usize::from(!factory.is_empty());
     let raw_wf = ctx.workspace_facts_ro.clone();
     let wf_cap = if non_empty_other == 0 {
         dyn_budget
@@ -5854,7 +6872,12 @@ fn preflight_state_jsonl_for_append(path: &Path) -> Result<StateJsonlPreflight> 
                     MonolithError::with_exit(
                         "corrupt_state_jsonl",
                         65,
-                        format!("invalid JSONL {} line {}: {}", checked.display(), idx + 1, e.detail),
+                        format!(
+                            "invalid JSONL {} line {}: {}",
+                            checked.display(),
+                            idx + 1,
+                            e.detail
+                        ),
                     )
                 })?;
                 let obj = val.as_obj().ok_or_else(|| {
@@ -6059,7 +7082,7 @@ struct TurnReconcileState {
 /// Read-only preflight result for `worker turn/run` before emitting checkpoints or calling inference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnPreflightStatus {
-    New { },
+    New {},
     PartialMatch,
     AlreadyCommitted { reply: String },
 }
@@ -6187,8 +7210,14 @@ pub fn preflight_existing_turn_commit_readonly(
     let w_rows = read_jsonl_objects_if_present(&checked_dir.join("worker_turns.jsonl"))?;
     let t_rows = read_jsonl_objects_if_present(&checked_dir.join("turns.jsonl"))?;
     let e_rows = read_jsonl_objects_if_present(&checked_dir.join("episodes.jsonl"))?;
-    let rec =
-        reconcile_existing_turn_records(&w_rows, &t_rows, &e_rows, thread_id, turn_id, user_prompt)?;
+    let rec = reconcile_existing_turn_records(
+        &w_rows,
+        &t_rows,
+        &e_rows,
+        thread_id,
+        turn_id,
+        user_prompt,
+    )?;
     let status = if rec.has_w && rec.has_t && rec.has_e {
         if let Some((_, existing_reply)) = rec.canonical_pair {
             return Ok(TurnPreflightStatus::AlreadyCommitted {
@@ -6287,7 +7316,10 @@ pub fn persist_completed_turn_canonical(
     );
     w_obj.insert("ts".to_string(), JsonValue::Int(ts as i64));
     w_obj.insert("turn_id".to_string(), JsonValue::Str(turn_id.to_string()));
-    w_obj.insert("thread_id".to_string(), JsonValue::Str(thread_id.to_string()));
+    w_obj.insert(
+        "thread_id".to_string(),
+        JsonValue::Str(thread_id.to_string()),
+    );
     w_obj.insert(
         "user_prompt".to_string(),
         JsonValue::Str(clean_prompt.clone()),
@@ -6300,7 +7332,10 @@ pub fn persist_completed_turn_canonical(
         "kv_prefix_sha256".to_string(),
         JsonValue::Str(kv_prefix_sha256.to_string()),
     );
-    w_obj.insert("prompt_chars".to_string(), JsonValue::Int(prompt_chars as i64));
+    w_obj.insert(
+        "prompt_chars".to_string(),
+        JsonValue::Int(prompt_chars as i64),
+    );
     let w_line = JsonValue::Object(w_obj).to_json_string();
 
     let mut t_obj = BTreeMap::new();
@@ -6310,7 +7345,10 @@ pub fn persist_completed_turn_canonical(
     );
     t_obj.insert("ts".to_string(), JsonValue::Int(ts as i64));
     t_obj.insert("turn_id".to_string(), JsonValue::Str(turn_id.to_string()));
-    t_obj.insert("thread_id".to_string(), JsonValue::Str(thread_id.to_string()));
+    t_obj.insert(
+        "thread_id".to_string(),
+        JsonValue::Str(thread_id.to_string()),
+    );
     t_obj.insert(
         "user_prompt".to_string(),
         JsonValue::Str(clean_prompt.clone()),
@@ -6323,7 +7361,10 @@ pub fn persist_completed_turn_canonical(
         "kv_prefix_sha256".to_string(),
         JsonValue::Str(kv_prefix_sha256.to_string()),
     );
-    t_obj.insert("prompt_chars".to_string(), JsonValue::Int(prompt_chars as i64));
+    t_obj.insert(
+        "prompt_chars".to_string(),
+        JsonValue::Int(prompt_chars as i64),
+    );
     let t_line = JsonValue::Object(t_obj).to_json_string();
 
     let next_seq = pre_e
@@ -6458,7 +7499,10 @@ pub fn prepare_live_state_agent_context(
         .cloned()
         .collect();
     for rec in overflow_static {
-        if !dynamic_cascade_records.iter().any(|existing| existing.id == rec.id) {
+        if !dynamic_cascade_records
+            .iter()
+            .any(|existing| existing.id == rec.id)
+        {
             dynamic_cascade_records.push(rec);
         }
     }
@@ -6638,8 +7682,16 @@ fn lessons_to_episodes(
         eps.push(EpisodeInput {
             event_id: lesson.lesson_id.clone(),
             text: lesson.summary.clone(),
-            surprise: if lesson.polarity == "avoid" { 0.85 } else { 0.62 },
-            need: if lesson.approval_scope == "verified_2_of_2" { 0.80 } else { 0.55 },
+            surprise: if lesson.polarity == "avoid" {
+                0.85
+            } else {
+                0.62
+            },
+            need: if lesson.approval_scope == "verified_2_of_2" {
+                0.80
+            } else {
+                0.55
+            },
             reps: 1,
             stability_days: Some(3.0),
             last_review_ts: Some(now_ts),
@@ -6658,8 +7710,9 @@ fn read_bus_cursor_seq(state_dir: &Path) -> Result<u64> {
         return Ok(0);
     }
     let raw = read_regular_nofollow(&cursor_path)?;
-    let txt = String::from_utf8(raw)
-        .map_err(|e| MonolithError::with_exit("cursor_utf8_invalid", 65, format!("bad cursor: {e}")))?;
+    let txt = String::from_utf8(raw).map_err(|e| {
+        MonolithError::with_exit("cursor_utf8_invalid", 65, format!("bad cursor: {e}"))
+    })?;
     let val = strict_json_parse(&txt)?;
     Ok(val
         .get("after_seq")
@@ -6704,7 +7757,9 @@ fn load_real_eval_results(path: &Path) -> Result<(BTreeMap<String, CategoryResul
         );
     }
     if cats.is_empty() {
-        return Err(MonolithError::policy_blocked("eval_results categories cannot be empty"));
+        return Err(MonolithError::policy_blocked(
+            "eval_results categories cannot be empty",
+        ));
     }
     Ok((cats, sham_delta))
 }
@@ -6825,11 +7880,15 @@ pub fn run_spine_learning_cycle(cfg: &SpineCycleConfig) -> Result<JsonValue> {
                 )
             } else {
                 let manifest = co.candidate_manifest.as_ref().expect("checked above");
-                let ratchet =
-                    RsiBenchmarkRatchet::new(&clean_sleep, "rsi_ratchet", DEFAULT_NAMESPACE_CAP, 0.05)
-                        .map_err(|e| {
-                            MonolithError::with_exit("sleep_rsi_error", e.exit_code(), format!("{e}"))
-                        })?;
+                let ratchet = RsiBenchmarkRatchet::new(
+                    &clean_sleep,
+                    "rsi_ratchet",
+                    DEFAULT_NAMESPACE_CAP,
+                    0.05,
+                )
+                .map_err(|e| {
+                    MonolithError::with_exit("sleep_rsi_error", e.exit_code(), format!("{e}"))
+                })?;
                 let rat_outcome = ratchet
                     .evaluate_and_commit(
                         manifest,
@@ -6861,7 +7920,10 @@ pub fn run_spine_learning_cycle(cfg: &SpineCycleConfig) -> Result<JsonValue> {
                 let distill_res =
                     distill_board_to_corpus_dir(&clean_board, &clean_state, cfg.limit)?;
                 corpus_appended = distill_res.appended;
-                corpus_skipped = distill_res.records.len().saturating_sub(distill_res.appended);
+                corpus_skipped = distill_res
+                    .records
+                    .len()
+                    .saturating_sub(distill_res.appended);
                 cursor_after = distill_res.high_seq;
                 did_distill = true;
                 let out_mode = if status_str == "PROMOTED" {
@@ -6906,7 +7968,10 @@ pub fn run_spine_learning_cycle(cfg: &SpineCycleConfig) -> Result<JsonValue> {
                 let distill_res =
                     distill_board_to_corpus_dir(&clean_board, &clean_state, cfg.limit)?;
                 corpus_appended = distill_res.appended;
-                corpus_skipped = distill_res.records.len().saturating_sub(distill_res.appended);
+                corpus_skipped = distill_res
+                    .records
+                    .len()
+                    .saturating_sub(distill_res.appended);
                 cursor_after = distill_res.high_seq;
                 did_distill = true;
             }
@@ -6945,21 +8010,45 @@ pub fn run_spine_learning_cycle(cfg: &SpineCycleConfig) -> Result<JsonValue> {
     );
     receipt.insert("sleep_status".to_string(), JsonValue::Str(sleep_status));
     receipt.insert("loadavg1".to_string(), JsonValue::Float(eval_loadavg));
-    receipt.insert("candidate_block_sha256".to_string(), JsonValue::Str(candidate_sha));
-    receipt.insert("spine_run_id".to_string(), JsonValue::Str(verified_spine.run_id));
-    receipt.insert("after_seq_before".to_string(), JsonValue::Int(cursor_before as i64));
-    receipt.insert("after_seq_after".to_string(), JsonValue::Int(cursor_after as i64));
-    receipt.insert("lessons_tapped".to_string(), JsonValue::Int(lessons_tapped as i64));
+    receipt.insert(
+        "candidate_block_sha256".to_string(),
+        JsonValue::Str(candidate_sha),
+    );
+    receipt.insert(
+        "spine_run_id".to_string(),
+        JsonValue::Str(verified_spine.run_id),
+    );
+    receipt.insert(
+        "after_seq_before".to_string(),
+        JsonValue::Int(cursor_before as i64),
+    );
+    receipt.insert(
+        "after_seq_after".to_string(),
+        JsonValue::Int(cursor_after as i64),
+    );
+    receipt.insert(
+        "lessons_tapped".to_string(),
+        JsonValue::Int(lessons_tapped as i64),
+    );
     receipt.insert("did_distill".to_string(), JsonValue::Bool(did_distill));
-    receipt.insert("corpus_appended".to_string(), JsonValue::Int(corpus_appended as i64));
-    receipt.insert("corpus_skipped".to_string(), JsonValue::Int(corpus_skipped as i64));
+    receipt.insert(
+        "corpus_appended".to_string(),
+        JsonValue::Int(corpus_appended as i64),
+    );
+    receipt.insert(
+        "corpus_skipped".to_string(),
+        JsonValue::Int(corpus_skipped as i64),
+    );
     receipt.insert("ts".to_string(), JsonValue::Int(now_ts));
 
     let receipt_val = JsonValue::Object(receipt);
     if cfg.apply {
         let mut payload = receipt_val.to_json_string();
         payload.push('\n');
-        atomic_write_0600(&clean_state.join("sleep_cycle_last.json"), payload.as_bytes())?;
+        atomic_write_0600(
+            &clean_state.join("sleep_cycle_last.json"),
+            payload.as_bytes(),
+        )?;
     }
 
     Ok(receipt_val)

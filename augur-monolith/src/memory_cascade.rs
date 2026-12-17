@@ -637,11 +637,7 @@ pub fn run_memory_cascade(
 
     if resolved.active.is_empty() || q_term_set.is_empty() {
         let abstain = cfg.abstention_enabled && query_targets_factual_key;
-        let uncovered_keys = if abstain {
-            structured_keys
-        } else {
-            Vec::new()
-        };
+        let uncovered_keys = if abstain { structured_keys } else { Vec::new() };
         let directive = if abstain {
             if uncovered_keys.is_empty() {
                 Some(ABSTAIN_DIRECTIVE.to_string())
@@ -660,9 +656,8 @@ pub fn run_memory_cascade(
             cycle_broken_ids: resolved.cycle_broken_ids,
             uncovered_keys,
             abstain_recommended: abstain,
-            abstention_reason: abstain.then(|| {
-                "zero verified active records matched factual key query".to_string()
-            }),
+            abstention_reason: abstain
+                .then(|| "zero verified active records matched factual key query".to_string()),
             abstention_directive: directive,
             query_targets_factual_key,
             verified_hit_count: 0,
@@ -793,7 +788,12 @@ pub fn run_memory_cascade(
             .cmp(&a.record.verified)
             .then_with(|| b_hit.total_score_milli.cmp(&a.total_score_milli))
             .then_with(|| b_hit.record.updated_at_unix.cmp(&a.record.updated_at_unix))
-            .then_with(|| a.record.plane.priority().cmp(&b_hit.record.plane.priority()))
+            .then_with(|| {
+                a.record
+                    .plane
+                    .priority()
+                    .cmp(&b_hit.record.plane.priority())
+            })
             .then_with(|| a.record.id.cmp(&b_hit.record.id))
     });
 
@@ -981,10 +981,7 @@ pub fn render_cascade_sections_tracked(
 
 /// Format ranked cascade hits and optional `[ABSTAIN_IF_UNVERIFIED]` guard into plane-separated
 /// context sections bounded strictly within `max_chars`.
-pub fn format_cascade_context_sections(
-    outcome: &CascadeOutcome,
-    max_chars: usize,
-) -> Vec<String> {
+pub fn format_cascade_context_sections(outcome: &CascadeOutcome, max_chars: usize) -> Vec<String> {
     render_cascade_sections_tracked(outcome, max_chars).sections
 }
 
@@ -1047,7 +1044,11 @@ pub fn render_cascade_with_budget_and_pre_covered(
 ) -> RenderedCascadeSections {
     let evidence_max_chars = evidence_max_chars.min(total_max_chars);
     let structured_keys = extract_structured_keys(query);
-    let is_pre_covered = |sk: &str| pre_covered_keys.iter().any(|pk| pk.eq_ignore_ascii_case(sk));
+    let is_pre_covered = |sk: &str| {
+        pre_covered_keys
+            .iter()
+            .any(|pk| pk.eq_ignore_ascii_case(sk))
+    };
 
     if !pre_covered_keys.is_empty() || pre_covered_factual_query {
         outcome.uncovered_keys.retain(|sk| !is_pre_covered(sk));
@@ -1160,7 +1161,11 @@ fn parse_docset_json_record(val: &JsonValue, idx: usize) -> Result<MemoryRecord>
     let id = match obj.get("id") {
         None => format!("doc_rec_{idx}"),
         Some(JsonValue::Str(s)) if !s.trim().is_empty() => s.trim().to_string(),
-        Some(_) => return Err(invalid_docset_err("docset record id must be a non-empty string")),
+        Some(_) => {
+            return Err(invalid_docset_err(
+                "docset record id must be a non-empty string",
+            ))
+        }
     };
 
     let text = match obj
@@ -1291,9 +1296,8 @@ fn parse_docset_json_record(val: &JsonValue, idx: usize) -> Result<MemoryRecord>
 /// PWD symlink check for relative paths, zero writes).
 pub fn load_docset_records_readonly(path: &Path) -> Result<Vec<MemoryRecord>> {
     if path.is_relative() {
-        let cwd = std::env::current_dir().map_err(|e| {
-            MonolithError::isolation_blocked(format!("current_dir failed: {e}"))
-        })?;
+        let cwd = std::env::current_dir()
+            .map_err(|e| MonolithError::isolation_blocked(format!("current_dir failed: {e}")))?;
         let checked_cwd = assert_isolated_store_path(&cwd)?;
         assert_isolated_store_path(checked_cwd.join(path))?;
         if let Some(pwd_os) = std::env::var_os("PWD") {
@@ -1338,8 +1342,9 @@ pub fn load_docset_records_readonly(path: &Path) -> Result<Vec<MemoryRecord>> {
         if l.is_empty() {
             continue;
         }
-        let val = strict_json_parse(l)
-            .map_err(|e| invalid_docset_err(format!("invalid docset JSONL line {idx}: {}", e.detail)))?;
+        let val = strict_json_parse(l).map_err(|e| {
+            invalid_docset_err(format!("invalid docset JSONL line {idx}: {}", e.detail))
+        })?;
         out.push(parse_docset_json_record(&val, idx)?);
     }
     Ok(out)

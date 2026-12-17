@@ -91,7 +91,11 @@ fn refusals_leave_no_trace() {
     for op in ["claim", "verdict", "publish", "write-memory"] {
         cli(&d, "0", &[op, "--go"], 65);
     }
-    for path in ["private-memory", "memory-v3/store", format!("test.{}.lock.xyz", "DEPLOY").as_str()] {
+    for path in [
+        "private-memory",
+        "memory-v3/store",
+        format!("test.{}.lock.xyz", "DEPLOY").as_str(),
+    ] {
         post(&tmp.0.join(path), "ok", "0", 65);
     }
     assert_eq!(fs::read_dir(&tmp.0).unwrap().count(), 0);

@@ -46,7 +46,8 @@ fn sha256_and_sha512_kats() {
 #[test]
 fn rfc8032_section_7_1_vectors_pass_and_reject_malleable_or_tampered() {
     // Test 1: empty message
-    let pk1 = decode_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a").unwrap();
+    let pk1 =
+        decode_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a").unwrap();
     let sig1 = decode_hex(
         "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155\
          5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
@@ -55,7 +56,8 @@ fn rfc8032_section_7_1_vectors_pass_and_reject_malleable_or_tampered() {
     verify_ed25519(&pk1, b"", &sig1).expect("RFC 8032 vector 1 must verify");
 
     // Test 2: single byte 0x72
-    let pk2 = decode_hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c").unwrap();
+    let pk2 =
+        decode_hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c").unwrap();
     let sig2 = decode_hex(
         "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da\
          085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
@@ -64,7 +66,8 @@ fn rfc8032_section_7_1_vectors_pass_and_reject_malleable_or_tampered() {
     verify_ed25519(&pk2, &[0x72], &sig2).expect("RFC 8032 vector 2 must verify");
 
     // Test 3: two bytes 0xaf, 0x82
-    let pk3 = decode_hex("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025").unwrap();
+    let pk3 =
+        decode_hex("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025").unwrap();
     let sig3 = decode_hex(
         "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac\
          18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a",
@@ -75,7 +78,10 @@ fn rfc8032_section_7_1_vectors_pass_and_reject_malleable_or_tampered() {
     // SPKI DER wrapper support
     let mut spki = decode_hex("302a300506032b6570032100").unwrap();
     spki.extend_from_slice(&pk3);
-    assert_eq!(decode_ed25519_public_key_bytes(&spki).unwrap(), pk3.as_slice());
+    assert_eq!(
+        decode_ed25519_public_key_bytes(&spki).unwrap(),
+        pk3.as_slice()
+    );
     verify_ed25519(&spki, &[0xaf, 0x82], &sig3).expect("SPKI pubkey must verify");
 
     // Tampered message must fail
@@ -96,7 +102,8 @@ fn rfc8032_section_7_1_vectors_pass_and_reject_malleable_or_tampered() {
 
     // Malleable scalar S' = S1 + L passes [S']B == R + [k]A unless canonical S < L is enforced
     let mut malleable = sig1.clone();
-    let s_plus_l = decode_hex("4c8c7872aa064e049dbb3013fbf29380d25bf5f0595bbe24655141438e7a101b").unwrap();
+    let s_plus_l =
+        decode_hex("4c8c7872aa064e049dbb3013fbf29380d25bf5f0595bbe24655141438e7a101b").unwrap();
     malleable[32..64].copy_from_slice(&s_plus_l);
     assert!(matches!(
         verify_ed25519(&pk1, b"", &malleable),
@@ -132,8 +139,14 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
         "{{\"schema\":\"{SCHEMA_LIQUID_BASE_GROUPS}\",\"layer_index\":0,\"matrix_name\":\"w_proj\",\"bits\":4,\"group_size\":2,\"rows\":2,\"cols\":2,\"packed_offset\":0,\"packed_bytes\":2,\"scales_offset\":2,\"scales_bytes\":8,\"packed_sha256\":\"{p_sha}\",\"scales_sha256\":\"{s_sha}\"}}\n"
     );
     let j_sha = sha256_hex(jsonl.as_bytes());
-    assert_eq!(bin_sha, "29f8c5e7b02dc32e127bc1b704879d4d62b7ec3d1bb0fa981ec4d41f63c9d433");
-    assert_eq!(j_sha, "4206216380872e71bca99edeaee99c5325141b02c70e3bc30adac723f372955b");
+    assert_eq!(
+        bin_sha,
+        "29f8c5e7b02dc32e127bc1b704879d4d62b7ec3d1bb0fa981ec4d41f63c9d433"
+    );
+    assert_eq!(
+        j_sha,
+        "4206216380872e71bca99edeaee99c5325141b02c70e3bc30adac723f372955b"
+    );
 
     fs::write(dir.join("liquid_base_groups.jsonl"), &jsonl).unwrap();
     fs::write(dir.join("liquid_base_groups.bin"), &bin2).unwrap();
@@ -181,7 +194,12 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     assert_eq!(l_out.stdout, APACHE_LICENSE_TEXT.as_bytes());
 
     let verify_out = Command::new(bin_exe)
-        .args(["--verify-pack", dir.to_str().unwrap(), "--pubkey-hex", pk_hex])
+        .args([
+            "--verify-pack",
+            dir.to_str().unwrap(),
+            "--pubkey-hex",
+            pk_hex,
+        ])
         .output()
         .unwrap();
     assert!(verify_out.status.success());
@@ -250,7 +268,12 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
         Some(66)
     );
     assert!(Command::new(bin_exe)
-        .args(["--verify-pack", dir.to_str().unwrap(), "--pubkey-hex", pk2_hex])
+        .args([
+            "--verify-pack",
+            dir.to_str().unwrap(),
+            "--pubkey-hex",
+            pk2_hex
+        ])
         .output()
         .unwrap()
         .status
@@ -264,7 +287,12 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     fs::write(dir.join("manifest.json"), &mismatch_emb_manifest).unwrap();
     assert_eq!(
         Command::new(bin_exe)
-            .args(["--verify-pack", dir.to_str().unwrap(), "--pubkey-hex", pk_hex])
+            .args([
+                "--verify-pack",
+                dir.to_str().unwrap(),
+                "--pubkey-hex",
+                pk_hex
+            ])
             .output()
             .unwrap()
             .status
@@ -328,7 +356,10 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
                 .unwrap();
             assert!(out_res.status.success());
             let mode = fs::metadata(&out_file).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600, "output file must have 0o600 permissions under umask {mask}");
+            assert_eq!(
+                mode, 0o600,
+                "output file must have 0o600 permissions under umask {mask}"
+            );
         }
     }
 
@@ -416,7 +447,12 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     let link_pack = temp_dir("link_parent").join("sym_pack");
     symlink(&dir, &link_pack).unwrap();
     let sym_res = Command::new(bin_exe)
-        .args(["--verify-pack", link_pack.to_str().unwrap(), "--pubkey-hex", pk_hex])
+        .args([
+            "--verify-pack",
+            link_pack.to_str().unwrap(),
+            "--pubkey-hex",
+            pk_hex,
+        ])
         .output()
         .unwrap();
     assert_eq!(sym_res.status.code(), Some(65));
@@ -425,9 +461,18 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     let hl_dir = temp_dir("hardlink_pack");
     fs::write(hl_dir.join("manifest.json"), &signed_manifest).unwrap();
     fs::write(hl_dir.join("liquid_base_groups.jsonl"), &jsonl).unwrap();
-    fs::hard_link(dir.join("liquid_base_groups.bin"), hl_dir.join("liquid_base_groups.bin")).unwrap();
+    fs::hard_link(
+        dir.join("liquid_base_groups.bin"),
+        hl_dir.join("liquid_base_groups.bin"),
+    )
+    .unwrap();
     let hl_res = Command::new(bin_exe)
-        .args(["--verify-pack", hl_dir.to_str().unwrap(), "--pubkey-hex", pk_hex])
+        .args([
+            "--verify-pack",
+            hl_dir.to_str().unwrap(),
+            "--pubkey-hex",
+            pk_hex,
+        ])
         .output()
         .unwrap();
     assert_eq!(hl_res.status.code(), Some(65));
@@ -442,14 +487,24 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     fs::write(orphan_dir.join("manifest.json"), &signed_manifest).unwrap();
     fs::write(orphan_dir.join("liquid_base_groups.jsonl"), &jsonl).unwrap();
     let orphan_res = Command::new(bin_exe)
-        .args(["--verify-pack", orphan_dir.to_str().unwrap(), "--pubkey-hex", pk_hex])
+        .args([
+            "--verify-pack",
+            orphan_dir.to_str().unwrap(),
+            "--pubkey-hex",
+            pk_hex,
+        ])
         .output()
         .unwrap();
     assert_eq!(orphan_res.status.code(), Some(3));
 
     fs::write(orphan_dir.join("manifest.json"), &meta_only_manifest).unwrap();
     let orphan_jsonl_res = Command::new(bin_exe)
-        .args(["--verify-pack", orphan_dir.to_str().unwrap(), "--pubkey-hex", pk_hex])
+        .args([
+            "--verify-pack",
+            orphan_dir.to_str().unwrap(),
+            "--pubkey-hex",
+            pk_hex,
+        ])
         .output()
         .unwrap();
     assert_eq!(orphan_jsonl_res.status.code(), Some(2));
@@ -458,7 +513,12 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     let _ = fs::remove_file(orphan_dir.join("liquid_base_groups.jsonl"));
     fs::write(orphan_dir.join("liquid_base_groups.bin"), &bin2).unwrap();
     let orphan_bin_res = Command::new(bin_exe)
-        .args(["--verify-pack", orphan_dir.to_str().unwrap(), "--pubkey-hex", pk_hex])
+        .args([
+            "--verify-pack",
+            orphan_dir.to_str().unwrap(),
+            "--pubkey-hex",
+            pk_hex,
+        ])
         .output()
         .unwrap();
     assert_eq!(orphan_bin_res.status.code(), Some(2));
@@ -470,7 +530,12 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     bad_bin[0] ^= 0x01;
     fs::write(dir.join("liquid_base_groups.bin"), &bad_bin).unwrap();
     let tamper_bin_res = Command::new(bin_exe)
-        .args(["--verify-pack", dir.to_str().unwrap(), "--pubkey-hex", pk_hex])
+        .args([
+            "--verify-pack",
+            dir.to_str().unwrap(),
+            "--pubkey-hex",
+            pk_hex,
+        ])
         .output()
         .unwrap();
     assert_eq!(tamper_bin_res.status.code(), Some(2));
@@ -482,7 +547,12 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     );
     fs::write(dir.join("manifest.json"), &slice_only_manifest).unwrap();
     let slice_unbound_res = Command::new(bin_exe)
-        .args(["--verify-pack", dir.to_str().unwrap(), "--pubkey-hex", pk_hex])
+        .args([
+            "--verify-pack",
+            dir.to_str().unwrap(),
+            "--pubkey-hex",
+            pk_hex,
+        ])
         .output()
         .unwrap();
     assert_eq!(slice_unbound_res.status.code(), Some(2));
@@ -498,7 +568,12 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     fs::write(dir.join("manifest.json"), &partial_files_manifest).unwrap();
     assert_eq!(
         Command::new(bin_exe)
-            .args(["--verify-pack", dir.to_str().unwrap(), "--pubkey-hex", pk_hex])
+            .args([
+                "--verify-pack",
+                dir.to_str().unwrap(),
+                "--pubkey-hex",
+                pk_hex
+            ])
             .output()
             .unwrap()
             .status
@@ -515,7 +590,12 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     fs::write(dir.join("manifest.json"), &conflict_bin_manifest).unwrap();
     assert_eq!(
         Command::new(bin_exe)
-            .args(["--verify-pack", dir.to_str().unwrap(), "--pubkey-hex", pk_hex])
+            .args([
+                "--verify-pack",
+                dir.to_str().unwrap(),
+                "--pubkey-hex",
+                pk_hex
+            ])
             .output()
             .unwrap()
             .status
@@ -537,7 +617,12 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     );
     fs::write(dir.join("manifest.json"), &bad_slice_manifest).unwrap();
     let slice_tamper_res = Command::new(bin_exe)
-        .args(["--verify-pack", dir.to_str().unwrap(), "--pubkey-hex", pk_hex])
+        .args([
+            "--verify-pack",
+            dir.to_str().unwrap(),
+            "--pubkey-hex",
+            pk_hex,
+        ])
         .output()
         .unwrap();
     assert_eq!(slice_tamper_res.status.code(), Some(2));
@@ -579,7 +664,12 @@ fn signed_pack_verify_infer_tamper_symlink_and_readonly_gate() {
     let bad_manifest = signed_manifest.replacen(sig_hex, &format!("{}00", &sig_hex[..126]), 1);
     fs::write(dir.join("manifest.json"), &bad_manifest).unwrap();
     let bad_sig_res = Command::new(bin_exe)
-        .args(["--verify-pack", dir.to_str().unwrap(), "--pubkey-hex", pk_hex])
+        .args([
+            "--verify-pack",
+            dir.to_str().unwrap(),
+            "--pubkey-hex",
+            pk_hex,
+        ])
         .output()
         .unwrap();
     assert_eq!(bad_sig_res.status.code(), Some(66));

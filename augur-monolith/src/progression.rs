@@ -70,7 +70,12 @@ pub(super) fn guard_path(path: &Path) -> Result<()> {
         .to_string_lossy()
         .to_ascii_lowercase()
         .replace("_", "-");
-    require(!crate::security::reserved_lock(&s) && !s.contains("private-memory") && !crate::security::restricted_fragment(&s, crate::security::PRIVATE_STORE_DENY) && !s.contains("memory-v3"))?;
+    require(
+        !crate::security::reserved_lock(&s)
+            && !s.contains("private-memory")
+            && !crate::security::restricted_fragment(&s, crate::security::PRIVATE_STORE_DENY)
+            && !s.contains("memory-v3"),
+    )?;
     assert_isolated_store_path(path)?;
     Ok(())
 }
