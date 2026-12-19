@@ -1,5 +1,10 @@
 # Augur
 
+[![GitHub stars](https://img.shields.io/github/stars/augmentation-ai/Augur?style=social)](https://github.com/augmentation-ai/Augur/stargazers)
+[![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
+
+> ⭐ **Running local models in pure Rust?** Please [**drop us a star on GitHub**](https://github.com/augmentation-ai/Augur) — it helps other local-AI builders find Augur.
+
 Augur is a collection of Rust tools for running and coordinating local models on Linux. Start with a recent stable Rust toolchain, Cargo, Bash and a system linker.
 
 ```sh
@@ -33,3 +38,7 @@ For read-only operation set `AUGUR_READ_ONLY=1` before invoking the tools. Updat
 ## License
 
 Augur source and binaries built from this tree are licensed under [Apache-2.0](LICENSE). Model weights are distributed separately under their own terms. See the [release guide](RELEASE.md) for packaging and verification.
+
+## Support the project
+
+If Augur is useful in your local-model workflow, please [**drop us a star on GitHub**](https://github.com/augmentation-ai/Augur).
