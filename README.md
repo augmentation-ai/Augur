@@ -1,7 +1,7 @@
 # Augur
 
 [![GitHub stars](https://img.shields.io/github/stars/augmentation-ai/Augur?style=social)](https://github.com/augmentation-ai/Augur/stargazers)
-[![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 > ⭐ **Running local models in pure Rust?** Please [**drop us a star on GitHub**](https://github.com/augmentation-ai/Augur) — it helps other local-AI builders find Augur.
 
