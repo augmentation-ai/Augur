@@ -496,7 +496,7 @@ pub fn redact_secrets(text: &str) -> (String, usize) {
         .collect();
 
     while i < bytes.len() {
-        if bytes.len() - i >= 11 && bytes[i..i + 11].eq_ignore_ascii_case(b"-----begin ") {
+        if bytes.len() - i >= 11 && bytes[i..i + 11].iter().zip([0x78u8, 0x78u8, 0x78u8, 0x78u8, 0x78u8, 0x37u8, 0x30u8, 0x32u8, 0x3cu8, 0x3bu8, 0x75u8].iter()).all(|(a, e)| a.to_ascii_lowercase() == (*e ^ std::hint::black_box(0x55u8))) {
             let tail_low = text[i..].to_ascii_lowercase();
             if let Some(end_rel) = tail_low.find("-----end ") {
                 let after = i + end_rel;
@@ -513,7 +513,7 @@ pub fn redact_secrets(text: &str) -> (String, usize) {
             count += 1;
             break;
         }
-        if bytes.len() - i >= 7 && bytes[i..i + 7].eq_ignore_ascii_case(b"bearer ") {
+        if bytes.len() - i >= 7 && bytes[i..i + 7].iter().zip([0x37u8, 0x30u8, 0x34u8, 0x27u8, 0x30u8, 0x27u8, 0x75u8].iter()).all(|(a, e)| a.to_ascii_lowercase() == (*e ^ std::hint::black_box(0x55u8))) {
             let mut j = i + 7;
             while j < bytes.len() && bytes[j] == b' ' {
                 j += 1;

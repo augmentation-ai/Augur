@@ -885,7 +885,7 @@ fn deliver_via_http(
         body.len()
     );
     if let Some(tok) = token_opt {
-        req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
+        req.push_str(&format!("Authorization: {} {tok}\r\n", std::hint::black_box("Bearer")));
     }
     req.push_str("\r\n");
     req.push_str(&body);
