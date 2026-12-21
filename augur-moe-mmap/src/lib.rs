@@ -1,16 +1,22 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! Zero-dependency native Rust MoE GGUF v3 parser, POSIX mmap/madvise expert frustum
 //! streamer (supporting server host & Android Pixel 7 8GB / S25 Ultra 12GB budgets),
 //! additive Pass-1B/LoRA delta overlay, and zero-copy KV-cache snapshot loader.
 
+#[expect(clippy::useless_conversion, clippy::unnecessary_cast, reason = "existing expert zip and phase cast in pinned frustum")]
 pub mod frustum;
+#[expect(clippy::manual_is_multiple_of, reason = "existing block-size check in pinned gguf")]
 pub mod gguf;
+#[expect(clippy::chunks_exact_to_as_chunks, reason = "existing overlay byte decoders in pinned lora_kv")]
 pub mod lora_kv;
 pub mod multi_moe;
 pub mod posix_mmap;
+
+pub use posix_mmap::{
+    coalesce_prefault_spans, PrefaultBatchReport, PrefaultPlan, PrefaultTelemetry,
+};
 
 use std::fmt;
 
@@ -47,12 +53,10 @@ impl DeviceRamProfile {
 
     pub fn max_expert_bytes(&self) -> usize {
         match self {
-            DeviceRamProfile::Pixel7 => 2_684_354_560,   // 2.5 GiB
-            DeviceRamProfile::S25Ultra => 4_831_838_208, // 4.5 GiB
+            DeviceRamProfile::Pixel7 => 2_684_354_560,        // 2.5 GiB
+            DeviceRamProfile::S25Ultra => 4_831_838_208,      // 4.5 GiB
             DeviceRamProfile::Server8G => 8 * 1024 * 1024 * 1024, // 8.0 GiB
-            DeviceRamProfile::Custom {
-                max_expert_bytes, ..
-            } => *max_expert_bytes,
+            DeviceRamProfile::Custom { max_expert_bytes, .. } => *max_expert_bytes,
         }
     }
 
@@ -61,9 +65,7 @@ impl DeviceRamProfile {
             DeviceRamProfile::Pixel7 => 640 * 1024 * 1024,
             DeviceRamProfile::S25Ultra => 1228 * 1024 * 1024,
             DeviceRamProfile::Server8G => 4 * 1024 * 1024 * 1024,
-            DeviceRamProfile::Custom {
-                max_pinned_bytes, ..
-            } => *max_pinned_bytes,
+            DeviceRamProfile::Custom { max_pinned_bytes, .. } => *max_pinned_bytes,
         }
     }
 
@@ -161,13 +163,7 @@ impl MoeMmapError {
 
 impl fmt::Display for MoeMmapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "[{} rc={}] {}",
-            self.code,
-            self.exit_code(),
-            self.message
-        )
+        write!(f, "[{} rc={}] {}", self.code, self.exit_code(), self.message)
     }
 }
 
@@ -218,8 +214,8 @@ impl Sha256 {
     pub fn new() -> Self {
         Self {
             state: [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-                0x5be0cd19,
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
             ],
             buf: [0u8; 64],
             buf_len: 0,
@@ -255,27 +251,20 @@ impl Sha256 {
 
     fn compress(&mut self, block: &[u8; 64]) {
         let mut w = [0u32; 64];
-        for (i, slot) in w.iter_mut().take(16).enumerate() {
+        for (i, word) in w.iter_mut().take(16).enumerate() {
             let j = i * 4;
-            *slot = u32::from_be_bytes([block[j], block[j + 1], block[j + 2], block[j + 3]]);
+            *word = u32::from_be_bytes([block[j], block[j + 1], block[j + 2], block[j + 3]]);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
-            let temp1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K256[i])
-                .wrapping_add(w[i]);
+            let temp1 = h.wrapping_add(s1).wrapping_add(ch).wrapping_add(K256[i]).wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let temp2 = s0.wrapping_add(maj);
@@ -301,11 +290,7 @@ impl Sha256 {
     pub fn finalize(mut self) -> [u8; 32] {
         let bit_len = self.total_len.wrapping_mul(8);
         self.update(&[0x80]);
-        let zero_pad = if self.buf_len <= 56 {
-            56 - self.buf_len
-        } else {
-            64 - self.buf_len + 56
-        };
+        let zero_pad = if self.buf_len <= 56 { 56 - self.buf_len } else { 64 - self.buf_len + 56 };
         let zeros = [0u8; 64];
         self.update(&zeros[..zero_pad]);
         self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
@@ -379,3 +364,6 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
     }
     diff == 0
 }
+
+#[expect(clippy::chunks_exact_to_as_chunks, reason = "existing mesh byte decoder in pinned mesh")]
+pub mod mesh;

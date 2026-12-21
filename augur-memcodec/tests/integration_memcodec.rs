@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -32,18 +32,8 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 #[test]
 fn mmu_paging_supersession_cycles_and_deterministic_ties() {
-    assert_eq!(
-        PageTable::new(MIN_ATTENTION_SLOTS - 1)
-            .unwrap_err()
-            .exit_code,
-        65
-    );
-    assert_eq!(
-        PageTable::new(MAX_ATTENTION_SLOTS + 1)
-            .unwrap_err()
-            .exit_code,
-        65
-    );
+    assert_eq!(PageTable::new(MIN_ATTENTION_SLOTS - 1).unwrap_err().exit_code, 65);
+    assert_eq!(PageTable::new(MAX_ATTENTION_SLOTS + 1).unwrap_err().exit_code, 65);
 
     let mut pt = PageTable::new(512).unwrap();
     let mut tags_a = BTreeSet::new();
@@ -223,11 +213,7 @@ fn kv_store_compile_once_tamper_detection_and_orphan_gc() {
         ..spec.clone()
     };
     let d_key = KvPageStore::page_key(&d_spec.content_sha256, &d_spec.model_fingerprint);
-    symlink(
-        dir.join("nonexistent_target"),
-        dir.join(format!("{d_key}.manifest")),
-    )
-    .unwrap();
+    symlink(dir.join("nonexistent_target"), dir.join(format!("{d_key}.manifest"))).unwrap();
     assert_eq!(store.get_if_valid(&d_spec).unwrap_err().exit_code, 65);
 
     let half_spec = KvPageSpec {
@@ -235,11 +221,7 @@ fn kv_store_compile_once_tamper_detection_and_orphan_gc() {
         ..spec.clone()
     };
     let half_key = KvPageStore::page_key(&half_spec.content_sha256, &half_spec.model_fingerprint);
-    fs::write(
-        dir.join(format!("{half_key}.manifest")),
-        b"schema=augur.memcodec.kvpage/1\n",
-    )
-    .unwrap();
+    fs::write(dir.join(format!("{half_key}.manifest")), b"schema=augur.memcodec.kvpage/1\n").unwrap();
     assert_eq!(store.get_if_valid(&half_spec).unwrap_err().exit_code, 65);
 
     // Uppercase hex & NaN/Inf tensors refused rc=65
@@ -365,9 +347,7 @@ fn rope_stitcher_standard_and_yarn_proportional_parity_and_reversibility() {
             num_kv_heads,
             head_dim,
             0,
-            RopeMode::Standard {
-                theta_base: 10_000.0
-            }
+            RopeMode::Standard { theta_base: 10_000.0 }
         )
         .unwrap_err()
         .exit_code,
@@ -444,41 +424,13 @@ fn memory_trie_drafter_is_100_percent_lossless() {
 }
 
 #[test]
-fn registry_enforces_allowlist_and_license_and_routes_deterministically() {
+fn registry_enforces_30579_allowlist_and_license_and_routes_deterministically() {
     let mut reg = WeightRegistry::new();
     let packs = [
-        (
-            "gemma-4-e4b",
-            "google/gemma-4-E4B-it",
-            "gemma",
-            "general",
-            3500,
-            2,
-        ),
-        (
-            "gemma-4-26b",
-            "google/gemma-4-26B-A4B-it-qat",
-            "gemma",
-            "general",
-            16000,
-            4,
-        ),
-        (
-            "gpt-oss-20b",
-            "openai/gpt-oss-20b",
-            "apache-2.0",
-            "code",
-            14000,
-            3,
-        ),
-        (
-            "gpt-oss-120b",
-            "openai/gpt-oss-120b",
-            "apache-2.0",
-            "reasoning",
-            68000,
-            5,
-        ),
+        ("gemma-4-e4b", "google/gemma-4-E4B-it", "gemma", "general", 3500, 2),
+        ("gemma-4-26b", "google/gemma-4-26B-A4B-it-qat", "gemma", "general", 16000, 4),
+        ("gpt-oss-20b", "openai/gpt-oss-20b", "apache-2.0", "code", 14000, 3),
+        ("gpt-oss-120b", "openai/gpt-oss-120b", "apache-2.0", "reasoning", 68000, 5),
     ];
     for (id, origin, lic, domain, ram, tier) in packs {
         reg.register(WeightPack {
@@ -498,7 +450,7 @@ fn registry_enforces_allowlist_and_license_and_routes_deterministically() {
     assert_eq!(reg.route("general", 8000).unwrap().pack_id, "gemma-4-e4b");
     assert_eq!(reg.route("general", 20000).unwrap().pack_id, "gemma-4-26b");
 
-    // Unlisted origin, empty repo suffix, and invalid/mismatched licenses refused rc=65
+    // Non-Western origin, empty repo suffix, and invalid/mismatched licenses refused rc=65
     let base_pack = WeightPack {
         pack_id: "p_test".to_string(),
         origin: "openai/gpt-oss-20b".to_string(),
@@ -557,8 +509,8 @@ fn registry_enforces_allowlist_and_license_and_routes_deterministically() {
     conflict_reg
         .register(WeightPack {
             pack_id: "aug-pack-1".to_string(),
-            origin: "meta-llama/llama-3-8b-instruct".to_string(),
-            license: "llama3".to_string(),
+            origin: "augmentation-ai/domain-pack-1".to_string(),
+            license: "proprietary".to_string(),
             domain: "general".to_string(),
             ram_mb: 1024,
             capability_tier: 2,
@@ -588,41 +540,29 @@ fn registry_enforces_allowlist_and_license_and_routes_deterministically() {
         "pack_id=p1\norigin=google/gemma-4-E4B-it\ndomain=general\nram_mb=3500\ncapability_tier=2\nweights_sha256={}\nmodel_fingerprint=fp1\n",
         sha256_hex(b"p1")
     );
-    assert_eq!(
-        parse_and_validate_pack_manifest(&missing_lic)
-            .unwrap_err()
-            .exit_code,
-        65
-    );
+    assert_eq!(parse_and_validate_pack_manifest(&missing_lic).unwrap_err().exit_code, 65);
 
     let null_lic = format!(
         "pack_id=p2\norigin=google/gemma-4-E4B-it\nlicense=null\ndomain=general\nram_mb=3500\ncapability_tier=2\nweights_sha256={}\nmodel_fingerprint=fp2\n",
         sha256_hex(b"p2")
     );
-    assert_eq!(
-        parse_and_validate_pack_manifest(&null_lic)
-            .unwrap_err()
-            .exit_code,
-        65
-    );
+    assert_eq!(parse_and_validate_pack_manifest(&null_lic).unwrap_err().exit_code, 65);
 }
 
 #[test]
 fn isolated_store_and_symlink_and_hardlink_guards_fail_closed() {
     for protected in [
-        "workspace-board/kv",
-        "/fixture/workspace-board/events.jsonl",
-        "/fixture/work/board.jsonl",
-        "/fixture/memory-v3/store/data.db",
+        "aug-bus/kv",
+        "/tmp/aug-bus/events.jsonl",
+        "/tmp/work/board.jsonl",
+        "/tmp/aug-bus/live-store/data.db",
     ] {
         let err = check_isolated_store_path(&PathBuf::from(protected)).unwrap_err();
         assert_eq!(err.exit_code, 65);
         assert_eq!(err.code, "isolated_store_refusal");
     }
     assert_eq!(
-        KvPageStore::open_or_create("workspace-board/kv")
-            .unwrap_err()
-            .exit_code,
+        KvPageStore::open_or_create("aug-bus/kv").unwrap_err().exit_code,
         65
     );
 
@@ -634,30 +574,22 @@ fn isolated_store_and_symlink_and_hardlink_guards_fail_closed() {
     let sym_file = dir.join("sym.txt");
     symlink(&real_file, &sym_file).unwrap();
     assert_eq!(validate_path_nofollow(&sym_file).unwrap_err().exit_code, 65);
-    assert_eq!(
-        open_regular_nofollow_ro(&sym_file, 1024)
-            .unwrap_err()
-            .exit_code,
-        65
-    );
+    assert_eq!(open_regular_nofollow_ro(&sym_file, 1024).unwrap_err().exit_code, 65);
 
     // Hardlink nlink != 1 rejected
     let hard_file = dir.join("hard.txt");
     fs::hard_link(&real_file, &hard_file).unwrap();
-    assert_eq!(
-        open_regular_nofollow_ro(&hard_file, 1024)
-            .unwrap_err()
-            .exit_code,
-        65
-    );
+    assert_eq!(open_regular_nofollow_ro(&hard_file, 1024).unwrap_err().exit_code, 65);
 
     // Bare single-component relative path in atomic_write_0600_nofollow & acquire_flock_exclusive works cleanly
     let prev_cwd = std::env::current_dir().unwrap();
     std::env::set_current_dir(&dir).unwrap();
-    augur_memcodec::security::atomic_write_0600_nofollow(&PathBuf::from("bare_rel.txt"), b"ok")
-        .unwrap();
-    let guard =
-        augur_memcodec::security::acquire_flock_exclusive(&PathBuf::from("bare.lock")).unwrap();
+    augur_memcodec::security::atomic_write_0600_nofollow(
+        &PathBuf::from("bare_rel.txt"),
+        b"ok",
+    )
+    .unwrap();
+    let guard = augur_memcodec::security::acquire_flock_exclusive(&PathBuf::from("bare.lock")).unwrap();
     drop(guard);
     std::env::set_current_dir(&prev_cwd).unwrap();
     assert_eq!(fs::read(dir.join("bare_rel.txt")).unwrap(), b"ok");

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://augur.local/schemas/augur-daemon.v1.schema.json",
+  "title": "Augur Always-On Parallel Multi-Subsystem Daemon Protocol v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "event"],
+  "properties": {
+    "schema_version": { "const": "augur.daemon/1" },
+    "event": {
+      "type": "string",
+      "enum": ["surfacing", "memory_lookup", "thinking", "reply", "done", "error", "status"]
+    },
+    "ok": { "type": "boolean" },
+    "online": { "type": "boolean" },
+    "rc": { "type": "integer" },
+    "uptime_ticks": { "type": "integer", "minimum": 0 },
+    "background_focus": { "type": "string", "maxLength": 1024 },
+    "recent_thoughts": {
+      "type": "array",
+      "items": { "type": "string", "maxLength": 512 }
+    },
+    "preempt_ms": { "type": "number", "minimum": 0 },
+    "recalled_count": { "type": "integer", "minimum": 0 },
+    "episodes": { "type": "array" },
+    "thought": { "type": "string", "maxLength": 2048 },
+    "reply": { "type": "string", "maxLength": 4096 },
+    "utterance_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "resumed_background": { "type": "boolean" },
+    "external_api_calls_in_bg": { "type": "integer", "const": 0 },
+    "compute_pool_workers": { "type": "integer", "minimum": 1 },
+    "harmony_state": { "type": "string", "enum": ["harmonious", "yielding", "degraded"] },
+    "worker_pids": {
+      "type": "array",
+      "items": { "type": "integer", "minimum": 1 }
+    },
+    "subsystems": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["thread_alive", "tick_count", "last_tick_ms", "lag_ms"],
+        "properties": {
+          "thread_alive": { "type": "boolean" },
+          "tick_count": { "type": "integer", "minimum": 0 },
+          "last_tick_ms": { "type": "number", "minimum": 0 },
+          "lag_ms": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "error": { "type": "string", "maxLength": 512 }
+  }
+}

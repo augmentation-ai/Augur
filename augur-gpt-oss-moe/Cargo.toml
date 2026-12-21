@@ -1,6 +1,5 @@
 # Copyright 2026 Augmentation AI
 # SPDX-License-Identifier: Apache-2.0
-# Modified for the public distribution.
 [package]
 name = "augur_gpt_oss_moe"
 version = "0.1.0"
@@ -17,6 +16,7 @@ name = "augur-gpt-oss-moe"
 path = "src/main.rs"
 
 [dependencies]
+augur_moe_mmap = { path = "../augur-moe-mmap" }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

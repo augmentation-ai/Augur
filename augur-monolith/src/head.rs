@@ -1,6 +1,5 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! Native Pixel 7 / S25 sovereign head core: Panksepp drives, criticality regulation,
 //! bounded living tick, and jailed read-only tool policy refusing raw shell metachars & symlinks.
@@ -12,12 +11,8 @@ use std::path::Path;
 
 pub const SCHEMA_HEAD_TICK: &str = "augur.head-tick/1";
 
-const SHELL_METACHARS: &[char] = &[
-    '|', '&', ';', '$', '`', '>', '<', '(', ')', '{', '}', '\n', '\r',
-];
-const ALLOWED_RO_COMMANDS: &[&str] = &[
-    "status", "health", "recall", "bus-tap", "devices", "inspect",
-];
+const SHELL_METACHARS: &[char] = &['|', '&', ';', '$', '`', '>', '<', '(', ')', '{', '}', '\n', '\r'];
+const ALLOWED_RO_COMMANDS: &[&str] = &["status", "health", "recall", "bus-tap", "devices", "inspect"];
 
 #[derive(Debug, Clone)]
 pub struct PankseppDrives {
@@ -63,8 +58,7 @@ impl SovereignHeadState {
         self.cycle = self.cycle.saturating_add(1);
         let clamped = stimulus_norm.clamp(0.0, 2.0);
         // Regulated critical homeostasis around 1.0
-        self.criticality =
-            (0.85 * self.criticality + 0.15 * (0.9 + 0.1 * clamped)).clamp(0.75, 1.25);
+        self.criticality = (0.85 * self.criticality + 0.15 * (0.9 + 0.1 * clamped)).clamp(0.75, 1.25);
         self.drives.seeking = (0.9 * self.drives.seeking + 0.1 * clamped.min(1.0)).clamp(0.1, 0.95);
         self.drives.care = (self.drives.care * 0.98 + 0.012).clamp(0.2, 0.95);
         Ok(())
@@ -73,11 +67,7 @@ impl SovereignHeadState {
 
 /// Jailed read-only policy check refusing raw shell metacharacters, unallowlisted commands,
 /// traversal `..`, or symlink paths.
-pub fn check_jailed_ro_action(
-    command: &str,
-    args: &[&str],
-    target_path: Option<&Path>,
-) -> Result<()> {
+pub fn check_jailed_ro_action(command: &str, args: &[&str], target_path: Option<&Path>) -> Result<()> {
     let cmd = command.trim();
     if cmd.is_empty() || !ALLOWED_RO_COMMANDS.contains(&cmd) {
         return Err(MonolithError::policy_blocked(format!(
@@ -85,15 +75,11 @@ pub fn check_jailed_ro_action(
         )));
     }
     if cmd.chars().any(|c| SHELL_METACHARS.contains(&c)) {
-        return Err(MonolithError::policy_blocked(
-            "shell metacharacter in command refused",
-        ));
+        return Err(MonolithError::policy_blocked("shell metacharacter in command refused"));
     }
     for arg in args {
         if arg.contains("..") || arg.chars().any(|c| SHELL_METACHARS.contains(&c)) {
-            return Err(MonolithError::policy_blocked(
-                "unsafe traversal or shell metachar in args",
-            ));
+            return Err(MonolithError::policy_blocked("unsafe traversal or shell metachar in args"));
         }
     }
     if let Some(p) = target_path {
@@ -105,19 +91,10 @@ pub fn check_jailed_ro_action(
 pub fn head_status_map(st: &SovereignHeadState) -> BTreeMap<String, crate::security::JsonValue> {
     use crate::security::JsonValue;
     let mut m = BTreeMap::new();
-    m.insert(
-        "schema".to_string(),
-        JsonValue::Str(SCHEMA_HEAD_TICK.to_string()),
-    );
+    m.insert("schema".to_string(), JsonValue::Str(SCHEMA_HEAD_TICK.to_string()));
     m.insert("cycle".to_string(), JsonValue::Int(st.cycle as i64));
-    m.insert(
-        "criticality".to_string(),
-        JsonValue::Float(st.criticality as f64),
-    );
-    m.insert(
-        "seeking".to_string(),
-        JsonValue::Float(st.drives.seeking as f64),
-    );
+    m.insert("criticality".to_string(), JsonValue::Float(st.criticality as f64));
+    m.insert("seeking".to_string(), JsonValue::Float(st.drives.seeking as f64));
     m.insert("care".to_string(), JsonValue::Float(st.drives.care as f64));
     m
 }

@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://augmentationai.com/schemas/augur/multitoken-head.v1.schema.json",
+  "title": "AugurMultiTokenHeadEnsemble",
+  "description": "Medusa-style parallel multi-token chunk prediction heads layered onto Stage 1 liquid-FFN / sovereign hidden states with exact greedy lossless verification, latent concept-step bounds, SafeTensors F32 weights, and SHA-256 integrity pinning.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "ensemble_id",
+    "num_heads",
+    "d_model",
+    "vocab_size",
+    "lossless_verify_mode",
+    "liquid_block_compat",
+    "latent_step",
+    "weights_file",
+    "weights_sha256",
+    "tensor_count",
+    "provenance"
+  ],
+  "properties": {
+    "schema_version": { "const": "augur.multitoken-head/1" },
+    "ensemble_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9._-]+$"
+    },
+    "num_heads": { "type": "integer", "minimum": 4, "maximum": 8 },
+    "d_model": { "type": "integer", "minimum": 4, "multipleOf": 4 },
+    "vocab_size": { "type": "integer", "minimum": 2 },
+    "lossless_verify_mode": {
+      "type": "string",
+      "enum": ["exact_greedy_argmax"]
+    },
+    "liquid_block_compat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parent_schema_version", "parent_block_sha256", "recall_k"],
+      "properties": {
+        "parent_schema_version": { "const": "augur.liquid-ffn-block/1" },
+        "parent_block_sha256": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "recall_k": { "const": 50 }
+      }
+    },
+    "latent_step": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": [
+        "d_latent",
+        "residual_alpha",
+        "min_norm",
+        "max_norm",
+        "min_confidence"
+      ],
+      "properties": {
+        "d_latent": { "type": "integer", "minimum": 4, "multipleOf": 4 },
+        "residual_alpha": {
+          "type": "number",
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0
+        },
+        "min_norm": { "type": "number", "minimum": 0.0 },
+        "max_norm": { "type": "number", "exclusiveMinimum": 0.0 },
+        "min_confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+      }
+    },
+    "weights_file": { "const": "heads.safetensors" },
+    "weights_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "tensor_count": { "type": "integer", "minimum": 16 },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trainer_mode",
+        "base_spine_frozen",
+        "offline_only",
+        "created_utc"
+      ],
+      "properties": {
+        "trainer_mode": {
+          "type": "string",
+          "enum": ["synthetic_init", "frozen_spine_offline", "distilled_trace"]
+        },
+        "base_spine_frozen": { "const": true },
+        "offline_only": { "const": true },
+        "created_utc": { "type": "string", "minLength": 10, "maxLength": 40 }
+      }
+    }
+  }
+}

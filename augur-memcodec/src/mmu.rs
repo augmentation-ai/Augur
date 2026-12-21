@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 //! Virtual Context MMU: PageTable + deterministic BM25 / exact-tag / cycle-safe supersession pager.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -131,11 +131,7 @@ impl PageTable {
         Ok((active, superseded))
     }
 
-    pub fn page_for_query(
-        &self,
-        query: &str,
-        query_tags: &BTreeSet<String>,
-    ) -> Result<PagedContext> {
+    pub fn page_for_query(&self, query: &str, query_tags: &BTreeSet<String>) -> Result<PagedContext> {
         let (active, superseded_ids) = self.resolve_active()?;
         let query_terms = tokenize(query);
 

@@ -1,10 +1,9 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! Pure-Rust `GptOssForCausalLM` sparse MoE streaming engine matching HuggingFace
 //! Transformers `GptOssForCausalLM`:
-//! - model allowlist (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`)
+//! - #30579 US/Western Apache-2.0 origin gate (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`)
 //! - Strict manifest & config validation (never fabricating missing license, finite positive bounds)
 //! - Learned attention sinks, optional Q/K/V/O/router/expert biases, per-layer sliding window / full causal attention
 //! - Exact YaRN + default RoPE scaling matching `_compute_yarn_parameters`
@@ -18,19 +17,30 @@ use crate::security::{
     validate_dir_nofollow, validate_gpt_oss_origin, verify_sha256sums_entries, JsonValue,
     MAX_TEXT_FILE_BYTES,
 };
-use crate::simd::{dot_f32_bytes, dot_mxfp4_row_prepared, PreparedMxfp4X};
+use crate::simd::{
+    dot_f32_bytes, dot_mxfp4_row_prepared, Q8VnniMatrix, ShortlistVocabQ8, WorkerPoolQ8,
+    PreparedMxfp4X,
+};
 use crate::tokenizer::Tokenizer;
 use crate::{
     InferError, Result, DEFAULT_TOP_K, SCHEMA_GPT_OSS_EXPERT_PACK, SCHEMA_GPT_OSS_SHARD_MANIFEST,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Arc, Mutex, RwLock};
+
+#[expect(dead_code, reason = "the pinned neuron module retains its superseded per-cell planner_prefetch")]
+#[path = "neuron_fastpath.rs"]
+pub mod neuron_fastpath;
+use neuron_fastpath::{Fast, Options as NeuronOptions};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub const EXPERT_PACK_MAGIC: &[u8; 8] = b"AGPXF401";
 pub const MAX_EXPERT_PACK_BYTES: usize = 512 * 1024 * 1024;
 pub const MAX_SEQ_LEN: usize = 4096;
 pub const MAX_WORKERS: usize = 64;
+pub const MAX_PREFIX_CACHE_TOKENS: usize = 4096;
+pub const UNIFORM_O1_ACTIVE_BYTES_BUDGET: usize = 33_554_432;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerAttnType {
@@ -85,12 +95,15 @@ pub struct GptOssConfig {
 }
 
 fn req_pos_usize(v: &JsonValue, key: &str) -> Result<usize> {
-    let raw = v.get(key).and_then(|x| x.as_u64()).ok_or_else(|| {
-        InferError::policy(
-            "invalid_config_field",
-            format!("field '{key}' must be a non-negative integer"),
-        )
-    })?;
+    let raw = v
+        .get(key)
+        .and_then(|x| x.as_u64())
+        .ok_or_else(|| {
+            InferError::policy(
+                "invalid_config_field",
+                format!("field '{key}' must be a non-negative integer"),
+            )
+        })?;
     let val = usize::try_from(raw)
         .map_err(|_| InferError::policy("config_overflow", format!("overflow for '{key}'")))?;
     if val == 0 {
@@ -106,10 +119,7 @@ fn opt_bool_field(obj: &BTreeMap<String, JsonValue>, key: &str, default: bool) -
     match obj.get(key) {
         None => Ok(default),
         Some(v) => v.as_bool().ok_or_else(|| {
-            InferError::policy(
-                "invalid_config_field",
-                format!("field '{key}' must be a boolean"),
-            )
+            InferError::policy("invalid_config_field", format!("field '{key}' must be a boolean"))
         }),
     }
 }
@@ -119,10 +129,7 @@ fn opt_pos_f32_field(obj: &BTreeMap<String, JsonValue>, key: &str, default: f32)
         None => Ok(default),
         Some(v) => {
             let fv = v.as_f64().ok_or_else(|| {
-                InferError::policy(
-                    "invalid_config_field",
-                    format!("field '{key}' must be a number"),
-                )
+                InferError::policy("invalid_config_field", format!("field '{key}' must be a number"))
             })?;
             let f = fv as f32;
             if !fv.is_finite() || !f.is_finite() || f <= 0.0 {
@@ -141,10 +148,7 @@ fn opt_finite_f32_field(obj: &BTreeMap<String, JsonValue>, key: &str, default: f
         None => Ok(default),
         Some(v) => {
             let fv = v.as_f64().ok_or_else(|| {
-                InferError::policy(
-                    "invalid_config_field",
-                    format!("field '{key}' must be a number"),
-                )
+                InferError::policy("invalid_config_field", format!("field '{key}' must be a number"))
             })?;
             let f = fv as f32;
             if !fv.is_finite() || !f.is_finite() {
@@ -163,10 +167,7 @@ fn opt_some_pos_f32(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Opti
         None | Some(JsonValue::Null) => Ok(None),
         Some(v) => {
             let fv = v.as_f64().ok_or_else(|| {
-                InferError::policy(
-                    "invalid_config_field",
-                    format!("field '{key}' must be a number"),
-                )
+                InferError::policy("invalid_config_field", format!("field '{key}' must be a number"))
             })?;
             let f = fv as f32;
             if !fv.is_finite() || !f.is_finite() || f <= 0.0 {
@@ -182,15 +183,13 @@ fn opt_some_pos_f32(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Opti
 
 impl GptOssConfig {
     pub fn from_json(v: &JsonValue) -> Result<Self> {
-        let obj = v.as_obj().ok_or_else(|| {
-            InferError::policy("invalid_config", "manifest config must be an object")
-        })?;
+        let obj = v
+            .as_obj()
+            .ok_or_else(|| InferError::policy("invalid_config", "manifest config must be an object"))?;
         let model_id = obj
             .get("model_id")
             .and_then(|x| x.as_str())
-            .ok_or_else(|| {
-                InferError::policy("missing_model_id", "manifest missing string model_id")
-            })?
+            .ok_or_else(|| InferError::policy("missing_model_id", "manifest missing string model_id"))?
             .to_string();
         // NEVER fabricate `"Apache-2.0"` when `license` is missing, null, or non-string.
         let license = obj
@@ -255,9 +254,8 @@ impl GptOssConfig {
                         "sliding_window must be a positive integer or null",
                     )
                 })?;
-                let w = usize::try_from(sw).map_err(|_| {
-                    InferError::policy("config_overflow", "sliding_window overflow")
-                })?;
+                let w = usize::try_from(sw)
+                    .map_err(|_| InferError::policy("config_overflow", "sliding_window overflow"))?;
                 if w == 0 {
                     return Err(InferError::policy(
                         "invalid_config_field",
@@ -456,6 +454,8 @@ pub struct GptOssTelemetry {
     pub verified_cache_hits: usize,
     pub verified_cache_misses: usize,
     pub tokens_processed: usize,
+    pub active_bytes_per_token: usize,
+    pub prefix_cache_hits: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -497,19 +497,394 @@ struct DenseLayerSlices {
     sinks: Option<(usize, usize)>,
     router_w: (usize, usize),
     router_bias: Option<(usize, usize)>,
+    in_norm_w: Vec<f32>,
+    post_norm_w: Vec<f32>,
+    q_q8: Q8VnniMatrix,
+    k_q8: Q8VnniMatrix,
+    v_q8: Q8VnniMatrix,
+    o_q8: Q8VnniMatrix,
+    router_q8: Q8VnniMatrix,
+    q_bias_f32: Option<Vec<f32>>,
+    k_bias_f32: Option<Vec<f32>>,
+    v_bias_f32: Option<Vec<f32>>,
+    o_bias_f32: Option<Vec<f32>>,
+    sinks_f32: Vec<f32>,
+    router_bias_f32: Option<Vec<f32>>,
+}
+
+#[derive(Debug, Clone)]
+struct PrefixKvCacheEntry {
+    tokens: Vec<u32>,
+    kv: GptOssKvCache,
+    last_logits: Vec<f32>,
+}
+
+// A request owns its candidate until delivery succeeds. Dropping it also
+// discards the proposed LRU promotion without touching committed entries.
+pub(crate) struct PendingPrefix {
+    source: Option<Arc<PrefixKvCacheEntry>>,
+    entry: Arc<PrefixKvCacheEntry>,
+}
+
+const PREFIX_ENTRIES: usize = 4;
+
+fn publish_prefix(
+    entries: &mut Vec<Arc<PrefixKvCacheEntry>>,
+    source: Option<&Arc<PrefixKvCacheEntry>>,
+    entry: Arc<PrefixKvCacheEntry>,
+) {
+    // Oldest first. Promote only after a successful request.
+    if let Some(i) = entries.iter().position(|e| source.is_some_and(|s| Arc::ptr_eq(e, s))) {
+        let used = entries.remove(i);
+        entries.push(used);
+    }
+    entries.retain(|e| e.tokens != entry.tokens);
+    entries.push(entry);
+    while entries.len() > PREFIX_ENTRIES
+        || entries.iter().map(|e| e.tokens.len()).sum::<usize>() > MAX_PREFIX_CACHE_TOKENS
+    {
+        entries.remove(0);
+    }
+}
+
+fn check_client(alive: &mut dyn FnMut() -> bool) -> Result<()> {
+    if alive() {
+        Ok(())
+    } else {
+        Err(InferError::new("stream_aborted", "client disconnected"))
+    }
+}
+
+struct Dense(Option<MmapFile>);
+impl Dense {
+    fn slice(&self, offset: usize, len: usize) -> Result<&[u8]> {
+        self.0.as_ref().ok_or_else(|| InferError::policy("peer_only", "no dense spine"))?.slice(offset, len)
+    }
+}
+
+type RouteCounts = BTreeMap<(usize, usize), u64>;
+type TraceWriter = Box<dyn Fn(&[(usize, usize)]) -> Result<()> + Send + Sync>;
+
+// Keep counts local to the actual forward pass. An aborted request drops its
+// counts without consuming the one-shot writer.
+struct TraceSink(Mutex<Option<TraceWriter>>);
+impl TraceSink {
+    fn publish(&self, counts: RouteCounts) -> Result<()> {
+        let mut slot = self
+            .0
+            .lock()
+            .map_err(|_| InferError::new("trace_lock", "trace lock poisoned"))?;
+        if let Some(write) = slot.as_ref() {
+            if counts.is_empty() {
+                return Err(InferError::new("trace_empty", "no observed routing pairs"));
+            }
+            let mut ranked: Vec<_> = counts.into_iter().collect();
+            ranked.sort_unstable_by_key(|&(key, count)| (std::cmp::Reverse(count), key));
+            let pairs: Vec<_> = ranked.into_iter().take(256).map(|p| p.0).collect();
+            write(&pairs)?;
+            *slot = None;
+        }
+        Ok(())
+    }
+}
+
+// Explicit K uses the same positive peak magnitude ranking and on-disk
+// format as the default half-width profiler, with a caller-selected cutoff.
+struct TopProfile {
+    path: PathBuf,
+    k: usize,
+    peaks: Mutex<Vec<Vec<f32>>>,
+}
+impl TopProfile {
+    fn observe(&self, layer: usize, values: &[f32]) -> Result<()> {
+        let mut heat = self
+            .peaks
+            .lock()
+            .map_err(|_| InferError::new("profile_lock", "poisoned profile"))?;
+        for (peak, value) in heat[layer].iter_mut().zip(values) {
+            if !value.is_finite() {
+                return Err(InferError::policy("neuron_index", "nonfinite activation"));
+            }
+            *peak = peak.max(value.abs());
+        }
+        Ok(())
+    }
+    fn save(&self, c: &GptOssConfig) -> Result<()> {
+        if std::env::var("AUG_READONLY_GATE").as_deref() != Ok("0") {
+            return Err(InferError::readonly_gated(
+                "profile requires AUG_READONLY_GATE=0",
+            ));
+        }
+        let heat = self
+            .peaks
+            .lock()
+            .map_err(|_| InferError::new("profile_lock", "poisoned profile"))?;
+        let mut bytes = b"AUGNIDX1".to_vec();
+        let mut push = |v: usize| -> Result<()> {
+            if bytes.len() > 64 * 1024 * 1024 - 36 {
+                return Err(InferError::policy("neuron_index", "profile too large"));
+            }
+            bytes.extend_from_slice(
+                &u32::try_from(v)
+                    .map_err(|_| InferError::policy("neuron_index", "profile dimension"))?
+                    .to_le_bytes(),
+            );
+            Ok(())
+        };
+        for v in [
+            1,
+            c.num_hidden_layers,
+            c.intermediate_size,
+            c.vocab_size,
+            0,
+            0,
+        ] {
+            push(v)?;
+        }
+        for layer in heat.iter() {
+            let mut rows: Vec<_> = (0..layer.len()).filter(|&i| layer[i] > 0.).collect();
+            rows.sort_unstable_by(|&a, &b| layer[b].total_cmp(&layer[a]).then(a.cmp(&b)));
+            rows.truncate(self.k);
+            rows.sort_unstable();
+            push(rows.len())?;
+            for i in rows {
+                push(i)?;
+            }
+        }
+        let hex = sha256_bytes(&bytes);
+        for i in (0..64).step_by(2) {
+            bytes.push(u8::from_str_radix(&hex[i..i + 2], 16).expect("internal digest"));
+        }
+        let parent = validate_dir_nofollow(self.path.parent().expect("resolved profile"))?;
+        let dir = std::fs::File::open(parent)
+            .map_err(|e| InferError::new("profile_dir", e.to_string()))?;
+        crate::security::atomic_write_nofollow(&self.path, &bytes)?;
+        dir.sync_all().map_err(|e| {
+            InferError::new(
+                "profile_sync",
+                format!("profile renamed, directory sync failed: {e}"),
+            )
+        })
+    }
+}
+
+const DEFAULT_PREFETCH_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Default)]
+struct PrefetchCounters {
+    hints: AtomicU64,
+    spans: AtomicU64,
+    bytes: AtomicU64,
+    capped: AtomicU64,
+}
+
+#[derive(Default)]
+struct PrefetchTurn {
+    remaining: usize,
+    hints: u64,
+    calls: u64,
+    bytes: u64,
+    capped: bool,
+}
+
+impl PrefetchTurn {
+    // All files in the turn draw from the same allowance. Charge attempts,
+    // even on OS error, but report only successful calls and their bytes.
+    fn advise_file(
+        &mut self,
+        spans: &[(usize, usize)],
+        page: usize,
+        len: usize,
+        mut advise: impl FnMut(usize, usize) -> bool,
+    ) {
+        let Ok(plan) =
+            augur_moe_mmap::coalesce_prefault_spans(spans, page, len, None, self.remaining)
+        else {
+            return;
+        };
+        self.remaining -= plan.report.advised_bytes;
+        self.capped |= plan.report.budget_capped;
+        for (start, size) in plan.spans {
+            if advise(start, size) {
+                self.calls += 1;
+                self.bytes += size as u64;
+                // Keep the historical hint count, including duplicate predictions.
+                self.hints += spans
+                    .iter()
+                    .filter(|&&(offset, _)| (start..start + size).contains(&offset))
+                    .count() as u64;
+            }
+        }
+    }
+}
+
+struct PrefetchShard {
+    file: std::fs::File,
+    len: usize,
+    spans: Vec<(usize, usize)>,
+}
+
+impl PrefetchShard {
+    fn advise(&self, offset: usize, len: usize) -> bool {
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn posix_fadvise(fd: i32, offset: i64, len: i64, advice: i32) -> i32;
+        }
+        const POSIX_FADV_WILLNEED: i32 = 3;
+        // The plan only contains positive spans within a validated expert
+        // file (at most MAX_EXPERT_PACK_BYTES). The borrowed FD stays open.
+        // SAFETY: Linux fadvise takes the descriptor and scalar values only.
+        unsafe {
+            posix_fadvise(
+                self.file.as_raw_fd(),
+                offset as i64,
+                len as i64,
+                POSIX_FADV_WILLNEED,
+            ) == 0
+        }
+    }
+}
+
+impl GptOssEngine {
+    /// Set the total per-request planner limit before starting the server.
+    pub fn set_prefetch_budget_bytes(&mut self, bytes: usize) {
+        self.prefetch_budget = bytes;
+    }
+
+    pub(crate) fn prefetch_health(&self, obj: &mut BTreeMap<String, JsonValue>) {
+        let c = &self.prefetch;
+        for (key, counter) in [
+            ("planner_prefetch_hints", &c.hints),
+            ("planner_prefetch_spans_coalesced", &c.spans),
+            ("planner_prefetch_bytes_advised", &c.bytes),
+            ("planner_prefetch_budget_capped", &c.capped),
+        ] {
+            obj.insert(
+                key.into(),
+                JsonValue::Int(counter.load(Relaxed).min(i64::MAX as u64) as i64),
+            );
+        }
+    }
+
+    pub(crate) fn planner_prefetch_batch(
+        &self,
+        pairs: &[(usize, usize)],
+        alive: impl Fn() -> bool,
+    ) {
+        use augur_moe_mmap::posix_mmap::{assert_no_symlink_ancestors, system_page_size};
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+        if pairs.is_empty() {
+            return;
+        }
+        let width = self.config.num_local_experts;
+        let mut shards: Vec<PrefetchShard> = Vec::new();
+        let mut paths: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut identities = BTreeMap::new();
+        for &(layer, expert) in pairs.iter().take(64) {
+            if layer >= self.config.num_hidden_layers || expert >= width {
+                continue;
+            }
+            let Some(cell) = layer
+                .checked_mul(width)
+                .and_then(|i| i.checked_add(expert))
+                .and_then(|i| self.expert_cells.get(i))
+            else {
+                continue;
+            };
+            if self.prefetch_budget == 0 {
+                self.prefetch.capped.fetch_add(1, Relaxed);
+                return;
+            }
+            if !alive() {
+                return;
+            }
+            let key = cell.rel_path.as_str();
+            let index = if let Some(&i) = paths.get(key) {
+                i
+            } else {
+                let Ok(path) = assert_no_symlink_ancestors(&self.dir.join(key)) else {
+                    continue;
+                };
+                let Ok(file) = std::fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(crate::security::O_NOFOLLOW_FLAG | 0o4000) // Linux O_NONBLOCK
+                    .open(path)
+                else {
+                    continue;
+                };
+                let Ok(md) = file.metadata() else { continue };
+                if !md.is_file() || md.nlink() != 1 || md.len() != cell.byte_len as u64 {
+                    continue;
+                }
+                let i = *identities.entry((md.dev(), md.ino())).or_insert_with(|| {
+                    shards.push(PrefetchShard {
+                        file,
+                        len: cell.byte_len,
+                        spans: Vec::new(),
+                    });
+                    shards.len() - 1
+                });
+                paths.insert(key, i);
+                i
+            };
+            // AGPXF401 stores a whole expert per file. Never merge across
+            // descriptors just because two expert numbers are consecutive.
+            if shards[index].len == cell.byte_len {
+                shards[index].spans.push((0, cell.byte_len));
+            }
+        }
+
+        let page = system_page_size();
+        let mut turn = PrefetchTurn {
+            remaining: self.prefetch_budget,
+            ..Default::default()
+        };
+        // First appearance in the header determines priority across files.
+        for shard in shards {
+            if !alive() {
+                break;
+            }
+            if turn.remaining == 0 {
+                turn.capped = true;
+                break;
+            }
+            turn.advise_file(&shard.spans, page, shard.len, |off, len| {
+                shard.advise(off, len)
+            });
+        }
+        self.prefetch.hints.fetch_add(turn.hints, Relaxed);
+        self.prefetch.spans.fetch_add(turn.calls, Relaxed);
+        self.prefetch.bytes.fetch_add(turn.bytes, Relaxed);
+        self.prefetch
+            .capped
+            .fetch_add(u64::from(turn.capped), Relaxed);
+    }
 }
 
 /// Pure-Rust `GptOssForCausalLM` engine loading dense spine + `O(1)` streaming MXFP4 expert packs.
 pub struct GptOssEngine {
     pub dir: PathBuf,
     pub config: GptOssConfig,
-    dense_mmap: MmapFile,
+    fast: Fast,
+    prefetch_budget: usize,
+    prefetch: PrefetchCounters,
+    sparse_hits: std::sync::atomic::AtomicU64,
+    trace: Option<TraceSink>,
+    top_profile: Option<TopProfile>,
+    dense_mmap: Dense,
+    mesh: Option<augur_moe_mmap::mesh::Mesh>,
+    bank: String,
     embed_range: (usize, usize),
     final_norm_range: (usize, usize),
     lm_head_range: (usize, usize),
+    final_norm_w: Vec<f32>,
+    lm_head_q8: Option<ShortlistVocabQ8>,
     layers: Vec<DenseLayerSlices>,
     expert_cells: Vec<ExpertCellMeta>,
     verified_cache: RwLock<Vec<Option<VerifiedExpertCacheEntry>>>,
+    worker_pool: WorkerPoolQ8,
+    prefix_kv_cache: Mutex<Vec<Arc<PrefixKvCacheEntry>>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -525,15 +900,17 @@ pub struct GenerateOptions {
 #[derive(Debug, Clone)]
 pub struct GptOssKvCache {
     pub pos: usize,
+    routes: Option<Box<RouteCounts>>,
     kv_dim: Option<usize>,
-    k_caches: Vec<Vec<Vec<f32>>>,
-    v_caches: Vec<Vec<Vec<f32>>>,
+    k_caches: Vec<Vec<Arc<[f32]>>>,
+    v_caches: Vec<Vec<Arc<[f32]>>>,
 }
 
 impl GptOssKvCache {
     pub fn new(num_layers: usize) -> Self {
         Self {
             pos: 0,
+            routes: None,
             kv_dim: None,
             k_caches: vec![Vec::new(); num_layers],
             v_caches: vec![Vec::new(); num_layers],
@@ -551,17 +928,38 @@ impl GptOssKvCache {
 
 impl GptOssEngine {
     pub fn open_bundle(dir: &Path) -> Result<Self> {
+        Self::open_with_neurons(dir, NeuronOptions::from_env()?)
+    }
+
+    /// Use explicit inference options without reading process-wide tuning variables.
+    pub fn open_with_neurons(dir: &Path, options: NeuronOptions) -> Result<Self> {
+        Self::open_mode(dir, false, options, None)
+    }
+
+    pub fn open_for_cli(dir: &Path, options: NeuronOptions, top_k: Option<usize>) -> Result<Self> {
+        Self::open_mode(dir, false, options, top_k)
+    }
+
+    pub fn trace_next_turn(&mut self, writer: impl Fn(&[(usize, usize)]) -> Result<()> + Send + Sync + 'static) {
+        self.trace = Some(TraceSink(Mutex::new(Some(Box::new(writer)))));
+    }
+
+    pub(crate) fn sparse_ffn_hits(&self) -> u64 {
+        self.sparse_hits.load(Relaxed)
+    }
+
+    fn open_mode(dir: &Path, peer: bool, options: NeuronOptions, top_k: Option<usize>) -> Result<Self> {
         let clean_dir = validate_dir_nofollow(dir)?;
         let sums_map = parse_sha256sums_map(&clean_dir)?;
         verify_sha256sums_entries(
             &clean_dir,
             &sums_map,
-            &[
+            if peer { &["shard_manifest.json", "experts_index.json"] } else { &[
                 "shard_manifest.json",
                 "experts_index.json",
                 "dense_weights.bin",
                 "tokenizer.json",
-            ],
+            ] },
         )?;
 
         let manifest_raw = String::from_utf8(read_regular_nofollow_capped(
@@ -580,9 +978,9 @@ impl GptOssEngine {
                 format!("unexpected manifest schema '{schema}'"),
             ));
         }
-        let cfg_val = manifest.get("config").ok_or_else(|| {
-            InferError::policy("missing_config", "manifest missing config object")
-        })?;
+        let cfg_val = manifest
+            .get("config")
+            .ok_or_else(|| InferError::policy("missing_config", "manifest missing config object"))?;
         let config = GptOssConfig::from_json(cfg_val)?;
 
         // Validate tokenizer metadata strictly against vocab size (`rc=65` on mismatch).
@@ -611,37 +1009,37 @@ impl GptOssEngine {
 
         let mut offset = 0usize;
         let mut alloc_f32_slice = |elems: usize| -> Result<(usize, usize)> {
-            let bytes = elems.checked_mul(4).ok_or_else(|| {
-                InferError::policy("dense_layout_overflow", "dense size overflow")
-            })?;
-            let end = offset.checked_add(bytes).ok_or_else(|| {
-                InferError::policy("dense_layout_overflow", "dense offset overflow")
-            })?;
+            let bytes = elems
+                .checked_mul(4)
+                .ok_or_else(|| InferError::policy("dense_layout_overflow", "dense size overflow"))?;
+            let end = offset
+                .checked_add(bytes)
+                .ok_or_else(|| InferError::policy("dense_layout_overflow", "dense offset overflow"))?;
             let pair = (offset, bytes);
             offset = end;
             Ok(pair)
         };
 
-        let vh_elems = v.checked_mul(h).ok_or_else(|| {
-            InferError::policy("dense_layout_overflow", "vocab * hidden overflow")
-        })?;
-        let qh_elems = q_dim.checked_mul(h).ok_or_else(|| {
-            InferError::policy("dense_layout_overflow", "q_dim * hidden overflow")
-        })?;
-        let kvh_elems = kv_dim.checked_mul(h).ok_or_else(|| {
-            InferError::policy("dense_layout_overflow", "kv_dim * hidden overflow")
-        })?;
-        let rh_elems = config.num_local_experts.checked_mul(h).ok_or_else(|| {
-            InferError::policy(
-                "dense_layout_overflow",
-                "num_local_experts * hidden overflow",
-            )
-        })?;
+        let vh_elems = v
+            .checked_mul(h)
+            .ok_or_else(|| InferError::policy("dense_layout_overflow", "vocab * hidden overflow"))?;
+        let qh_elems = q_dim
+            .checked_mul(h)
+            .ok_or_else(|| InferError::policy("dense_layout_overflow", "q_dim * hidden overflow"))?;
+        let kvh_elems = kv_dim
+            .checked_mul(h)
+            .ok_or_else(|| InferError::policy("dense_layout_overflow", "kv_dim * hidden overflow"))?;
+        let rh_elems = config
+            .num_local_experts
+            .checked_mul(h)
+            .ok_or_else(|| {
+                InferError::policy("dense_layout_overflow", "num_local_experts * hidden overflow")
+            })?;
 
         let embed_range = alloc_f32_slice(vh_elems)?;
         let final_norm_range = alloc_f32_slice(h)?;
         let lm_head_range = alloc_f32_slice(vh_elems)?;
-        let mut layers = Vec::with_capacity(config.num_hidden_layers);
+        let mut raw_layers = Vec::with_capacity(config.num_hidden_layers);
         for _ in 0..config.num_hidden_layers {
             let input_norm = alloc_f32_slice(h)?;
             let post_attn_norm = alloc_f32_slice(h)?;
@@ -670,6 +1068,126 @@ impl GptOssEngine {
             } else {
                 None
             };
+            raw_layers.push((
+                input_norm,
+                post_attn_norm,
+                q_proj,
+                k_proj,
+                v_proj,
+                o_proj,
+                q_bias,
+                k_bias,
+                v_bias,
+                o_bias,
+                sinks,
+                router_w,
+                router_bias,
+            ));
+        }
+
+        if options.min_layer.is_some_and(|depth| depth == 0 || depth > config.num_hidden_layers)
+            || top_k.is_some_and(|k| k == 0 || k > config.intermediate_size || options.profile.is_none())
+        {
+            return Err(InferError::usage("invalid_neuron_option", "invalid profile count or layer depth"));
+        }
+        let profile_path = options.profile.clone();
+        let mut fast = Fast::new(options, &config, &clean_dir, &sums_map["shard_manifest.json"])?;
+        let top_profile = if let (Some(k), Some(path)) = (top_k, profile_path) {
+            // Fast::new validates the output location, allocation cap and dense-only policy.
+            // Release its default tracker before allocating the explicit-K tracker.
+            fast = Fast::default();
+            Some(TopProfile {
+                path: crate::security::resolve_nofollow_path(&path)?,
+                k,
+                peaks: Mutex::new(vec![vec![0.; config.intermediate_size]; config.num_hidden_layers]),
+            })
+        } else {
+            None
+        };
+        let (dense_mmap, final_norm_w, lm_head_q8, layers) = if peer {
+            (Dense(None), Vec::new(), None, Vec::new())
+        } else {
+        let dense_mmap = MmapFile::open_readonly(&clean_dir.join("dense_weights.bin"))?;
+        if dense_mmap.len() != offset {
+            return Err(InferError::policy(
+                "dense_weights_len_mismatch",
+                format!(
+                    "dense_weights.bin len {} != expected {offset}",
+                    dense_mmap.len()
+                ),
+            ));
+        }
+
+        let final_norm_w =
+            read_f32_slice(dense_mmap.slice(final_norm_range.0, final_norm_range.1)?)?;
+        let lm_head_q8 = ShortlistVocabQ8::from_f32_bytes(
+            dense_mmap.slice(lm_head_range.0, lm_head_range.1)?,
+            config.vocab_size,
+            h,
+        )?;
+        let mut layers = Vec::with_capacity(config.num_hidden_layers);
+        for (
+            input_norm,
+            post_attn_norm,
+            q_proj,
+            k_proj,
+            v_proj,
+            o_proj,
+            q_bias,
+            k_bias,
+            v_bias,
+            o_bias,
+            sinks,
+            router_w,
+            router_bias,
+        ) in raw_layers
+        {
+            let in_norm_w = read_f32_slice(dense_mmap.slice(input_norm.0, input_norm.1)?)?;
+            let post_norm_w =
+                read_f32_slice(dense_mmap.slice(post_attn_norm.0, post_attn_norm.1)?)?;
+            let q_q8 =
+                Q8VnniMatrix::from_f32_bytes(dense_mmap.slice(q_proj.0, q_proj.1)?, q_dim, h)?;
+            let k_q8 = Q8VnniMatrix::from_f32_bytes(
+                dense_mmap.slice(k_proj.0, k_proj.1)?,
+                kv_dim,
+                h,
+            )?;
+            let v_q8 = Q8VnniMatrix::from_f32_bytes(
+                dense_mmap.slice(v_proj.0, v_proj.1)?,
+                kv_dim,
+                h,
+            )?;
+            let o_q8 =
+                Q8VnniMatrix::from_f32_bytes(dense_mmap.slice(o_proj.0, o_proj.1)?, h, q_dim)?;
+            let router_q8 = Q8VnniMatrix::from_f32_bytes(
+                dense_mmap.slice(router_w.0, router_w.1)?,
+                config.num_local_experts,
+                h,
+            )?;
+            let q_bias_f32 = match q_bias {
+                Some((o, l)) => Some(read_f32_slice(dense_mmap.slice(o, l)?)?),
+                None => None,
+            };
+            let k_bias_f32 = match k_bias {
+                Some((o, l)) => Some(read_f32_slice(dense_mmap.slice(o, l)?)?),
+                None => None,
+            };
+            let v_bias_f32 = match v_bias {
+                Some((o, l)) => Some(read_f32_slice(dense_mmap.slice(o, l)?)?),
+                None => None,
+            };
+            let o_bias_f32 = match o_bias {
+                Some((o, l)) => Some(read_f32_slice(dense_mmap.slice(o, l)?)?),
+                None => None,
+            };
+            let sinks_f32 = match sinks {
+                Some((o, l)) => read_f32_slice(dense_mmap.slice(o, l)?)?,
+                None => vec![f32::NEG_INFINITY; config.num_attention_heads],
+            };
+            let router_bias_f32 = match router_bias {
+                Some((o, l)) => Some(read_f32_slice(dense_mmap.slice(o, l)?)?),
+                None => None,
+            };
             layers.push(DenseLayerSlices {
                 input_norm,
                 post_attn_norm,
@@ -684,19 +1202,23 @@ impl GptOssEngine {
                 sinks,
                 router_w,
                 router_bias,
+                in_norm_w,
+                post_norm_w,
+                q_q8,
+                k_q8,
+                v_q8,
+                o_q8,
+                router_q8,
+                q_bias_f32,
+                k_bias_f32,
+                v_bias_f32,
+                o_bias_f32,
+                sinks_f32,
+                router_bias_f32,
             });
         }
-
-        let dense_mmap = MmapFile::open_readonly(&clean_dir.join("dense_weights.bin"))?;
-        if dense_mmap.len() != offset {
-            return Err(InferError::policy(
-                "dense_weights_len_mismatch",
-                format!(
-                    "dense_weights.bin len {} != expected {offset}",
-                    dense_mmap.len()
-                ),
-            ));
-        }
+        (Dense(Some(dense_mmap)), final_norm_w, Some(lm_head_q8), layers)
+        };
 
         let idx_raw = String::from_utf8(read_regular_nofollow_capped(
             &clean_dir.join("experts_index.json"),
@@ -704,7 +1226,10 @@ impl GptOssEngine {
         )?)
         .map_err(|_| InferError::policy("experts_index_utf8", "experts_index.json not UTF-8"))?;
         let idx_val = strict_json_parse(&idx_raw)?;
-        let idx_schema = idx_val.get("schema").and_then(|x| x.as_str()).unwrap_or("");
+        let idx_schema = idx_val
+            .get("schema")
+            .and_then(|x| x.as_str())
+            .unwrap_or("");
         if idx_schema != SCHEMA_GPT_OSS_EXPERT_PACK {
             return Err(InferError::policy(
                 "bad_experts_index_schema",
@@ -812,15 +1337,27 @@ impl GptOssEngine {
         }
 
         Ok(Self {
+            fast,
+            sparse_hits: Default::default(),
+            prefetch_budget: DEFAULT_PREFETCH_BYTES,
+            prefetch: PrefetchCounters::default(),
+            trace: None,
+            top_profile,
             dir: clean_dir,
-            config,
             dense_mmap,
+            mesh: if peer { None } else { mesh::Mesh::configured("GPT", &sums_map, config.num_hidden_layers, config.num_local_experts) },
+            bank: mesh::bank("GPT", &sums_map),
             embed_range,
             final_norm_range,
             lm_head_range,
+            final_norm_w,
+            lm_head_q8,
             layers,
+            config,
             expert_cells: finalized,
             verified_cache: RwLock::new(vec![None; total_cells]),
+            worker_pool: WorkerPoolQ8::new(default_threads()),
+            prefix_kv_cache: Mutex::new(Vec::new()),
         })
     }
 
@@ -897,6 +1434,9 @@ impl GptOssEngine {
             ));
         }
 
+        // SAFETY: this is a dedicated immutable expert pack mapping.
+        let _window = unsafe { augur_moe_mmap::posix_mmap::ExpertWindow::enter(mmap.as_slice()) }
+            .map_err(|_| InferError::policy("expert_window", "expert prefetch failed"))?;
         let fp = mmap.stat_fingerprint();
         let mut cache_hit = false;
         if let Ok(guard) = self.verified_cache.read() {
@@ -995,6 +1535,12 @@ impl GptOssEngine {
         let down_off = up_off + up_bytes;
         let bias_off = down_off + down_bytes;
 
+        if let Some(rows) = self.fast.sparse(layer_idx, inter) {
+            let result = sparse_mlp(&self.config, rows, x, &pack[8..])?;
+            self.sparse_hits.fetch_add(1, Relaxed);
+            self.fast.skipped.fetch_add((inter - rows.len()) as u64, Relaxed);
+            return Ok(result);
+        }
         let mut gate_act = matvec_mxfp4_parallel(&pack[gate_off..up_off], inter, h, x, threads)?;
         let mut up_act = matvec_mxfp4_parallel(&pack[up_off..down_off], inter, h, x, threads)?;
         if self.config.expert_bias {
@@ -1014,16 +1560,57 @@ impl GptOssEngine {
                 self.config.swiglu_limit,
             );
         }
-        let mut out =
-            matvec_mxfp4_parallel(&pack[down_off..bias_off], h, inter, &hidden_mid, threads)?;
+        if let Some(profile) = &self.top_profile {
+            profile.observe(layer_idx, &hidden_mid)?;
+        } else {
+            self.fast.observe(layer_idx, &hidden_mid)?;
+        }
+        let mut out = matvec_mxfp4_parallel(&pack[down_off..bias_off], h, inter, &hidden_mid, threads)?;
         if self.config.expert_bias {
             let db = read_f32_slice(&pack[bias_off + inter * 8..bias_off + inter * 8 + h * 4])?;
             for (o, &b) in out.iter_mut().zip(db.iter()) {
                 *o += b;
             }
         }
-        drop(mmap);
         Ok(out)
+    }
+
+    fn compute_active_bytes_per_token(&self, lm_bytes: usize) -> usize {
+        let layer_bytes: usize = self
+            .layers
+            .iter()
+            .map(|ls| {
+                ls.q_q8.byte_size()
+                    + ls.k_q8.byte_size()
+                    + ls.v_q8.byte_size()
+                    + ls.o_q8.byte_size()
+                    + ls.router_q8.byte_size()
+            })
+            .sum();
+        let active_expert_bytes: usize = self
+            .expert_cells
+            .first()
+            .map_or(0, |e| e.byte_len)
+            .saturating_mul(self.config.num_experts_per_tok)
+            .saturating_mul(self.config.num_hidden_layers);
+        layer_bytes
+            .saturating_add(active_expert_bytes)
+            .saturating_add(lm_bytes)
+    }
+
+    pub fn o1_budget_ok(&self) -> bool {
+        self.o1_active_bytes_per_token() <= UNIFORM_O1_ACTIVE_BYTES_BUDGET
+    }
+
+    pub fn o1_active_bytes_per_token(&self) -> usize {
+        let Some(head) = self.lm_head_q8.as_ref() else { return usize::MAX };
+        let lm_budget = if self.config.vocab_size <= crate::simd::SHORTLIST_VOCAB_BUDGET {
+            head.matrix.byte_size()
+        } else {
+            head.centroids.byte_size()
+                + crate::simd::SHORTLIST_VOCAB_BUDGET * head.matrix.row_byte_stride()
+        };
+        self.compute_active_bytes_per_token(lm_budget)
     }
 
     pub fn forward_sequence(
@@ -1052,9 +1639,7 @@ impl GptOssEngine {
         let (inv_freq, rope_attn_scale) = compute_rope_table(&self.config);
 
         let seq_len = tokens.len();
-        let embed_bytes = self
-            .dense_mmap
-            .slice(self.embed_range.0, self.embed_range.1)?;
+        let embed_bytes = self.dense_mmap.slice(self.embed_range.0, self.embed_range.1)?;
         let mut states = Vec::with_capacity(seq_len);
         for &tok in tokens {
             if (tok as usize) >= self.config.vocab_size {
@@ -1077,59 +1662,52 @@ impl GptOssEngine {
             states.push(vec_h);
         }
 
+        let use_q8_vnni = self.config.hidden_size >= 64;
         for (layer_idx, ls) in self.layers.iter().enumerate() {
-            let in_norm_w =
-                read_f32_slice(self.dense_mmap.slice(ls.input_norm.0, ls.input_norm.1)?)?;
-            let post_norm_w = read_f32_slice(
-                self.dense_mmap
-                    .slice(ls.post_attn_norm.0, ls.post_attn_norm.1)?,
-            )?;
-            let q_bytes = self.dense_mmap.slice(ls.q_proj.0, ls.q_proj.1)?;
-            let k_bytes = self.dense_mmap.slice(ls.k_proj.0, ls.k_proj.1)?;
-            let v_bytes = self.dense_mmap.slice(ls.v_proj.0, ls.v_proj.1)?;
-            let o_bytes = self.dense_mmap.slice(ls.o_proj.0, ls.o_proj.1)?;
-            let qb = match ls.q_bias {
-                Some((o, l)) => Some(read_f32_slice(self.dense_mmap.slice(o, l)?)?),
-                None => None,
-            };
-            let kb = match ls.k_bias {
-                Some((o, l)) => Some(read_f32_slice(self.dense_mmap.slice(o, l)?)?),
-                None => None,
-            };
-            let vb = match ls.v_bias {
-                Some((o, l)) => Some(read_f32_slice(self.dense_mmap.slice(o, l)?)?),
-                None => None,
-            };
-            let ob = match ls.o_bias {
-                Some((o, l)) => Some(read_f32_slice(self.dense_mmap.slice(o, l)?)?),
-                None => None,
-            };
-            let sinks_w = match ls.sinks {
-                Some((o, l)) => read_f32_slice(self.dense_mmap.slice(o, l)?)?,
-                None => vec![f32::NEG_INFINITY; n_heads],
-            };
-            let router_bytes = self.dense_mmap.slice(ls.router_w.0, ls.router_w.1)?;
-            let rb = match ls.router_bias {
-                Some((o, l)) => Some(read_f32_slice(self.dense_mmap.slice(o, l)?)?),
-                None => None,
-            };
-
             let mut k_cache = Vec::with_capacity(seq_len);
             let mut v_cache = Vec::with_capacity(seq_len);
             let mut q_seq = Vec::with_capacity(seq_len);
 
             for (pos, state) in states.iter().enumerate() {
-                let normed = rms_norm(state, &in_norm_w, self.config.rms_norm_eps);
-                let mut q = matvec_f32_parallel(q_bytes, q_dim, h, &normed, threads)?;
-                let mut k = matvec_f32_parallel(k_bytes, kv_dim, h, &normed, threads)?;
-                let mut v = matvec_f32_parallel(v_bytes, kv_dim, h, &normed, threads)?;
-                if let Some(ref b) = qb {
+                let normed = rms_norm(state, &ls.in_norm_w, self.config.rms_norm_eps);
+                let (mut q, mut k, mut v) = if use_q8_vnni {
+                    (
+                        ls.q_q8.matvec(&normed, &self.worker_pool, threads),
+                        ls.k_q8.matvec(&normed, &self.worker_pool, threads),
+                        ls.v_q8.matvec(&normed, &self.worker_pool, threads),
+                    )
+                } else {
+                    (
+                        matvec_f32_parallel(
+                            self.dense_mmap.slice(ls.q_proj.0, ls.q_proj.1)?,
+                            q_dim,
+                            h,
+                            &normed,
+                            threads,
+                        )?,
+                        matvec_f32_parallel(
+                            self.dense_mmap.slice(ls.k_proj.0, ls.k_proj.1)?,
+                            kv_dim,
+                            h,
+                            &normed,
+                            threads,
+                        )?,
+                        matvec_f32_parallel(
+                            self.dense_mmap.slice(ls.v_proj.0, ls.v_proj.1)?,
+                            kv_dim,
+                            h,
+                            &normed,
+                            threads,
+                        )?,
+                    )
+                };
+                if let Some(ref b) = ls.q_bias_f32 {
                     add_bias_in_place(&mut q, b);
                 }
-                if let Some(ref b) = kb {
+                if let Some(ref b) = ls.k_bias_f32 {
                     add_bias_in_place(&mut k, b);
                 }
-                if let Some(ref b) = vb {
+                if let Some(ref b) = ls.v_bias_f32 {
                     add_bias_in_place(&mut v, b);
                 }
                 apply_rope_with_table(&mut q, n_heads, head_dim, pos, &inv_freq, rope_attn_scale);
@@ -1148,9 +1726,7 @@ impl GptOssEngine {
             }
             for t in 0..seq_len {
                 let key_start = match (ltype, self.config.sliding_window) {
-                    (LayerAttnType::SlidingAttention, Some(w)) => {
-                        t.saturating_sub(w.saturating_sub(1))
-                    }
+                    (LayerAttnType::SlidingAttention, Some(w)) => t.saturating_sub(w.saturating_sub(1)),
                     _ => 0,
                 };
                 let mut attn_concat = vec![0.0f32; q_dim];
@@ -1158,7 +1734,7 @@ impl GptOssEngine {
                 for head in 0..n_heads {
                     let kv_h = head / n_groups;
                     let q_head = &q_t[head * head_dim..(head + 1) * head_dim];
-                    let sink_logit = sinks_w[head];
+                    let sink_logit = ls.sinks_f32[head];
                     let mut scores = Vec::with_capacity(t - key_start + 1);
                     for k_row in &k_cache[key_start..=t] {
                         let k_s = &k_row[kv_h * head_dim..(kv_h + 1) * head_dim];
@@ -1178,8 +1754,18 @@ impl GptOssEngine {
                         }
                     }
                 }
-                let mut attn_out = matvec_f32_parallel(o_bytes, h, q_dim, &attn_concat, threads)?;
-                if let Some(ref b) = ob {
+                let mut attn_out = if use_q8_vnni {
+                    ls.o_q8.matvec(&attn_concat, &self.worker_pool, threads)
+                } else {
+                    matvec_f32_parallel(
+                        self.dense_mmap.slice(ls.o_proj.0, ls.o_proj.1)?,
+                        h,
+                        q_dim,
+                        &attn_concat,
+                        threads,
+                    )?
+                };
+                if let Some(ref b) = ls.o_bias_f32 {
                     add_bias_in_place(&mut attn_out, b);
                 }
                 for d in 0..h {
@@ -1188,27 +1774,31 @@ impl GptOssEngine {
             }
 
             for state in &mut states {
-                let normed = rms_norm(state, &post_norm_w, self.config.rms_norm_eps);
-                let mut router_logits = matvec_f32_parallel(
-                    router_bytes,
-                    self.config.num_local_experts,
-                    h,
-                    &normed,
-                    threads,
-                )?;
-                if let Some(ref b) = rb {
+                let normed = rms_norm(state, &ls.post_norm_w, self.config.rms_norm_eps);
+                let mut router_logits = if use_q8_vnni {
+                    ls.router_q8.matvec(&normed, &self.worker_pool, threads)
+                } else {
+                    matvec_f32_parallel(
+                        self.dense_mmap.slice(ls.router_w.0, ls.router_w.1)?,
+                        self.config.num_local_experts,
+                        h,
+                        &normed,
+                        threads,
+                    )?
+                };
+                if let Some(ref b) = ls.router_bias_f32 {
                     add_bias_in_place(&mut router_logits, b);
                 }
                 let selected = topk_softmax_route(&router_logits, self.config.num_experts_per_tok);
                 let mut moe_sum = vec![0.0f32; h];
+                let mut remote = self.mesh.as_ref()
+                    .filter(|_| self.top_profile.is_none() && !self.fast.local(layer_idx, self.config.intermediate_size))
+                    .map(|m| m.dispatch(layer_idx, &selected, &normed)).unwrap_or_default().into_iter();
                 for (expert_idx, weight) in selected {
-                    let expert_out = self.stream_expert_mlp(
-                        layer_idx,
-                        expert_idx,
-                        &normed,
-                        threads,
-                        &mut telemetry,
-                    )?;
+                    let expert_out = match remote.next().flatten() {
+                        Some(y) => y,
+                        None => self.stream_expert_mlp(layer_idx, expert_idx, &normed, threads, &mut telemetry)?,
+                    };
                     for d in 0..h {
                         moe_sum[d] += weight * expert_out[d];
                     }
@@ -1222,22 +1812,37 @@ impl GptOssEngine {
         let last_state = states.last().ok_or_else(|| {
             InferError::new("empty_states", "no hidden states after forward pass")
         })?;
-        let final_norm_w = read_f32_slice(
-            self.dense_mmap
-                .slice(self.final_norm_range.0, self.final_norm_range.1)?,
-        )?;
-        let normed_final = rms_norm(last_state, &final_norm_w, self.config.rms_norm_eps);
-        let lm_head_bytes = self
-            .dense_mmap
-            .slice(self.lm_head_range.0, self.lm_head_range.1)?;
-        let logits = matvec_f32_parallel(
-            lm_head_bytes,
-            self.config.vocab_size,
-            h,
-            &normed_final,
-            threads,
-        )?;
+        let normed_final = rms_norm(last_state, &self.final_norm_w, self.config.rms_norm_eps);
+        let (logits, lm_bytes) = if self.fast.index.as_ref().is_some_and(|i| !i.tokens.is_empty()) {
+            let (scores, bytes, _) = self.indexed_head(&normed_final, threads, None)?;
+            (scores, bytes)
+        } else if use_q8_vnni {
+            self.lm_head_q8.as_ref().ok_or_else(|| InferError::policy("peer_only", "no dense head"))?.shortlist_logits(
+                &normed_final,
+                &self.config.eos_token_ids,
+                &self.worker_pool,
+                threads,
+            )
+        } else {
+            let lm_head_bytes = self
+                .dense_mmap
+                .slice(self.lm_head_range.0, self.lm_head_range.1)?;
+            let l = matvec_f32_parallel(
+                lm_head_bytes,
+                self.config.vocab_size,
+                h,
+                &normed_final,
+                threads,
+            )?;
+            (l, lm_head_bytes.len())
+        };
+        telemetry.active_bytes_per_token = self.compute_active_bytes_per_token(lm_bytes);
         Ok((logits, telemetry))
+    }
+
+    fn indexed_head(&self, x: &[f32], threads: usize, early: Option<f32>) -> Result<(Vec<f32>, usize, bool)> {
+        let head = self.dense_mmap.slice(self.lm_head_range.0, self.lm_head_range.1)?;
+        self.fast.project(head, x, threads, early)
     }
 
     /// Single-token incremental forward pass appending `(k, v)` at `cache.pos` atomically.
@@ -1247,6 +1852,28 @@ impl GptOssEngine {
         token_id: u32,
         cache: &mut GptOssKvCache,
         threads: usize,
+    ) -> Result<(Vec<f32>, GptOssTelemetry)> {
+        self.forward_step_cached_inner(token_id, cache, threads, self.config.hidden_size >= 64, None, &mut || true)
+    }
+
+    /// Single-token incremental forward pass forcing the Q8 VNNI O(1) VNNI slice + shortlist vocab cube path.
+    pub fn forward_step_liquid_o1(
+        &self,
+        token_id: u32,
+        cache: &mut GptOssKvCache,
+        threads: usize,
+    ) -> Result<(Vec<f32>, GptOssTelemetry)> {
+        self.forward_step_cached_inner(token_id, cache, threads, true, None, &mut || true)
+    }
+
+    fn forward_step_cached_inner(
+        &self,
+        token_id: u32,
+        cache: &mut GptOssKvCache,
+        threads: usize,
+        use_q8_vnni: bool,
+        exit: Option<(usize, f32)>,
+        alive: &mut dyn FnMut() -> bool,
     ) -> Result<(Vec<f32>, GptOssTelemetry)> {
         if cache.k_caches.len() != self.config.num_hidden_layers
             || cache.v_caches.len() != self.config.num_hidden_layers
@@ -1258,10 +1885,7 @@ impl GptOssEngine {
         }
         let pos = cache.pos;
         if pos >= MAX_SEQ_LEN {
-            return Err(InferError::policy(
-                "seq_too_long",
-                "sequence exceeds MAX_SEQ_LEN",
-            ));
+            return Err(InferError::policy("seq_too_long", "sequence exceeds MAX_SEQ_LEN"));
         }
         let tid = token_id as usize;
         if tid >= self.config.vocab_size {
@@ -1312,59 +1936,49 @@ impl GptOssEngine {
             ..Default::default()
         };
 
+        let mut lm_bytes_used = 0usize;
+        let mut early_scores = None;
         let step_res = (|| -> Result<Vec<f32>> {
-            for layer_idx in 0..self.config.num_hidden_layers {
-                let ls = &self.layers[layer_idx];
-                let in_norm_w =
-                    read_f32_slice(self.dense_mmap.slice(ls.input_norm.0, ls.input_norm.1)?)?;
-                let post_norm_w = read_f32_slice(
-                    self.dense_mmap
-                        .slice(ls.post_attn_norm.0, ls.post_attn_norm.1)?,
-                )?;
-                let q_bytes = self.dense_mmap.slice(ls.q_proj.0, ls.q_proj.1)?;
-                let k_bytes = self.dense_mmap.slice(ls.k_proj.0, ls.k_proj.1)?;
-                let v_bytes = self.dense_mmap.slice(ls.v_proj.0, ls.v_proj.1)?;
-                let o_bytes = self.dense_mmap.slice(ls.o_proj.0, ls.o_proj.1)?;
-                let qb = match ls.q_bias {
-                    Some((o, l)) => Some(read_f32_slice(self.dense_mmap.slice(o, l)?)?),
-                    None => None,
+            for (layer_idx, ls) in self.layers.iter().enumerate() {
+                check_client(alive)?;
+                let normed = rms_norm(&state, &ls.in_norm_w, self.config.rms_norm_eps);
+                let (mut q, mut k, mut v) = if use_q8_vnni {
+                    (
+                        if early_scores.is_some() { Vec::new() } else { ls.q_q8.matvec(&normed, &self.worker_pool, threads) },
+                        ls.k_q8.matvec(&normed, &self.worker_pool, threads),
+                        ls.v_q8.matvec(&normed, &self.worker_pool, threads),
+                    )
+                } else {
+                    (
+                        if early_scores.is_some() { Vec::new() } else { matvec_f32_parallel(
+                            self.dense_mmap.slice(ls.q_proj.0, ls.q_proj.1)?,
+                            q_dim,
+                            h,
+                            &normed,
+                            threads,
+                        )? },
+                        matvec_f32_parallel(
+                            self.dense_mmap.slice(ls.k_proj.0, ls.k_proj.1)?,
+                            kv_dim,
+                            h,
+                            &normed,
+                            threads,
+                        )?,
+                        matvec_f32_parallel(
+                            self.dense_mmap.slice(ls.v_proj.0, ls.v_proj.1)?,
+                            kv_dim,
+                            h,
+                            &normed,
+                            threads,
+                        )?,
+                    )
                 };
-                let kb = match ls.k_bias {
-                    Some((o, l)) => Some(read_f32_slice(self.dense_mmap.slice(o, l)?)?),
-                    None => None,
-                };
-                let vb = match ls.v_bias {
-                    Some((o, l)) => Some(read_f32_slice(self.dense_mmap.slice(o, l)?)?),
-                    None => None,
-                };
-                let ob = match ls.o_bias {
-                    Some((o, l)) => Some(read_f32_slice(self.dense_mmap.slice(o, l)?)?),
-                    None => None,
-                };
-                let sinks_w = match ls.sinks {
-                    Some((o, l)) => read_f32_slice(self.dense_mmap.slice(o, l)?)?,
-                    None => vec![f32::NEG_INFINITY; n_heads],
-                };
-                let router_bytes = self.dense_mmap.slice(ls.router_w.0, ls.router_w.1)?;
-                let rb = match ls.router_bias {
-                    Some((o, l)) => Some(read_f32_slice(self.dense_mmap.slice(o, l)?)?),
-                    None => None,
-                };
-
-                let normed = rms_norm(&state, &in_norm_w, self.config.rms_norm_eps);
-                let mut q = matvec_f32_parallel(q_bytes, q_dim, h, &normed, threads)?;
-                let mut k = matvec_f32_parallel(k_bytes, kv_dim, h, &normed, threads)?;
-                let mut v = matvec_f32_parallel(v_bytes, kv_dim, h, &normed, threads)?;
-                if let Some(ref b) = qb {
-                    add_bias_in_place(&mut q, b);
-                }
-                if let Some(ref b) = kb {
+                if let Some(ref b) = ls.k_bias_f32 {
                     add_bias_in_place(&mut k, b);
                 }
-                if let Some(ref b) = vb {
+                if let Some(ref b) = ls.v_bias_f32 {
                     add_bias_in_place(&mut v, b);
                 }
-                apply_rope_with_table(&mut q, n_heads, head_dim, pos, &inv_freq, rope_attn_scale);
                 apply_rope_with_table(&mut k, n_kv, head_dim, pos, &inv_freq, rope_attn_scale);
                 if k.len() != kv_dim
                     || v.len() != kv_dim
@@ -1377,14 +1991,17 @@ impl GptOssEngine {
                     ));
                 }
 
-                cache.k_caches[layer_idx].push(k);
-                cache.v_caches[layer_idx].push(v);
+                cache.k_caches[layer_idx].push(k.into());
+                cache.v_caches[layer_idx].push(v.into());
+                // After a confident exit only project K/V from the frozen
+                // residual. Later tokens may still require all layers.
+                if early_scores.is_some() { continue; }
+                if let Some(ref b) = ls.q_bias_f32 { add_bias_in_place(&mut q, b); }
+                apply_rope_with_table(&mut q, n_heads, head_dim, pos, &inv_freq, rope_attn_scale);
 
                 let ltype = self.config.layer_types[layer_idx];
                 let key_start = match (ltype, self.config.sliding_window) {
-                    (LayerAttnType::SlidingAttention, Some(w)) => {
-                        pos.saturating_sub(w.saturating_sub(1))
-                    }
+                    (LayerAttnType::SlidingAttention, Some(w)) => pos.saturating_sub(w.saturating_sub(1)),
                     _ => 0,
                 };
                 let mut attn_concat = vec![0.0f32; q_dim];
@@ -1393,7 +2010,7 @@ impl GptOssEngine {
                 for head in 0..n_heads {
                     let kv_h = head / n_groups;
                     let q_head = &q[head * head_dim..(head + 1) * head_dim];
-                    let sink_logit = sinks_w[head];
+                    let sink_logit = ls.sinks_f32[head];
                     let mut scores = Vec::with_capacity(pos - key_start + 1);
                     for k_row in &k_layer[key_start..=pos] {
                         let k_s = &k_row[kv_h * head_dim..(kv_h + 1) * head_dim];
@@ -1413,35 +2030,56 @@ impl GptOssEngine {
                         }
                     }
                 }
-                let mut attn_out = matvec_f32_parallel(o_bytes, h, q_dim, &attn_concat, threads)?;
-                if let Some(ref b) = ob {
+                let mut attn_out = if use_q8_vnni {
+                    ls.o_q8.matvec(&attn_concat, &self.worker_pool, threads)
+                } else {
+                    matvec_f32_parallel(
+                        self.dense_mmap.slice(ls.o_proj.0, ls.o_proj.1)?,
+                        h,
+                        q_dim,
+                        &attn_concat,
+                        threads,
+                    )?
+                };
+                if let Some(ref b) = ls.o_bias_f32 {
                     add_bias_in_place(&mut attn_out, b);
                 }
                 for d in 0..h {
                     state[d] += attn_out[d];
                 }
 
-                let normed_post = rms_norm(&state, &post_norm_w, self.config.rms_norm_eps);
-                let mut router_logits = matvec_f32_parallel(
-                    router_bytes,
-                    self.config.num_local_experts,
-                    h,
-                    &normed_post,
-                    threads,
-                )?;
-                if let Some(ref b) = rb {
+                let normed_post = rms_norm(&state, &ls.post_norm_w, self.config.rms_norm_eps);
+                let mut router_logits = if use_q8_vnni {
+                    ls.router_q8.matvec(&normed_post, &self.worker_pool, threads)
+                } else {
+                    matvec_f32_parallel(
+                        self.dense_mmap.slice(ls.router_w.0, ls.router_w.1)?,
+                        self.config.num_local_experts,
+                        h,
+                        &normed_post,
+                        threads,
+                    )?
+                };
+                if let Some(ref b) = ls.router_bias_f32 {
                     add_bias_in_place(&mut router_logits, b);
                 }
                 let selected = topk_softmax_route(&router_logits, self.config.num_experts_per_tok);
+                if let Some(counts) = cache.routes.as_mut() {
+                    for &(expert, _) in &selected {
+                        *counts.entry((layer_idx, expert)).or_default() += 1;
+                    }
+                }
                 let mut moe_sum = vec![0.0f32; h];
+                check_client(alive)?;
+                let mut remote = self.mesh.as_ref()
+                    .filter(|_| self.top_profile.is_none() && !self.fast.local(layer_idx, self.config.intermediate_size))
+                    .map(|m| m.dispatch(layer_idx, &selected, &normed_post)).unwrap_or_default().into_iter();
                 for (expert_idx, weight) in selected {
-                    let expert_out = self.stream_expert_mlp(
-                        layer_idx,
-                        expert_idx,
-                        &normed_post,
-                        threads,
-                        &mut telemetry,
-                    )?;
+                    check_client(alive)?;
+                    let expert_out = match remote.next().flatten() {
+                        Some(y) => y,
+                        None => self.stream_expert_mlp(layer_idx, expert_idx, &normed_post, threads, &mut telemetry)?,
+                    };
                     for d in 0..h {
                         moe_sum[d] += weight * expert_out[d];
                     }
@@ -1449,29 +2087,56 @@ impl GptOssEngine {
                 for d in 0..h {
                     state[d] += moe_sum[d];
                 }
+                if let Some((depth, threshold)) = exit {
+                    if layer_idx + 1 == depth && depth < self.layers.len() {
+                        check_client(alive)?;
+                        let x = rms_norm(&state, &self.final_norm_w, self.config.rms_norm_eps);
+                        let (scores, bytes, accepted) = self.indexed_head(&x, threads, Some(threshold))?;
+                        lm_bytes_used += bytes;
+                        if accepted { early_scores = Some(scores); }
+                    }
+                }
             }
 
-            let final_norm_w = read_f32_slice(
-                self.dense_mmap
-                    .slice(self.final_norm_range.0, self.final_norm_range.1)?,
-            )?;
-            let normed_final = rms_norm(&state, &final_norm_w, self.config.rms_norm_eps);
-            let lm_head_bytes = self
-                .dense_mmap
-                .slice(self.lm_head_range.0, self.lm_head_range.1)?;
-            matvec_f32_parallel(
-                lm_head_bytes,
-                self.config.vocab_size,
-                h,
-                &normed_final,
-                threads,
-            )
+            check_client(alive)?;
+            if let Some(scores) = early_scores {
+                self.fast.exits.fetch_add(1, Relaxed);
+                return Ok(scores);
+            }
+            let normed_final = rms_norm(&state, &self.final_norm_w, self.config.rms_norm_eps);
+            if self.fast.index.as_ref().is_some_and(|i| !i.tokens.is_empty()) {
+                let (scores, bytes, _) = self.indexed_head(&normed_final, threads, None)?;
+                lm_bytes_used += bytes;
+                Ok(scores)
+            } else if use_q8_vnni {
+                let (logits, lmb) = self.lm_head_q8.as_ref().ok_or_else(|| InferError::policy("peer_only", "no dense head"))?.shortlist_logits(
+                    &normed_final,
+                    &self.config.eos_token_ids,
+                    &self.worker_pool,
+                    threads,
+                );
+                lm_bytes_used += lmb;
+                Ok(logits)
+            } else {
+                let lm_head_bytes = self
+                    .dense_mmap
+                    .slice(self.lm_head_range.0, self.lm_head_range.1)?;
+                lm_bytes_used += lm_head_bytes.len();
+                matvec_f32_parallel(
+                    lm_head_bytes,
+                    self.config.vocab_size,
+                    h,
+                    &normed_final,
+                    threads,
+                )
+            }
         })();
 
         match step_res {
             Ok(logits) => {
                 cache.pos = pos + 1;
                 cache.kv_dim = Some(kv_dim);
+                telemetry.active_bytes_per_token = self.compute_active_bytes_per_token(lm_bytes_used);
                 Ok((logits, telemetry))
             }
             Err(e) => {
@@ -1484,31 +2149,91 @@ impl GptOssEngine {
         }
     }
 
+    pub fn prefix_kv_cache_tokens(&self) -> usize {
+        self.prefix_kv_cache.lock().map_or(0, |v| v.iter().map(|e| e.tokens.len()).sum())
+    }
+
+    pub(crate) fn peer_health(&self) -> Vec<mesh::PeerHealth> {
+        self.mesh.as_ref().map_or_else(Vec::new, mesh::Mesh::health)
+    }
+
+    pub(crate) fn commit_prefix(&self, pending: Option<PendingPrefix>) {
+        if let Some(p) = pending {
+            if let Ok(mut entries) = self.prefix_kv_cache.lock() {
+                publish_prefix(&mut entries, p.source.as_ref(), p.entry);
+            }
+        }
+    }
+
     fn prefill_prompt_kv(
         &self,
         tokens: &[u32],
         cache: &mut GptOssKvCache,
         threads: usize,
         agg: &mut GptOssTelemetry,
-    ) -> Result<Vec<f32>> {
+        exit: Option<(usize, f32)>,
+        alive: &mut dyn FnMut() -> bool,
+    ) -> Result<(Vec<f32>, Option<PendingPrefix>)> {
+        check_client(alive)?;
         if tokens.is_empty() {
-            return Err(InferError::policy(
-                "empty_prompt",
-                "cannot prefill empty prompt",
-            ));
+            return Err(InferError::policy("empty_prompt", "cannot prefill empty prompt"));
         }
+        // Trace full observed prompt routing, never cached or predicted selections.
+        let best = cache.routes.is_none().then(|| self.prefix_kv_cache.lock().ok()).flatten().and_then(|entries| {
+            entries.iter().filter_map(|entry| {
+                let common = entry.tokens.iter().zip(tokens).take_while(|(a,b)| a == b).count();
+                let exact = exit.is_none() && common == tokens.len() && common == entry.tokens.len();
+                // A shortened prompt needs fresh logits for its last position.
+                let used = if exact { common } else { common.min(tokens.len() - 1) };
+                (used > 0).then_some((used, exact, entry))
+            }).max_by_key(|row| row.0).map(|(n, exact, e)| (n, exact, Arc::clone(e)))
+        });
         let mut last_logits = Vec::new();
-        for &tok in tokens {
-            let (logits, step_tel) = self.forward_step_cached(tok, cache, threads)?;
+        if let Some((n, exact, entry)) = &best {
+            for layer in 0..self.config.num_hidden_layers {
+                check_client(alive)?;
+                cache.k_caches[layer].extend_from_slice(&entry.kv.k_caches[layer][..*n]);
+                cache.v_caches[layer].extend_from_slice(&entry.kv.v_caches[layer][..*n]);
+            }
+            cache.pos = *n;
+            cache.kv_dim = entry.kv.kv_dim;
+            agg.prefix_cache_hits = *n;
+            agg.active_bytes_per_token = self.o1_active_bytes_per_token();
+            if *exact {
+                last_logits.clone_from(&entry.last_logits);
+            }
+        }
+        for &tok in &tokens[cache.pos..] {
+            check_client(alive)?;
+            let (logits, step_tel) = self.forward_step_cached_inner(
+                tok, cache, threads, self.config.hidden_size >= 64,
+                exit.filter(|_| cache.pos + 1 == tokens.len()), alive,
+            )?;
             agg.peak_live_expert_mmaps = agg
                 .peak_live_expert_mmaps
                 .max(step_tel.peak_live_expert_mmaps);
             agg.total_expert_calls += step_tel.total_expert_calls;
             agg.verified_cache_hits += step_tel.verified_cache_hits;
             agg.verified_cache_misses += step_tel.verified_cache_misses;
+            agg.active_bytes_per_token = step_tel.active_bytes_per_token;
             last_logits = logits;
         }
-        Ok(last_logits)
+        check_client(alive)?;
+        let pending = if cache.routes.is_none() && exit.is_none() && tokens.len() <= MAX_PREFIX_CACHE_TOKENS {
+            let entry = match &best {
+                Some((_, true, entry)) => Arc::clone(entry),
+                _ => Arc::new(PrefixKvCacheEntry {
+                    tokens: tokens.to_vec(),
+                    kv: cache.clone(),
+                    last_logits: last_logits.clone(),
+                }),
+            };
+            check_client(alive)?;
+            Some(PendingPrefix { source: best.map(|(_, _, e)| e), entry })
+        } else {
+            None
+        };
+        Ok((last_logits, pending))
     }
 
     pub fn generate(
@@ -1534,92 +2259,49 @@ impl GptOssEngine {
         prompt: &str,
         opts: &GenerateOptions,
     ) -> Result<GenerationOutput> {
-        validate_sampling_params(opts.temperature, opts.top_p, opts.max_tokens)?;
-        let mut tokens = tokenizer.encode(prompt, false);
-        if tokens.is_empty() {
-            tokens.push(tokenizer.bos_id.unwrap_or(tokenizer.eos_id));
-        }
-        let prompt_tokens = tokens.len();
-        let mut generated = Vec::new();
-        let mut agg = GptOssTelemetry {
-            tokens_processed: prompt_tokens,
-            ..Default::default()
-        };
-        let mut rng_state = if opts.seed == 0 {
-            0x9E37_79B9_7F4A_7C15
-        } else {
-            opts.seed
-        };
-        let mut finish_reason = FinishReason::Length;
-        let mut kv_cache = GptOssKvCache::new(self.config.num_hidden_layers);
-        let mut step_logits: Option<Vec<f32>> = if opts.max_tokens > 0 && tokens.len() < MAX_SEQ_LEN
-        {
-            Some(self.prefill_prompt_kv(&tokens, &mut kv_cache, opts.threads, &mut agg)?)
-        } else {
-            None
-        };
-
-        for _ in 0..opts.max_tokens {
-            if tokens.len() >= MAX_SEQ_LEN {
-                finish_reason = FinishReason::Length;
-                break;
-            }
-            let logits = match step_logits.take() {
-                Some(l) => l,
-                None => {
-                    let prev_tok = *tokens.last().unwrap();
-                    let (l, step_tel) =
-                        self.forward_step_cached(prev_tok, &mut kv_cache, opts.threads)?;
-                    agg.peak_live_expert_mmaps = agg
-                        .peak_live_expert_mmaps
-                        .max(step_tel.peak_live_expert_mmaps);
-                    agg.total_expert_calls += step_tel.total_expert_calls;
-                    agg.verified_cache_hits += step_tel.verified_cache_hits;
-                    agg.verified_cache_misses += step_tel.verified_cache_misses;
-                    l
-                }
-            };
-
-            let next_id = if opts.temperature == 0.0 {
-                argmax_f32(&logits)?
-            } else {
-                sample_from_logits(
-                    &logits,
-                    opts.temperature as f32,
-                    opts.top_p as f32,
-                    &mut rng_state,
-                )?
-            };
-            if next_id == tokenizer.eos_id || self.config.eos_token_ids.contains(&next_id) {
-                finish_reason = FinishReason::Stop;
-                break;
-            }
-            tokens.push(next_id);
-            generated.push(next_id);
-        }
-        let text = tokenizer.decode(&generated);
-        Ok(GenerationOutput {
-            text,
-            token_ids: generated,
-            prompt_tokens,
-            finish_reason,
-            telemetry: agg,
-        })
+        self.generate_streaming(tokenizer, prompt, opts, |_, _| Ok(()))
     }
 
-    /// Streams generated tokens one by one to `on_piece(token_id, piece_text)`.
-    /// If `on_piece` returns `Err(())` (e.g. client disconnect), generation aborts
+    /// Streams generated tokens one by one to `on_token(token_id, piece_text)`.
+    /// If `on_token` returns `Err(())` (e.g. client disconnect), generation aborts
     /// immediately and drops any per-request KV state cleanly.
     pub fn generate_streaming<F>(
         &self,
         tokenizer: &Tokenizer,
         prompt: &str,
         opts: &GenerateOptions,
-        mut on_piece: F,
+        on_token: F,
     ) -> Result<GenerationOutput>
     where
         F: FnMut(u32, &str) -> std::result::Result<(), ()>,
     {
+        self.generate_streaming_cancellable(tokenizer, prompt, opts, || true, on_token)
+    }
+
+    pub fn generate_streaming_cancellable(
+        &self,
+        tokenizer: &Tokenizer,
+        prompt: &str,
+        opts: &GenerateOptions,
+        alive: impl FnMut() -> bool,
+        on_token: impl FnMut(u32, &str) -> std::result::Result<(), ()>,
+    ) -> Result<GenerationOutput> {
+        let (output, pending) = self.generate_pending(tokenizer, prompt, opts, true, alive, on_token)?;
+        self.commit_prefix(pending);
+        Ok(output)
+    }
+
+    pub(crate) fn generate_pending(
+        &self,
+        tokenizer: &Tokenizer,
+        prompt: &str,
+        opts: &GenerateOptions,
+        allow_exit: bool,
+        mut alive: impl FnMut() -> bool,
+        mut on_token: impl FnMut(u32, &str) -> std::result::Result<(), ()>,
+    ) -> Result<(GenerationOutput, Option<PendingPrefix>)> {
+        check_client(&mut alive)?;
+        let exit = self.fast.exit.filter(|(depth, _)| allow_exit && *depth < self.layers.len());
         validate_sampling_params(opts.temperature, opts.top_p, opts.max_tokens)?;
         let mut tokens = tokenizer.encode(prompt, false);
         if tokens.is_empty() {
@@ -1637,16 +2319,25 @@ impl GptOssEngine {
             opts.seed
         };
         let mut finish_reason = FinishReason::Length;
-        let mut emitted_bytes = 0usize;
+        let mut output = crate::tokenizer::ChatOutput::default();
+        let mut text = String::new();
         let mut kv_cache = GptOssKvCache::new(self.config.num_hidden_layers);
-        let mut step_logits: Option<Vec<f32>> = if opts.max_tokens > 0 && tokens.len() < MAX_SEQ_LEN
-        {
-            Some(self.prefill_prompt_kv(&tokens, &mut kv_cache, opts.threads, &mut agg)?)
+        if let Some(sink) = &self.trace {
+            if sink.0.lock().map_err(|_| InferError::new("trace_lock", "trace lock poisoned"))?.is_some() {
+                kv_cache.routes = Some(Box::default());
+            }
+        }
+        let (mut step_logits, pending) = if opts.max_tokens > 0 && tokens.len() < MAX_SEQ_LEN {
+            let (logits, pending) = self.prefill_prompt_kv(
+                &tokens, &mut kv_cache, opts.threads, &mut agg, exit, &mut alive,
+            )?;
+            (Some(logits), pending)
         } else {
-            None
+            (None, None)
         };
 
         for _ in 0..opts.max_tokens {
+            check_client(&mut alive)?;
             if tokens.len() >= MAX_SEQ_LEN {
                 finish_reason = FinishReason::Length;
                 break;
@@ -1655,8 +2346,9 @@ impl GptOssEngine {
                 Some(l) => l,
                 None => {
                     let prev_tok = *tokens.last().unwrap();
-                    let (l, step_tel) =
-                        self.forward_step_cached(prev_tok, &mut kv_cache, opts.threads)?;
+                    let (l, step_tel) = self.forward_step_cached_inner(
+                        prev_tok, &mut kv_cache, opts.threads, self.config.hidden_size >= 64, exit, &mut alive,
+                    )?;
                     agg.peak_live_expert_mmaps = agg
                         .peak_live_expert_mmaps
                         .max(step_tel.peak_live_expert_mmaps);
@@ -1683,41 +2375,35 @@ impl GptOssEngine {
             }
             generated.push(next_id);
             tokens.push(next_id);
-            let decoded = tokenizer.decode(&generated);
-            let safe_end = if decoded.ends_with('\u{FFFD}') {
-                decoded.len() - '\u{FFFD}'.len_utf8()
-            } else {
-                decoded.len()
-            };
-            let piece = if safe_end > emitted_bytes {
-                &decoded[emitted_bytes..safe_end]
-            } else {
-                ""
-            };
-            if on_piece(next_id, piece).is_err() {
-                drop(tokens);
-                return Err(InferError::new(
-                    "stream_aborted",
-                    "client disconnected during streaming generation",
-                ));
+            check_client(&mut alive)?;
+            let piece = output.push(tokenizer, next_id);
+            if !piece.is_empty() {
+                on_token(next_id, &piece).map_err(|_| InferError::new("stream_aborted", "write failed"))?;
+                text.push_str(&piece);
             }
-            emitted_bytes = emitted_bytes.max(safe_end);
         }
-        let text = tokenizer.decode(&generated);
-        if emitted_bytes < text.len() && on_piece(tokenizer.eos_id, &text[emitted_bytes..]).is_err()
-        {
-            return Err(InferError::new(
-                "stream_aborted",
-                "client disconnected during streaming flush",
-            ));
+        check_client(&mut alive)?;
+        let tail = output.finish();
+        if !tail.is_empty() {
+            on_token(tokenizer.eos_id, &tail).map_err(|_| InferError::new("stream_aborted", "write failed"))?;
+            text.push_str(&tail);
         }
-        Ok(GenerationOutput {
+        check_client(&mut alive)?;
+        if let Some(profile) = &self.top_profile {
+            profile.save(&self.config)?;
+        } else {
+            self.export_profile()?;
+        }
+        if let (Some(sink), Some(counts)) = (&self.trace, kv_cache.routes.take()) {
+            sink.publish(*counts)?;
+        }
+        Ok((GenerationOutput {
             text,
             token_ids: generated,
             prompt_tokens,
             finish_reason,
             telemetry: agg,
-        })
+        }, pending))
     }
 
     /// Lossless deterministic speculative drafting via `MemoryTrie`, verified against exact
@@ -1749,6 +2435,16 @@ impl GptOssEngine {
             opts.seed
         };
         let mut finish_reason = FinishReason::Length;
+        let mut kv_cache = GptOssKvCache::new(self.config.num_hidden_layers);
+        let mut pending_logits = if opts.max_tokens > 0 && tokens.len() < MAX_SEQ_LEN {
+            let (logits, pending) = self.prefill_prompt_kv(
+                &tokens, &mut kv_cache, opts.threads, &mut agg, None, &mut || true,
+            )?;
+            self.commit_prefix(pending);
+            Some(logits)
+        } else {
+            None
+        };
 
         'outer: while generated.len() < opts.max_tokens {
             if tokens.len() >= MAX_SEQ_LEN {
@@ -1763,13 +2459,22 @@ impl GptOssEngine {
             };
 
             if draft_tokens.is_empty() {
-                let (logits, step_tel) = self.forward_sequence(&tokens, opts.threads)?;
-                agg.peak_live_expert_mmaps = agg
-                    .peak_live_expert_mmaps
-                    .max(step_tel.peak_live_expert_mmaps);
-                agg.total_expert_calls += step_tel.total_expert_calls;
-                agg.verified_cache_hits += step_tel.verified_cache_hits;
-                agg.verified_cache_misses += step_tel.verified_cache_misses;
+                let logits = match pending_logits.take() {
+                    Some(l) => l,
+                    None => {
+                        let prev_tok = *tokens.last().unwrap();
+                        let (l, step_tel) =
+                            self.forward_step_cached(prev_tok, &mut kv_cache, opts.threads)?;
+                        agg.peak_live_expert_mmaps = agg
+                            .peak_live_expert_mmaps
+                            .max(step_tel.peak_live_expert_mmaps);
+                        agg.total_expert_calls += step_tel.total_expert_calls;
+                        agg.verified_cache_hits += step_tel.verified_cache_hits;
+                        agg.verified_cache_misses += step_tel.verified_cache_misses;
+                        agg.active_bytes_per_token = step_tel.active_bytes_per_token;
+                        l
+                    }
+                };
 
                 let next_id = if opts.temperature == 0.0 {
                     argmax_f32(&logits)?
@@ -1791,18 +2496,28 @@ impl GptOssEngine {
                 trie.insert(&tokens[w_start..]);
             } else {
                 spec_tel.drafted += draft_tokens.len();
+                let mut first_logits = pending_logits.take();
                 for d in draft_tokens {
                     if generated.len() >= opts.max_tokens || tokens.len() >= MAX_SEQ_LEN {
                         finish_reason = FinishReason::Length;
                         break 'outer;
                     }
-                    let (logits, step_tel) = self.forward_sequence(&tokens, opts.threads)?;
-                    agg.peak_live_expert_mmaps = agg
-                        .peak_live_expert_mmaps
-                        .max(step_tel.peak_live_expert_mmaps);
-                    agg.total_expert_calls += step_tel.total_expert_calls;
-                    agg.verified_cache_hits += step_tel.verified_cache_hits;
-                    agg.verified_cache_misses += step_tel.verified_cache_misses;
+                    let logits = match first_logits.take() {
+                        Some(l) => l,
+                        None => {
+                            let prev_tok = *tokens.last().unwrap();
+                            let (l, step_tel) =
+                                self.forward_step_cached(prev_tok, &mut kv_cache, opts.threads)?;
+                            agg.peak_live_expert_mmaps = agg
+                                .peak_live_expert_mmaps
+                                .max(step_tel.peak_live_expert_mmaps);
+                            agg.total_expert_calls += step_tel.total_expert_calls;
+                            agg.verified_cache_hits += step_tel.verified_cache_hits;
+                            agg.verified_cache_misses += step_tel.verified_cache_misses;
+                            agg.active_bytes_per_token = step_tel.active_bytes_per_token;
+                            l
+                        }
+                    };
 
                     let target_next = argmax_f32(&logits)?;
                     if target_next == d {
@@ -1830,7 +2545,12 @@ impl GptOssEngine {
                 }
             }
         }
-        let text = tokenizer.decode(&generated);
+        let mut output = crate::tokenizer::ChatOutput::default();
+        let mut text = String::new();
+        for &id in &generated {
+            text.push_str(&output.push(tokenizer, id));
+        }
+        text.push_str(&output.finish());
         Ok((
             GenerationOutput {
                 text,
@@ -1844,6 +2564,58 @@ impl GptOssEngine {
     }
 }
 
+// Gate and up are row-major. Down is transposed relative to those matrices:
+// only unpack the corresponding MXFP4 nibbles, never fill a dense zero vector.
+fn sparse_mlp(c: &GptOssConfig, rows: &[usize], x: &[f32], data: &[u8]) -> Result<Vec<f32>> {
+    use crate::mxfp4::{e8m0_to_f32, E2M1_TABLE};
+    let (h, f) = (c.hidden_size, c.intermediate_size);
+    let stride = mxfp4_row_bytes(h)?;
+    let down_stride = mxfp4_row_bytes(f)?;
+    let (gate, rest) = data.split_at(f * stride);
+    let (up, rest) = rest.split_at(f * stride);
+    let (down, biases) = rest.split_at(h * down_stride);
+    let bias = |i: usize| {
+        if c.expert_bias {
+            f32::from_le_bytes(biases[4 * i..4 * i + 4].try_into().unwrap())
+        } else {
+            0.0
+        }
+    };
+    let prep = PreparedMxfp4X::new(x)?;
+    let mut active = Vec::with_capacity(rows.len());
+    for &i in rows {
+        let span = i * stride..(i + 1) * stride;
+        let g = dot_mxfp4_row_prepared(&gate[span.clone()], &prep)? + bias(i);
+        let u = dot_mxfp4_row_prepared(&up[span], &prep)? + bias(f + i);
+        if !g.is_finite() || !u.is_finite() {
+            return Err(InferError::policy(
+                "nonfinite_expert",
+                "invalid sparse activation",
+            ));
+        }
+        let value = gpt_oss_swiglu(g, u, c.swiglu_alpha, c.swiglu_limit);
+        active.push((i / 32 * 17, 1 + i % 32 / 2, i % 2 * 4, value));
+    }
+    let mut out = Vec::with_capacity(h);
+    for (j, row) in down.chunks_exact(down_stride).enumerate() {
+        let mut sum = 0.0f64;
+        for &(offset, byte, shift, value) in &active {
+            let scale = e8m0_to_f32(row[offset])?;
+            let code = (row[offset + byte] >> shift) & 15;
+            sum += f64::from(scale) * f64::from(E2M1_TABLE[code as usize]) * f64::from(value);
+        }
+        let y = sum as f32 + bias(2 * f + j);
+        if !y.is_finite() {
+            return Err(InferError::policy(
+                "nonfinite_expert",
+                "invalid sparse output",
+            ));
+        }
+        out.push(y);
+    }
+    Ok(out)
+}
+
 pub fn expected_expert_pack_bytes(cfg: &GptOssConfig) -> Result<usize> {
     let gate_b = mxfp4_matrix_bytes(cfg.intermediate_size, cfg.hidden_size)?;
     let up_b = mxfp4_matrix_bytes(cfg.intermediate_size, cfg.hidden_size)?;
@@ -1851,11 +2623,7 @@ pub fn expected_expert_pack_bytes(cfg: &GptOssConfig) -> Result<usize> {
     let bias_b = if cfg.expert_bias {
         cfg.intermediate_size
             .checked_mul(8)
-            .and_then(|v| {
-                cfg.hidden_size
-                    .checked_mul(4)
-                    .and_then(|d| v.checked_add(d))
-            })
+            .and_then(|v| cfg.hidden_size.checked_mul(4).and_then(|d| v.checked_add(d)))
             .ok_or_else(|| InferError::policy("expert_pack_overflow", "expert bias overflow"))?
     } else {
         0usize
@@ -1890,11 +2658,7 @@ pub fn validate_expert_pack_bytes(cfg: &GptOssConfig, bytes: &[u8]) -> Result<()
     let d_off = u_off + up_b;
     validate_mxfp4_matrix(&bytes[g_off..u_off], cfg.intermediate_size, cfg.hidden_size)?;
     validate_mxfp4_matrix(&bytes[u_off..d_off], cfg.intermediate_size, cfg.hidden_size)?;
-    validate_mxfp4_matrix(
-        &bytes[d_off..d_off + down_b],
-        cfg.hidden_size,
-        cfg.intermediate_size,
-    )?;
+    validate_mxfp4_matrix(&bytes[d_off..d_off + down_b], cfg.hidden_size, cfg.intermediate_size)?;
     Ok(())
 }
 
@@ -1984,8 +2748,8 @@ pub fn compute_rope_table(cfg: &GptOssConfig) -> (Vec<f32>, f32) {
                 let inv_interpolation = 1.0 / (factor * pos_freq);
                 let ramp = (((i as f64) - low) / span).clamp(0.0, 1.0);
                 let extrap_factor = 1.0 - ramp;
-                let mixed =
-                    inv_interpolation * (1.0 - extrap_factor) + inv_extrapolation * extrap_factor;
+                let mixed = inv_interpolation * (1.0 - extrap_factor)
+                    + inv_extrapolation * extrap_factor;
                 inv_freq.push(mixed as f32);
             }
             (inv_freq, attention_factor as f32)
@@ -2071,19 +2835,13 @@ pub fn topk_softmax_route(logits: &[f32], top_k: usize) -> Vec<(usize, f32)> {
 
 pub fn argmax_f32(vals: &[f32]) -> Result<u32> {
     if vals.is_empty() {
-        return Err(InferError::new(
-            "empty_logits",
-            "cannot take argmax of empty logits",
-        ));
+        return Err(InferError::new("empty_logits", "cannot take argmax of empty logits"));
     }
     let mut best_idx = 0usize;
     let mut best_val = f32::NEG_INFINITY;
     for (idx, &v) in vals.iter().enumerate() {
         if !v.is_finite() {
-            return Err(InferError::policy(
-                "nonfinite_logit",
-                "non-finite model logit",
-            ));
+            return Err(InferError::policy("nonfinite_logit", "non-finite model logit"));
         }
         if v > best_val {
             best_val = v;
@@ -2100,10 +2858,7 @@ pub fn sample_from_logits(
     rng_state: &mut u64,
 ) -> Result<u32> {
     if logits.is_empty() {
-        return Err(InferError::new(
-            "empty_logits",
-            "cannot sample empty logits",
-        ));
+        return Err(InferError::new("empty_logits", "cannot sample empty logits"));
     }
     let temp = temperature as f64;
     if !temp.is_finite() || temp <= 0.0 {
@@ -2186,10 +2941,7 @@ pub fn matvec_f32_parallel(
     threads: usize,
 ) -> Result<Vec<f32>> {
     if x.len() != cols {
-        return Err(InferError::policy(
-            "matvec_col_mismatch",
-            "input len != cols",
-        ));
+        return Err(InferError::policy("matvec_col_mismatch", "input len != cols"));
     }
     let row_b = cols
         .checked_mul(4)
@@ -2219,19 +2971,13 @@ pub fn matvec_f32_parallel(
             let end_row = (start_row + chunk_rows).min(rows);
             let n_local = end_row - start_row;
             let slice = &mat_bytes[start_row * row_b..end_row * row_b];
-            match std::thread::Builder::new().spawn_scoped(
-                scope,
-                move || -> Result<(usize, Vec<f32>)> {
-                    let mut local = Vec::with_capacity(n_local);
-                    for local_r in 0..n_local {
-                        local.push(dot_f32_bytes(
-                            &slice[local_r * row_b..(local_r + 1) * row_b],
-                            x,
-                        )?);
-                    }
-                    Ok((start_row, local))
-                },
-            ) {
+            match std::thread::Builder::new().spawn_scoped(scope, move || -> Result<(usize, Vec<f32>)> {
+                let mut local = Vec::with_capacity(n_local);
+                for local_r in 0..n_local {
+                    local.push(dot_f32_bytes(&slice[local_r * row_b..(local_r + 1) * row_b], x)?);
+                }
+                Ok((start_row, local))
+            }) {
                 Ok(h) => handles.push(h),
                 Err(_) => {
                     for local_r in 0..n_local {
@@ -2261,10 +3007,7 @@ pub fn matvec_mxfp4_parallel(
     threads: usize,
 ) -> Result<Vec<f32>> {
     if x.len() != cols {
-        return Err(InferError::policy(
-            "matvec_col_mismatch",
-            "input len != cols",
-        ));
+        return Err(InferError::policy("matvec_col_mismatch", "input len != cols"));
     }
     let row_b = mxfp4_row_bytes(cols)?;
     let want_b = mxfp4_matrix_bytes(rows, cols)?;
@@ -2292,19 +3035,16 @@ pub fn matvec_mxfp4_parallel(
             let end_row = (start_row + chunk_rows).min(rows);
             let n_local = end_row - start_row;
             let slice = &mat_bytes[start_row * row_b..end_row * row_b];
-            match std::thread::Builder::new().spawn_scoped(
-                scope,
-                move || -> Result<(usize, Vec<f32>)> {
-                    let mut local = Vec::with_capacity(n_local);
-                    for local_r in 0..n_local {
-                        local.push(dot_mxfp4_row_prepared(
-                            &slice[local_r * row_b..(local_r + 1) * row_b],
-                            prep_ref,
-                        )?);
-                    }
-                    Ok((start_row, local))
-                },
-            ) {
+            match std::thread::Builder::new().spawn_scoped(scope, move || -> Result<(usize, Vec<f32>)> {
+                let mut local = Vec::with_capacity(n_local);
+                for local_r in 0..n_local {
+                    local.push(dot_mxfp4_row_prepared(
+                        &slice[local_r * row_b..(local_r + 1) * row_b],
+                        prep_ref,
+                    )?);
+                }
+                Ok((start_row, local))
+            }) {
                 Ok(h) => handles.push(h),
                 Err(_) => {
                     for local_r in 0..n_local {
@@ -2546,8 +3286,7 @@ pub fn forward_naive_f32_reference(bundle_dir: &Path, tokens: &[u32]) -> Result<
                     .collect();
                 let mut d_out = naive_matvec(&down_f32, h, inter, &mid);
                 if eng.config.expert_bias {
-                    let db =
-                        read_f32_slice(&pack[bias_off + inter * 8..bias_off + inter * 8 + h * 4])?;
+                    let db = read_f32_slice(&pack[bias_off + inter * 8..bias_off + inter * 8 + h * 4])?;
                     add_bias_in_place(&mut d_out, &db);
                 }
                 for d in 0..h {
@@ -2564,10 +3303,123 @@ pub fn forward_naive_f32_reference(bundle_dir: &Path, tokens: &[u32]) -> Result<
         eng.dense_mmap
             .slice(eng.final_norm_range.0, eng.final_norm_range.1)?,
     )?;
-    let lm_w = read_f32_slice(
-        eng.dense_mmap
-            .slice(eng.lm_head_range.0, eng.lm_head_range.1)?,
-    )?;
+    let lm_w = read_f32_slice(eng.dense_mmap.slice(eng.lm_head_range.0, eng.lm_head_range.1)?)?;
     let normed = rms_norm(states.last().unwrap(), &final_nw, eng.config.rms_norm_eps);
     Ok(naive_matvec(&lm_w, eng.config.vocab_size, h, &normed))
+}
+
+use augur_moe_mmap::mesh;
+
+pub fn serve_peer() -> std::io::Result<()> {
+    let (addr, dir, limit) = mesh::peer_options()?;
+    let engine = GptOssEngine::open_mode(&dir, true, NeuronOptions::default(), None).map_err(|e| std::io::Error::other(e.code))?;
+    let c = &engine.config;
+    mesh::admit(limit, expected_expert_pack_bytes(c).map_err(|e| std::io::Error::other(e.code))?)?;
+    let server = mesh::Server::bind(addr, engine.bank.clone(), c.hidden_size, c.num_hidden_layers, c.num_local_experts)?;
+    println!("peer ready {}", server.address()?);
+    server.serve(|l, id, x| engine.stream_expert_mlp(l, id, x, 1, &mut GptOssTelemetry::default())
+        .map_err(|e| std::io::Error::other(e.code)))
+}
+
+#[cfg(test)]
+mod prefix_tests {
+    use super::*;
+
+    #[test]
+    fn trace_ranks_by_frequency_then_pair_and_caps_output() {
+        let sink = TraceSink(Mutex::new(Some(Box::new(|pairs| {
+            assert_eq!(pairs.len(), 256);
+            assert_eq!(pairs[0], (2, 99));
+            assert_eq!(pairs[1], (0, 0));
+            assert_eq!(pairs[255], (2, 54));
+            Ok(())
+        }))));
+        let mut counts: RouteCounts = (0..300).rev().map(|n| ((n / 100, n % 100), 1)).collect();
+        counts.insert((2, 99), 7);
+        sink.publish(counts).unwrap();
+        assert!(sink.0.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn aggregate_limit_evicts_oldest() {
+        let mut entries = vec![];
+        for (id, len) in [(1, 2000), (2, 2096), (3, 1)] {
+            let entry = PrefixKvCacheEntry {
+                tokens: vec![id; len],
+                kv: GptOssKvCache::new(0),
+                last_logits: vec![],
+            };
+            publish_prefix(&mut entries, None, Arc::new(entry));
+            if id == 2 {
+                assert_eq!(entries.len(), 2);
+            }
+        }
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].tokens[0], 2);
+    }
+}
+
+#[cfg(test)]
+mod prefault_tests {
+    use super::*;
+
+    #[test]
+    fn adjacent_and_duplicate_spans_share_one_advice() {
+        let spans: Vec<_> = (0..64).rev().map(|i| (i * 4096 + 8, 24)).collect();
+        let mut turn = PrefetchTurn {
+            remaining: DEFAULT_PREFETCH_BYTES,
+            ..Default::default()
+        };
+        let mut calls = Vec::new();
+        turn.advise_file(&spans, 4096, 64 * 4096, |off, len| {
+            calls.push((off, len));
+            true
+        });
+        assert_eq!(calls, [(0, 64 * 4096)]);
+        assert_eq!((turn.hints, turn.calls, turn.bytes), (64, 1, 64 * 4096));
+        assert_eq!(turn.remaining, 64 * 1024 * 1024 - 64 * 4096);
+        assert!(!turn.capped);
+    }
+
+    #[test]
+    fn partial_budget_shared_across_files_in_request_order() {
+        let mut turn = PrefetchTurn {
+            remaining: 3 * 4096 + 512,
+            ..Default::default()
+        };
+        let mut calls = Vec::new();
+        for (file, len) in [8193, 16384, 16384].into_iter().enumerate() {
+            turn.advise_file(&[(0, len), (0, len)], 4096, len, |off, n| {
+                calls.push((file, off, n));
+                true
+            });
+        }
+        assert_eq!(calls, [(0, 0, 8193), (1, 0, 4096)]);
+        assert_eq!(
+            (turn.hints, turn.calls, turn.bytes, turn.remaining),
+            (4, 2, 12289, 511)
+        );
+        assert!(turn.capped);
+    }
+
+    #[test]
+    fn invalid_disabled_and_failed_advice() {
+        let mut turn = PrefetchTurn::default();
+        turn.advise_file(&[(0, 1)], 4096, 8000, |_, _| panic!("disabled"));
+        assert!(turn.capped);
+        let mut turn = PrefetchTurn {
+            remaining: 4096,
+            ..Default::default()
+        };
+        for bad in [(0, 0), (usize::MAX, 1), (7999, 2)] {
+            turn.advise_file(&[(0, 1), bad], 4096, 8000, |_, _| panic!("invalid batch"));
+        }
+        assert_eq!(turn.remaining, 4096);
+        turn.advise_file(&[(0, 1)], 4096, 8000, |_, _| false);
+        assert_eq!(turn.remaining, 0);
+        turn.advise_file(&[(0, 1)], 4096, 8000, |_, _| {
+            panic!("budget reused after error")
+        });
+        assert_eq!((turn.hints, turn.calls, turn.bytes), (0, 0, 0));
+    }
 }

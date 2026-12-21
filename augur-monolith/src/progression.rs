@@ -1,6 +1,5 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 // Verified receipts are the only source of experience. Heartbeats only refresh the projection.
 use crate::security::{
     append_line_nofollow_0600, assert_isolated_store_path, atomic_write_0600, now_unix_s,
@@ -36,15 +35,66 @@ pub const KNOWN_CHECKPOINTS: [&str; 7] = [
     "zero_regression_soak",
 ];
 const CP_DOMAIN: [usize; 7] = [5, 5, 1, 2, 0, 4, 3];
-const ACTIONS: [&str; 7] = [
-    "Anchor affective homeostasis and pass awakened checkpoint",
-    "Verify two-plane memory recall separation (self vs read-only workspace)",
-    "Run isolated sandbox determinism and egress guard verification",
-    "Train and graduate first liquid DeltaNet imprint block",
-    "Pass held-out benchmark gate without regressions",
-    "Complete sustained zero-regression soak across sessions",
-    "Advance verified skills, tasks, and lessons across all 6 domains toward Lv 99",
-];
+const CHECKPOINT_ORDER: [usize; 7] = [1, 2, 3, 4, 5, 6, 0];
+fn checkpoint_action(cp: &str) -> &'static str {
+    match cp {
+        "awakened" => "Anchor affective homeostasis and pass awakened checkpoint",
+        "two_plane_memory" => {
+            "Verify two-plane memory recall separation (self vs read-only workspace)"
+        }
+        "sandbox_verified" => "Run isolated sandbox determinism and egress guard verification",
+        "first_imprint_graduated" => "Train and graduate first liquid DeltaNet imprint block",
+        "heldout_eval_pass" => "Pass held-out benchmark gate without regressions",
+        "zero_regression_soak" => "Complete sustained zero-regression soak across sessions",
+        "sovereign_baseline_no_borrowed_weights" => {
+            "Graduate sovereign baseline weights (unlocks Levels 50-99)"
+        }
+        _ => "Advance verified skills, tasks, and lessons across all 6 domains toward Lv 99",
+    }
+}
+const WORK_VERIFIER_ID: &str = "runtime:tool_receipt";
+
+/// Deterministic outcome returned by `record_verified_work_xp`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkXpOutcome {
+    pub event_id: String,
+    pub evidence_sha256: String,
+    pub xp_awarded: i64,
+    pub deduplicated: bool,
+    pub checkpoints_recorded: Vec<&'static str>,
+    pub level: i64,
+    pub total_xp: i64,
+}
+
+/// Format a UNIX epoch timestamp (seconds) as strict ASCII RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`).
+pub fn format_utc_rfc3339(unix_s: u64) -> String {
+    let days = (unix_s / 86_400) as i64;
+    let sod = unix_s % 86_400;
+    let hour = sod / 3_600;
+    let min = (sod % 3_600) / 60;
+    let sec = sod % 60;
+    // Howard Hinnant civil_from_days algorithm.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
+}
+
+fn len_prefixed_sha256(parts: &[&str]) -> String {
+    let mut buf = Vec::new();
+    for part in parts {
+        buf.extend_from_slice(&(part.len() as u64).to_le_bytes());
+        buf.extend_from_slice(part.as_bytes());
+    }
+    Sha256::digest_hex(&buf)
+}
 fn xp(kind: &str) -> Result<i64> {
     match kind {
         "checkpoint_passed" => Ok(50),
@@ -70,12 +120,7 @@ pub(super) fn guard_path(path: &Path) -> Result<()> {
         .to_string_lossy()
         .to_ascii_lowercase()
         .replace("_", "-");
-    require(
-        !crate::security::reserved_lock(&s)
-            && !s.contains("private-memory")
-            && !crate::security::restricted_fragment(&s, crate::security::PRIVATE_STORE_DENY)
-            && !s.contains("memory-v3"),
-    )?;
+    require(!s.contains("deploy.lock") && !s.contains("owner-memory") && !s.contains("memory-v3"))?;
     assert_isolated_store_path(path)?;
     Ok(())
 }
@@ -318,16 +363,24 @@ pub fn verify_ledger(dir: &Path) -> Result<Vec<J>> {
     };
     replay(dir)
 }
-pub fn record_event(
-    dir: &Path,
-    kind: &str,
-    id: &str,
-    evidence: &str,
-    verifier: &str,
-    ts_utc: &str,
-    mut details: Object,
-) -> Result<J> {
-    require_writable_gate("receipt")?;
+struct PendingEntry<'a> {
+    kind: &'a str,
+    id: &'a str,
+    evidence: &'a str,
+    verifier: &'a str,
+    ts_utc: &'a str,
+    details: Object,
+}
+
+fn append_entry_locked(dir: &Path, rows: &mut Vec<J>, entry: PendingEntry<'_>) -> Result<J> {
+    let PendingEntry {
+        kind,
+        id,
+        evidence,
+        verifier,
+        ts_utc,
+        mut details,
+    } = entry;
     let id = id.trim();
     if kind == "checkpoint_passed"
         && details
@@ -346,11 +399,7 @@ pub fn record_event(
         ("ts_utc".into(), text(ts_utc)),
         ("evidence_sha256".into(), text(evidence)),
     ]);
-    private(&dir.join(SNAPSHOT))?;
-    private(&dir.join(LEDGER_FILENAME))?;
-    let _lock = SovereignFileLock::acquire(dir, false)?;
-    let mut rows = replay(dir)?;
-    for item in &rows {
+    for item in rows.iter() {
         if string(item, "event_type")? == kind {
             require(string(item, "event_id")? != id)?;
             if kind == "checkpoint_passed" {
@@ -377,11 +426,210 @@ pub fn record_event(
     validate(&item)?;
     let line = canonical(&item, false)?;
     strict_json_parse(&line).map_err(|_| invalid())?;
-    rows.push(item.clone());
-    let card = project(&rows)?;
     append_line_nofollow_0600(&dir.join(LEDGER_FILENAME), &line)?;
+    rows.push(item.clone());
+    Ok(item)
+}
+
+pub fn record_event(
+    dir: &Path,
+    kind: &str,
+    id: &str,
+    evidence: &str,
+    verifier: &str,
+    ts_utc: &str,
+    details: Object,
+) -> Result<J> {
+    require_writable_gate("receipt")?;
+    private(&dir.join(SNAPSHOT))?;
+    private(&dir.join(LEDGER_FILENAME))?;
+    let _lock = SovereignFileLock::acquire(dir, false)?;
+    let mut rows = replay(dir)?;
+    let item = append_entry_locked(
+        dir,
+        &mut rows,
+        PendingEntry {
+            kind,
+            id,
+            evidence,
+            verifier,
+            ts_utc,
+            details,
+        },
+    )?;
+    let card = project(&rows)?;
     save(dir, &card)?;
     Ok(item)
+}
+
+/// Require `AUG_READONLY_GATE` to be set to exact ASCII `"0"` (rejects unset, empty, whitespace, or non-zero).
+pub fn is_exact_zero_gate() -> bool {
+    std::env::var_os("AUG_READONLY_GATE").is_some_and(|v| v == "0")
+}
+
+/// Fail closed with exit code 64 unless `AUG_READONLY_GATE` is exact ASCII `"0"`.
+pub fn require_exact_zero_gate(action: &str) -> Result<()> {
+    if is_exact_zero_gate() {
+        Ok(())
+    } else {
+        Err(MonolithError::readonly_blocked(format!(
+            "AUG_READONLY_GATE must be exact '0' for {action}"
+        )))
+    }
+}
+
+/// Idempotently record XP from a verified runtime receipt and auto-record at most one proven
+/// runtime checkpoint (`sandbox_verified`, `two_plane_memory`, or `awakened`) per new receipt
+/// under one exclusive lock. Repairs a stale snapshot on duplicate replay without adding receipts.
+/// Refuses writes with exit code 64 unless `AUG_READONLY_GATE` is exact ASCII `"0"`.
+pub fn record_verified_work_xp(
+    state_dir: &Path,
+    kind: &str,
+    domain: &str,
+    dedup_key: &str,
+    summary: &str,
+) -> Result<WorkXpOutcome> {
+    require_exact_zero_gate("progression_work_xp")?;
+    let award = match kind {
+        "task_confirmed" | "lesson_applied" | "checkpoint_passed" | "skill_graduated" => xp(kind)?,
+        _ => return Err(invalid()),
+    };
+    require(KNOWN_DOMAINS.contains(&domain))?;
+    let key_trimmed = dedup_key.trim();
+    require(!key_trimmed.is_empty())?;
+    let summary_trimmed: String = summary.trim().chars().take(160).collect();
+
+    let event_id = if kind == "checkpoint_passed" {
+        require(KNOWN_CHECKPOINTS.contains(&key_trimmed))?;
+        key_trimmed.to_owned()
+    } else {
+        let key_hash = len_prefixed_sha256(&[kind, domain, key_trimmed]);
+        format!("work-{kind}-{domain}-{key_hash}")
+    };
+    let evidence_sha256 = len_prefixed_sha256(&[kind, domain, key_trimmed, &summary_trimmed]);
+    let ts_utc = format_utc_rfc3339(now_unix_s());
+
+    let snapshot_exists = private(&state_dir.join(SNAPSHOT))?;
+    private(&state_dir.join(LEDGER_FILENAME))?;
+    let _lock = SovereignFileLock::acquire(state_dir, false)?;
+    let mut rows = replay(state_dir)?;
+
+    let mut passed_cps = BTreeSet::new();
+    let mut already_recorded = false;
+    for item in &rows {
+        let r_kind = string(item, "event_type")?;
+        let r_id = string(item, "event_id")?;
+        if r_kind == kind && r_id == event_id {
+            already_recorded = true;
+        }
+        if r_kind == "checkpoint_passed" {
+            if let Some(cp) = item
+                .get("details")
+                .and_then(|d| d.get("checkpoint"))
+                .and_then(J::as_str)
+            {
+                passed_cps.insert(cp.to_owned());
+                if kind == "checkpoint_passed" && cp == event_id {
+                    already_recorded = true;
+                }
+            }
+        }
+    }
+
+    let mut any_appended = false;
+    let mut total_awarded = 0i64;
+    if !already_recorded {
+        let mut details = Object::from([("domain".into(), text(domain))]);
+        if !summary_trimmed.is_empty() {
+            details.insert("summary".into(), text(&summary_trimmed));
+        }
+        if kind == "checkpoint_passed" {
+            details.insert("checkpoint".into(), text(&event_id));
+        }
+        append_entry_locked(
+            state_dir,
+            &mut rows,
+            PendingEntry {
+                kind,
+                id: &event_id,
+                evidence: &evidence_sha256,
+                verifier: WORK_VERIFIER_ID,
+                ts_utc: &ts_utc,
+                details,
+            },
+        )?;
+        any_appended = true;
+        total_awarded += award;
+        if kind == "checkpoint_passed" {
+            passed_cps.insert(event_id.clone());
+        }
+    }
+
+    let mut checkpoints_recorded = Vec::new();
+    if !already_recorded {
+        // Record at most ONE auto-checkpoint per new verified receipt so a single call
+        // never inflates to 125 XP / Level 2 (XP-01).
+        let mut auto_cps: Vec<&'static str> = Vec::new();
+        if domain == "coding_rust" && kind == "task_confirmed" {
+            auto_cps.push("sandbox_verified");
+        } else if domain == "memory" && matches!(kind, "lesson_applied" | "task_confirmed") {
+            auto_cps.push("two_plane_memory");
+        }
+        auto_cps.push("awakened");
+        for cp in auto_cps {
+            if passed_cps.contains(cp) {
+                continue;
+            }
+            let cp_summary = if summary_trimmed.is_empty() {
+                cp.to_owned()
+            } else {
+                format!("auto:{cp} ({summary_trimmed})")
+            };
+            let cp_details = Object::from([
+                ("checkpoint".into(), text(cp)),
+                ("summary".into(), text(&cp_summary)),
+            ]);
+            append_entry_locked(
+                state_dir,
+                &mut rows,
+                PendingEntry {
+                    kind: "checkpoint_passed",
+                    id: cp,
+                    evidence: &evidence_sha256,
+                    verifier: WORK_VERIFIER_ID,
+                    ts_utc: &ts_utc,
+                    details: cp_details,
+                },
+            )?;
+            passed_cps.insert(cp.to_owned());
+            checkpoints_recorded.push(cp);
+            any_appended = true;
+            total_awarded += xp("checkpoint_passed")?;
+            break;
+        }
+    }
+
+    let card = project(&rows)?;
+    // Repair stale snapshots on duplicate replay without adding receipts (XP-06).
+    let snapshot_stale = if snapshot_exists {
+        let prior = super::read_value(&state_dir.join(SNAPSHOT))?;
+        integer(&prior, "ledger_seq")? != integer(&card, "ledger_seq")?
+            || string(&prior, "ledger_head_hash")? != string(&card, "ledger_head_hash")?
+    } else {
+        true
+    };
+    if any_appended || snapshot_stale {
+        save(state_dir, &card)?;
+    }
+    Ok(WorkXpOutcome {
+        event_id,
+        evidence_sha256,
+        xp_awarded: total_awarded,
+        deduplicated: already_recorded,
+        checkpoints_recorded,
+        level: integer(&card, "level")?,
+        total_xp: integer(&card, "total_xp")?,
+    })
 }
 
 pub fn domain_min_xp(level: i64) -> i64 {
@@ -411,9 +659,10 @@ fn level(points: i64, passed: &[bool; 7], skills: i64) -> i64 {
             } else {
                 6 + (lv - 10) / 2
             };
-            points >= level_min_xp(lv)
-                && skills >= need
-                && passed[..(lv as usize).min(7)].iter().all(|x| *x)
+            // Levels 1..=49 advance naturally from verified XP and skills.
+            // Levels 50..=99 require sovereign_baseline_no_borrowed_weights (passed[0]).
+            let sovereign_ok = lv < 50 || passed[0];
+            points >= level_min_xp(lv) && skills >= need && sovereign_ok
         })
         .unwrap_or(0)
 }
@@ -501,11 +750,16 @@ fn project(rows: &[J]) -> Result<J> {
             ])),
         );
     }
-    let next = passed.iter().position(|x| !*x);
+    let next = CHECKPOINT_ORDER.iter().copied().find(|&i| !passed[i]);
+    let current = CHECKPOINT_ORDER
+        .iter()
+        .rev()
+        .copied()
+        .find(|&i| passed[i]);
     let action = if !holds.is_empty() {
         "Clear active regression ratchet before advancing level".to_owned()
     } else if let Some(i) = next {
-        ACTIONS[i].to_owned()
+        checkpoint_action(KNOWN_CHECKPOINTS[i]).to_owned()
     } else if lv == MAX_LEVEL && weakest.0 == MAX_LEVEL {
         "Maintain Lv 99 peak sovereignty and zero regressions".to_owned()
     } else {
@@ -535,10 +789,7 @@ fn project(rows: &[J]) -> Result<J> {
         ),
         (
             "current_checkpoint".into(),
-            passed
-                .iter()
-                .rposition(|v| *v)
-                .map_or(J::Null, |i| text(KNOWN_CHECKPOINTS[i])),
+            current.map_or(J::Null, |i| text(KNOWN_CHECKPOINTS[i])),
         ),
         (
             "next_checkpoint".into(),
@@ -560,6 +811,7 @@ fn project(rows: &[J]) -> Result<J> {
             "checkpoints_passed".into(),
             J::Int(passed.iter().filter(|x| **x).count() as i64),
         ),
+        ("sovereign_weights_graduated".into(), J::Bool(passed[0])),
     ])))
 }
 pub fn progress_card(dir: &Path) -> Result<J> {
@@ -616,12 +868,26 @@ mod tests {
         }
         assert_eq!(level(100000, &[true; 7], 0), 7);
         assert_eq!(level(100000, &[true; 7], 49), 97);
-        assert_eq!(level(100000, &[false; 7], 100), 0);
+        assert_eq!(level(100000, &[false; 7], 100), 49);
+        let mut sov = [false; 7];
+        sov[0] = true;
+        assert_eq!(level(100000, &sov, 100), 99);
+    }
+    #[test]
+    fn utc_formatting_valid() {
+        assert_eq!(format_utc_rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_utc_rfc3339(1_709_209_439), "2024-02-29T12:23:59Z");
+        assert_eq!(format_utc_rfc3339(1_797_742_742), "2026-12-20T04:59:02Z");
+        assert!(valid_time(&format_utc_rfc3339(1_797_742_742)));
     }
     #[test]
     fn no_idle_xp() {
         let card = project(&[]).unwrap();
         assert_eq!(integer(&card, "total_xp").unwrap(), 0);
+        assert_eq!(
+            card.get("sovereign_weights_graduated").and_then(J::as_bool),
+            Some(false)
+        );
         assert_eq!(modulation(&card).unwrap(), [0.01, 0.0, 0.01]);
         assert_eq!(string(&card, "ledger_head_hash").unwrap(), GENESIS_HASH);
     }

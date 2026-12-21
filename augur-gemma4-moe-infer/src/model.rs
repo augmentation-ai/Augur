@@ -1,6 +1,5 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! Pure-Rust Gemma-4 MoE forward engine (`google/gemma-4-26B-A4B-it`):
 //! router projection + softmax + top-k + per_expert_scale, dual-path shared dense +
@@ -13,13 +12,13 @@ use crate::liquid::{
 };
 use crate::mmap::FileStatFingerprint;
 use crate::safetensors::SafeTensorsStore;
-#[cfg(unix)]
-use crate::security::O_NOFOLLOW_FLAG;
 use crate::security::{
     enforce_readonly_gate, open_regular_nofollow, read_regular_nofollow_capped, sha256_bytes,
     strict_json_parse, validate_dir_nofollow, validate_model_origin_and_routes,
     verified_file_nlink, JsonValue,
 };
+#[cfg(unix)]
+use crate::security::O_NOFOLLOW_FLAG;
 use crate::{InferError, Result, WorkerPool};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -27,6 +26,11 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::Mutex;
+
+#[path = "vision.rs"]
+pub mod vision;
+#[path = "neuron_fastpath.rs"]
+pub mod neuron_fastpath;
 
 pub type PackDepList = Vec<(usize, usize, FileStatFingerprint)>;
 type GroupedExpertResult = (FileStatFingerprint, Vec<f32>);
@@ -78,8 +82,8 @@ pub struct Gemma4MoeConfig {
 }
 
 impl Gemma4MoeConfig {
-    pub fn from_hf_dir(model_dir: &Path) -> Result<Self> {
-        let dir = validate_dir_nofollow(model_dir)?;
+    pub fn from_hf_dir(hf_dir: &Path) -> Result<Self> {
+        let dir = validate_dir_nofollow(hf_dir)?;
         let cfg_path = dir.join("config.json");
         let raw = String::from_utf8(read_regular_nofollow_capped(&cfg_path, 4 * 1024 * 1024)?)
             .map_err(|_| InferError::new("config_utf8", "config.json not UTF-8"))?;
@@ -136,10 +140,7 @@ impl Gemma4MoeConfig {
                 other => {
                     return Err(InferError::policy(
                         "unsupported_bidirectional_attention",
-                        format!(
-                            "unsupported use_bidirectional_attention={}",
-                            other.to_json_string()
-                        ),
+                        format!("unsupported use_bidirectional_attention={}", other.to_json_string()),
                     ));
                 }
             }
@@ -189,9 +190,11 @@ impl Gemma4MoeConfig {
 
         let sliding_window = match tc.get("sliding_window") {
             None | Some(JsonValue::Null) => Some(512),
-            Some(v) => Some(v.as_u64().ok_or_else(|| {
-                InferError::policy("config_bad_sliding_window", "bad sliding_window")
-            })? as usize),
+            Some(v) => Some(
+                v.as_u64()
+                    .ok_or_else(|| InferError::policy("config_bad_sliding_window", "bad sliding_window"))?
+                    as usize,
+            ),
         };
 
         let layer_types = match tc.get("layer_types") {
@@ -202,10 +205,7 @@ impl Gemma4MoeConfig {
                 if arr.len() != num_hidden_layers {
                     return Err(InferError::policy(
                         "config_bad_layer_types",
-                        format!(
-                            "layer_types len {} != num_hidden_layers {num_hidden_layers}",
-                            arr.len()
-                        ),
+                        format!("layer_types len {} != num_hidden_layers {num_hidden_layers}", arr.len()),
                     ));
                 }
                 let mut out = Vec::with_capacity(arr.len());
@@ -219,12 +219,7 @@ impl Gemma4MoeConfig {
                                 format!("unsupported layer_type '{other}'"),
                             ))
                         }
-                        None => {
-                            return Err(InferError::policy(
-                                "config_bad_layer_types",
-                                "non-string layer_type",
-                            ))
-                        }
+                        None => return Err(InferError::policy("config_bad_layer_types", "non-string layer_type")),
                     }
                 }
                 out
@@ -261,26 +256,12 @@ impl Gemma4MoeConfig {
             }
         }
 
-        let parse_rope = |key: &str,
-                          default_theta: f32,
-                          default_prop: bool,
-                          default_factor: f32|
-         -> Result<RopeParams> {
-            let sub = tc.get("rope_parameters").and_then(|v| {
-                v.get(key).or_else(|| {
-                    if v.get("rope_type").is_some() {
-                        Some(v)
-                    } else {
-                        None
-                    }
-                })
-            });
+        let parse_rope = |key: &str, default_theta: f32, default_prop: bool, default_factor: f32| -> Result<RopeParams> {
+            let sub = tc
+                .get("rope_parameters")
+                .and_then(|v| v.get(key).or_else(|| if v.get("rope_type").is_some() { Some(v) } else { None }));
             if let Some(rp) = sub {
-                let default_type = if default_prop {
-                    "proportional"
-                } else {
-                    "default"
-                };
+                let default_type = if default_prop { "proportional" } else { "default" };
                 let rtype = match rp.get("rope_type") {
                     None | Some(JsonValue::Null) => default_type,
                     Some(v) => v.as_str().ok_or_else(|| {
@@ -296,10 +277,7 @@ impl Gemma4MoeConfig {
                 if let Some(fv) = rp.get("factor") {
                     if !matches!(fv, JsonValue::Null) {
                         let f = fv.as_f64().ok_or_else(|| {
-                            InferError::policy(
-                                "unsupported_rope_config",
-                                "rope factor must be numeric",
-                            )
+                            InferError::policy("unsupported_rope_config", "rope factor must be numeric")
                         })?;
                         if !f.is_finite() || (f - 1.0).abs() > 1e-6 {
                             return Err(InferError::policy(
@@ -324,17 +302,10 @@ impl Gemma4MoeConfig {
                 }
                 let factor = match rp.get("partial_rotary_factor") {
                     None | Some(JsonValue::Null) => {
-                        if proportional {
-                            0.25
-                        } else {
-                            1.0
-                        }
+                        if proportional { 0.25 } else { 1.0 }
                     }
                     Some(v) => v.as_f64().ok_or_else(|| {
-                        InferError::policy(
-                            "unsupported_rope_config",
-                            "partial_rotary_factor must be numeric",
-                        )
+                        InferError::policy("unsupported_rope_config", "partial_rotary_factor must be numeric")
                     })? as f32,
                 };
                 if !factor.is_finite() || factor <= 0.0 || factor > 1.0 {
@@ -360,22 +331,11 @@ impl Gemma4MoeConfig {
         let sliding_rope = parse_rope("sliding_attention", base_rope_theta, false, 1.0)?;
         let full_rope = parse_rope("full_attention", 1_000_000.0, true, 0.25)?;
 
-        let attention_k_eq_v = tc
-            .get("attention_k_eq_v")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let num_kv_shared_layers = tc
-            .get("num_kv_shared_layers")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0) as usize;
-        let use_double_wide_mlp = tc
-            .get("use_double_wide_mlp")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let hidden_size_per_layer_input = tc
-            .get("hidden_size_per_layer_input")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0) as usize;
+        let attention_k_eq_v = tc.get("attention_k_eq_v").and_then(|v| v.as_bool()).unwrap_or(false);
+        let num_kv_shared_layers = tc.get("num_kv_shared_layers").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let use_double_wide_mlp = tc.get("use_double_wide_mlp").and_then(|v| v.as_bool()).unwrap_or(false);
+        let hidden_size_per_layer_input =
+            tc.get("hidden_size_per_layer_input").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         let vocab_size = req_u("vocab_size")?;
         let vocab_size_per_layer_input = tc
             .get("vocab_size_per_layer_input")
@@ -528,11 +488,7 @@ impl Gemma4MoeConfig {
                     }
                 }
             }
-            if l_hd == 0
-                || l_hd % 2 != 0
-                || l_kvh == 0
-                || !num_attention_heads.is_multiple_of(l_kvh)
-            {
+            if l_hd == 0 || l_hd % 2 != 0 || l_kvh == 0 || !num_attention_heads.is_multiple_of(l_kvh) {
                 return Err(InferError::policy(
                     "config_invalid_per_layer_dims",
                     format!("layer {idx}: invalid head_dim={l_hd} or kv_heads={l_kvh}"),
@@ -594,10 +550,7 @@ impl Gemma4MoeConfig {
         if self.num_kv_shared_layers == 0 {
             return false;
         }
-        layer_idx
-            >= self
-                .num_hidden_layers
-                .saturating_sub(self.num_kv_shared_layers)
+        layer_idx >= self.num_hidden_layers.saturating_sub(self.num_kv_shared_layers)
     }
 
     pub fn layer_intermediate_size(&self, layer_idx: usize) -> usize {
@@ -626,6 +579,7 @@ struct KvPage {
 }
 #[derive(Debug)]
 struct PageData {
+    positions: usize,
     k: Vec<Vec<f32>>,
     v: Vec<Vec<f32>>,
 }
@@ -659,6 +613,24 @@ impl KvCache {
         &row[i..i + width]
     }
 
+    // Borrow one clipped range per page. Cloning the cursor for another
+    // head or the value pass copies only iterator state, never row pointers.
+    fn attention_rows(&self, layer: usize, start: usize, end: usize)
+        -> impl Iterator<Item = (&[f32], &[f32])> + Clone
+    {
+        let dim = self.kv_dims[layer];
+        let first = self.pages.partition_point(|p| p.end <= start);
+        let shared = self.pages[first..].iter()
+            .take_while(move |p| p.start < end)
+            .map(move |p| (p.start, p.end.min(end), &p.data.k[layer], &p.data.v[layer]));
+        let tail = (self.shared_len(), end, &self.k_layers[layer], &self.v_layers[layer]);
+        shared.chain(std::iter::once(tail)).flat_map(move |(base, limit, k, v)| {
+            let from = start.saturating_sub(base) * dim;
+            let to = limit.saturating_sub(base) * dim;
+            k[from..to].chunks_exact(dim).zip(v[from..to].chunks_exact(dim))
+        })
+    }
+
     /// Split only newly evaluated rows. Never copy a previously shared page.
     fn freeze(mut self, cap: usize) -> Self {
         self.truncate(cap);
@@ -683,6 +655,7 @@ impl KvCache {
                     .collect()
             };
             let data = PageData {
+                positions: end - start,
                 k: split(&mut self.k_layers),
                 v: split(&mut self.v_layers),
             };
@@ -755,25 +728,16 @@ impl KvCache {
                 k_layers.push(Vec::new());
                 v_layers.push(Vec::new());
             } else {
-                let want = capped
-                    .saturating_sub(self.shared_len())
-                    .saturating_mul(kv_dim)
-                    .min(k.len());
+                let want = capped.saturating_sub(self.shared_len()).saturating_mul(kv_dim).min(k.len());
                 k_layers.push(k[..want].to_vec());
                 v_layers.push(v[..want].to_vec());
             }
         }
         Self {
-            pages: self
-                .pages
-                .iter()
-                .take_while(|p| p.start < capped)
-                .cloned()
-                .map(|mut p| {
-                    p.end = p.end.min(capped);
-                    p
-                })
-                .collect(),
+            pages: self.pages.iter().take_while(|p| p.start < capped).cloned().map(|mut p| {
+                p.end = p.end.min(capped);
+                p
+            }).collect(),
             k_layers,
             v_layers,
             kv_dims: self.kv_dims.clone(),
@@ -785,9 +749,7 @@ impl KvCache {
         let capped = keep_seq_len.min(self.seq_len);
         self.seq_len = capped;
         self.pages.retain(|p| p.start < capped);
-        if let Some(p) = self.pages.last_mut() {
-            p.end = p.end.min(capped);
-        }
+        if let Some(p) = self.pages.last_mut() { p.end = p.end.min(capped); }
         let local = capped - self.shared_len();
         for ((k, v), &kv_dim) in self
             .k_layers
@@ -905,9 +867,90 @@ struct PrefixKvCacheEntry {
     kv: KvCache,
 }
 
+fn prefix_lock_error() -> InferError {
+    InferError::policy("prefix_kv_lock_poisoned", "prefix KV cache lock poisoned")
+}
+
+struct PendingPrefix {
+    entry: PrefixKvCacheEntry,
+    prompt_len: usize,
+    parent: Option<Vec<u32>>,
+}
+
+// Charge the actual allocation once, including any hidden suffix of a
+// partially reused page. Preserve the newest branch first. Shortening an
+// older entry must shorten its dependencies and visible KV in lockstep.
+fn bound_prefix_pages(entries: &mut Vec<PrefixKvCacheEntry>) {
+    let mut remaining = MAX_PREFIX_CACHE_TOKENS;
+    let mut seen = std::collections::HashSet::new();
+    // Oldest first. A successful fork promotes its parent before insertion.
+    entries.drain(..entries.len().saturating_sub(4));
+    for entry in entries.iter_mut().rev() {
+        let mut keep = 0;
+        for page in &entry.kv.pages {
+            let id = std::sync::Arc::as_ptr(&page.data);
+            if !seen.contains(&id) {
+                if page.data.positions > remaining {
+                    break;
+                }
+                remaining -= page.data.positions;
+                seen.insert(id);
+            }
+            keep = page.end;
+        }
+        if keep < entry.tokens.len() {
+            entry.kv.truncate(keep);
+            entry.tokens.truncate(keep);
+            entry.token_pack_deps.truncate(keep);
+        }
+    }
+    entries.retain(|e| !e.tokens.is_empty());
+}
+
+#[test]
+fn prefix_storage_budget() {
+    fn build(n: usize) -> PrefixKvCacheEntry {
+        PrefixKvCacheEntry {
+            moe_epoch: 0,
+            tokens: vec![0; n],
+            token_pack_deps: vec![PackRow::from([]); n],
+            kv: KvCache {
+                pages: Vec::new(), k_layers: vec![vec![1.; n]], v_layers: vec![vec![2.; n]],
+                kv_dims: vec![1], seq_len: n,
+            }.freeze(n),
+        }
+    }
+    let mut entries = vec![build(2300), build(2111)];
+    bound_prefix_pages(&mut entries);
+    assert_eq!(entries[0].tokens.len(), 1984);
+    assert_eq!(entries[0].token_pack_deps.len(), 1984);
+    assert_eq!(entries[0].kv.seq_len, 1984);
+    assert_eq!(entries[1].kv.seq_len, 2111);
+    let mut entries = vec![build(4096)];
+    let mut fork = build(0);
+    fork.kv = entries[0].kv.clone_prefix(1);
+    fork.tokens.push(0);
+    fork.token_pack_deps.push(PackRow::from([]));
+    entries.push(fork);
+    entries.push(build(4000));
+    bound_prefix_pages(&mut entries);
+    // A one-position view still pins its full 64-position allocation.
+    // The older branch may retain that same page but cannot fit another.
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0].tokens.len(), 64);
+    assert_eq!(entries[1].tokens.len(), 1);
+    assert_eq!(entries[2].tokens.len(), 4000);
+    entries.push(build(4096));
+    bound_prefix_pages(&mut entries);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].tokens.len(), 4096);
+}
+
 /// Per request: no locks across worker dispatches, no scratch shared between clients.
 #[derive(Default)]
 struct Decode {
+    exit: Option<(usize, f32)>,
+    approximate: bool,
     a: crate::safetensors::Activation,
     x: Vec<f32>,
     ple: Vec<f32>,
@@ -970,55 +1013,57 @@ fn active_budget() -> InferError {
     InferError::policy("active_budget", "active weight budget exceeded")
 }
 pub struct Gemma4MoeEngine {
-    shortlist: Option<ShortlistMode>,
+    neurons: Option<Box<neuron_fastpath::State>>,
+    visual_config: JsonValue,
+    shortlist:Option<ShortlistMode>,
     pub config: Gemma4MoeConfig,
     pub safetensors: SafeTensorsStore,
     layer_names: Vec<BTreeMap<String, String>>,
     pub shared_dense: SharedDenseSpine,
     pub moe: MoeBundle,
+    #[cfg(unix)]
+    mesh: Option<mesh::Mesh>,
     pub threads: usize,
     pub worker_pool: WorkerPool,
     snapshot: Option<Snapshot>,
-    model_root: std::path::PathBuf,
+    hf_root: std::path::PathBuf,
     dense_root: Option<std::path::PathBuf>,
     prefix_kv_cache: Mutex<Vec<PrefixKvCacheEntry>>,
+    daemon_trace: Option<Mutex<RoutingCounts>>,
+    local_neuron_calls: AtomicUsize,
+    aborted_disconnects: AtomicUsize,
+    prefill_disconnect_aborts: AtomicUsize,
+    prefetch_budget_bytes: usize,
+    planner_prefetch: Mutex<PrefetchStats>,
+    prefill_chunks_started: AtomicUsize,
+    decode_steps_started: AtomicUsize,
     sse_disconnect_aborts: AtomicUsize,
     sse_tokens_streamed: AtomicUsize,
 }
 
 impl Gemma4MoeEngine {
-    pub fn load(
-        model_dir: &Path,
-        moe_bundle_dir: &Path,
-        dense_liquid_dir: Option<&Path>,
-    ) -> Result<Self> {
-        Self::load_with_options(
-            model_dir,
-            moe_bundle_dir,
-            dense_liquid_dir,
-            default_threads(),
-            0,
-        )
+    pub fn load(hf_dir: &Path, moe_bundle_dir: &Path, dense_liquid_dir: Option<&Path>) -> Result<Self> {
+        Self::load_with_options(hf_dir, moe_bundle_dir, dense_liquid_dir, default_threads(), 0)
     }
 
     pub fn load_with_threads(
-        model_dir: &Path,
+        hf_dir: &Path,
         moe_bundle_dir: &Path,
         dense_liquid_dir: Option<&Path>,
         threads: usize,
     ) -> Result<Self> {
-        Self::load_with_options(model_dir, moe_bundle_dir, dense_liquid_dir, threads, 0)
+        Self::load_with_options(hf_dir, moe_bundle_dir, dense_liquid_dir, threads, 0)
     }
 
     pub fn load_with_options(
-        model_dir: &Path,
+        hf_dir: &Path,
         moe_bundle_dir: &Path,
         dense_liquid_dir: Option<&Path>,
         threads: usize,
         expert_cache_mb: usize,
     ) -> Result<Self> {
         Self::load_with_prefetch_options(
-            model_dir,
+            hf_dir,
             moe_bundle_dir,
             dense_liquid_dir,
             threads,
@@ -1028,7 +1073,7 @@ impl Gemma4MoeEngine {
     }
 
     pub fn load_with_prefetch_options(
-        model_dir: &Path,
+        hf_dir: &Path,
         moe_bundle_dir: &Path,
         dense_liquid_dir: Option<&Path>,
         threads: usize,
@@ -1036,7 +1081,7 @@ impl Gemma4MoeEngine {
         expert_prefetch_k: usize,
     ) -> Result<Self> {
         Self::load_with_dense_cache(
-            model_dir,
+            hf_dir,
             moe_bundle_dir,
             dense_liquid_dir,
             threads,
@@ -1047,7 +1092,7 @@ impl Gemma4MoeEngine {
     }
 
     pub fn load_with_dense_cache(
-        model_dir: &Path,
+        hf_dir: &Path,
         moe_bundle_dir: &Path,
         dense_liquid_dir: Option<&Path>,
         threads: usize,
@@ -1076,8 +1121,8 @@ impl Gemma4MoeEngine {
                 ),
             ));
         }
-        let config = Gemma4MoeConfig::from_hf_dir(model_dir)?;
-        let mut safetensors = SafeTensorsStore::open_hf_dir(model_dir)?;
+        let config = Gemma4MoeConfig::from_hf_dir(hf_dir)?;
+        let mut safetensors = SafeTensorsStore::open_hf_dir(hf_dir)?;
         let shared_dense = match dense_liquid_dir {
             Some(dir) => {
                 let inters: Vec<usize> = (0..config.num_hidden_layers)
@@ -1106,21 +1151,51 @@ impl Gemma4MoeEngine {
         safetensors.prepare_dense(dense_cache, clamped_threads, config.tie_word_embeddings)?;
         let worker_pool = WorkerPool::new(clamped_threads);
         Ok(Self {
-            shortlist: None,
+            shortlist:None,
             layer_names: safetensors.layer_names(config.num_hidden_layers),
+            #[cfg(unix)]
+            mesh: mesh::Mesh::configured(kind(&config), &moe.sums, config.num_hidden_layers, config.num_experts),
             config,
             safetensors,
             shared_dense,
             moe,
             threads: clamped_threads,
             worker_pool,
+            visual_config: strict_json_parse(std::str::from_utf8(
+                &read_regular_nofollow_capped(&hf_dir.join("config.json"), 4 * 1024 * 1024)?
+            ).map_err(|_| InferError::new("config_utf8", "invalid config"))?)?,
             snapshot: None,
-            model_root: model_dir.to_owned(),
+            hf_root: hf_dir.to_owned(),
             dense_root: dense_liquid_dir.map(Path::to_owned),
             prefix_kv_cache: Mutex::new(Vec::new()),
+            daemon_trace: None,
+            local_neuron_calls: AtomicUsize::new(0),
+            aborted_disconnects: AtomicUsize::new(0),
+            prefill_disconnect_aborts: AtomicUsize::new(0),
+            prefetch_budget_bytes: DEFAULT_PREFETCH_BUDGET_BYTES,
+            planner_prefetch: Mutex::default(),
+            neurons: None,
+            prefill_chunks_started: AtomicUsize::new(0),
+            decode_steps_started: AtomicUsize::new(0),
             sse_disconnect_aborts: AtomicUsize::new(0),
             sse_tokens_streamed: AtomicUsize::new(0),
         })
+    }
+
+    /// Pack dense projections without a draft model or a vocabulary index.
+    pub fn with_q4_full(mut self) -> Result<Self> {
+        if self.safetensors.q4_full || self.shortlist.is_some() || self.snapshot.is_some() {
+            return Err(InferError::usage("q4_options", "choose one mode before snapshots"));
+        }
+        let spine = match &self.shared_dense {
+            SharedDenseSpine::Liquid(b) => Some(b),
+            _ => None,
+        };
+        self.safetensors.compile_full(&self.config, spine)?;
+        self.shared_dense = SharedDenseSpine::SafeTensors;
+        self.layer_names = self.safetensors.layer_names(self.config.num_hidden_layers);
+        self.clear_prefix_kv_cache();
+        Ok(self)
     }
 
     /// Consume the unserved engine so a failed compile can never leave a
@@ -1132,7 +1207,9 @@ impl Gemma4MoeEngine {
         budget: u64,
     ) -> Result<Self> {
         if self.shortlist.is_some()
+            || self.safetensors.q4_full
             || self.snapshot.is_some()
+            || self.neurons.is_some()
             || !(draft_k == 0 || (4..=8).contains(&draft_k))
         {
             return Err(InferError::usage(
@@ -1195,9 +1272,10 @@ impl Gemma4MoeEngine {
         tel: &mut MoeRunTelemetry,
         initial: Vec<f32>,
         external: Option<(&MemoryTrieDrafter, usize)>,
+        client: &Client<'_>,
         emit: &mut F,
     ) -> Result<Vec<u32>> {
-        tel.active_bytes_per_step = mode.active;
+        tel.active_bytes_per_token = mode.active;
         if max == 0 {
             return Ok(Vec::new());
         }
@@ -1226,6 +1304,7 @@ impl Gemma4MoeEngine {
                 Ok(scores[idx as usize].0)
             };
         let mut generated = Vec::with_capacity(max.min(4096));
+        client.check(self)?;
         let mut anchor = pick(&head.scores[0])?;
         generated.push(anchor);
         if !emit(anchor)? || max == 1 || self.config.eos_token_ids.contains(&anchor) {
@@ -1268,6 +1347,8 @@ impl Gemma4MoeEngine {
                     }
                 }
             }
+            client.check(self)?;
+            self.decode_steps_started.fetch_add(1, AtomicOrdering::Relaxed);
             let pos = kv.seq_len;
             self.validate_kv_for_forward(kv, pos, input.len())?;
             rows.clear();
@@ -1283,6 +1364,7 @@ impl Gemma4MoeEngine {
                     &mut scratch,
                     &mut single[0],
                     true,
+                    Some(client),
                 )?;
                 self.safetensors.scores(&single, &mut head)?;
             } else {
@@ -1296,12 +1378,16 @@ impl Gemma4MoeEngine {
                     tel,
                     Some(&mut rows),
                     true,
+                    Some(client),
+                    None,
                 )?;
                 self.safetensors.scores(&states, &mut head)?;
             }
             let mut used = 0;
             let mut stop = false;
             for (i, scores) in head.scores.iter().take(input.len()).enumerate() {
+                // A verifier batch can emit several tokens without another forward pass.
+                client.check(self)?;
                 let id = pick(scores)?;
                 used += 1;
                 let matched = input.get(i + 1) == Some(&id);
@@ -1321,10 +1407,7 @@ impl Gemma4MoeEngine {
                 tel.rolled_back_positions += input.len() - used;
             }
             if kv.seq_len != pos + used {
-                return Err(InferError::policy(
-                    "shortlist_kv",
-                    "invalid verifier cursor",
-                ));
+                return Err(InferError::policy("shortlist_kv", "invalid verifier cursor"));
             }
             let retain = used.min(MAX_PREFIX_CACHE_TOKENS - kv_ids.len());
             kv_ids.extend_from_slice(&input[..retain]);
@@ -1368,11 +1451,7 @@ impl Gemma4MoeEngine {
         Ok(w)
     }
 
-    fn run_shared_dense_mlp_batch(
-        &self,
-        layer_idx: usize,
-        mlp_ins: &[&[f32]],
-    ) -> Result<Vec<Vec<f32>>> {
+    fn run_shared_dense_mlp_batch(&self, layer_idx: usize, mlp_ins: &[&[f32]]) -> Result<Vec<Vec<f32>>> {
         if mlp_ins.is_empty() {
             return Ok(Vec::new());
         }
@@ -1602,11 +1681,7 @@ impl Gemma4MoeEngine {
         Ok(())
     }
 
-    fn compute_ple_for_batch(
-        &self,
-        tokens: &[u32],
-        scaled_embeds: &[Vec<f32>],
-    ) -> Result<Vec<Vec<f32>>> {
+    fn compute_ple_for_batch(&self, tokens: &[u32], scaled_embeds: &[Vec<f32>]) -> Result<Vec<Vec<f32>>> {
         let ple_dim = self.config.hidden_size_per_layer_input;
         let total_ple = self.config.num_hidden_layers * ple_dim;
         let ple_emb_name = self.safetensors.resolve_name(&[
@@ -1617,10 +1692,7 @@ impl Gemma4MoeEngine {
         let mut ple_toks = Vec::with_capacity(tokens.len());
         for &tok in tokens {
             if (tok as usize) >= self.config.vocab_size_per_layer_input {
-                return Err(InferError::new(
-                    "ple_token_oob",
-                    "token_id >= vocab_size_per_layer_input",
-                ));
+                return Err(InferError::new("ple_token_oob", "token_id >= vocab_size_per_layer_input"));
             }
             let mut ple_tok = self.safetensors.read_row_f32(ple_emb_name, tok as usize)?;
             if ple_tok.len() != total_ple {
@@ -1793,6 +1865,8 @@ impl Gemma4MoeEngine {
             telemetry,
             per_tok_deps_out.as_deref_mut(),
             false,
+            None,
+            None,
         );
         if res.is_err() {
             restore_kv_snapshot(kv, &snap);
@@ -1827,6 +1901,8 @@ impl Gemma4MoeEngine {
             telemetry,
             per_tok_deps_out.as_deref_mut(),
             false,
+            None,
+            None,
         );
         if res.is_err() {
             restore_kv_snapshot(kv, &snap);
@@ -1848,13 +1924,21 @@ impl Gemma4MoeEngine {
         telemetry: &mut MoeRunTelemetry,
         mut per_tok_deps_out: Option<&mut Vec<PackDepList>>,
         states_only: bool,
+        client: Option<&Client<'_>>,
+        image: Option<&vision::Image>,
     ) -> Result<Vec<Vec<f32>>> {
         const PREFILL_BATCH_CHUNK: usize = 32;
         if tokens.len() > PREFILL_BATCH_CHUNK {
             let mut out = Vec::new();
             let mut offset = 0usize;
             while offset < tokens.len() {
-                let end = (offset + PREFILL_BATCH_CHUNK).min(tokens.len());
+                let mut end = (offset + PREFILL_BATCH_CHUNK).min(tokens.len());
+                // Never split a bidirectional visual block between batches.
+                if let Some(im) = image {
+                    if start_pos + end > im.start && start_pos + end < im.end() {
+                        end = im.start - start_pos;
+                    }
+                }
                 let chunk_mode = match logit_mode {
                     BatchLogitMode::None => BatchLogitMode::None,
                     BatchLogitMode::LastOnly => {
@@ -1879,6 +1963,8 @@ impl Gemma4MoeEngine {
                     telemetry,
                     chunk_deps.as_mut(),
                     states_only,
+                    client,
+                    image,
                 )?;
                 match logit_mode {
                     BatchLogitMode::None => {}
@@ -1898,27 +1984,20 @@ impl Gemma4MoeEngine {
             }
             return Ok(out);
         }
+        if let Some(client) = client {
+            client.check(self)?;
+            self.prefill_chunks_started.fetch_add(1, AtomicOrdering::Relaxed);
+        }
 
         let b = tokens.len();
-        if b == 1 {
+        if b == 1 && image.is_none() {
             let dep_start = telemetry.selected_pack_fingerprints.len();
             let need_logits = !matches!(logit_mode, BatchLogitMode::None);
-            let out = if states_only {
-                let mut out = Vec::new();
-                self.forward_token_inner(
-                    tokens[0],
-                    start_pos,
-                    kv,
-                    need_logits,
-                    telemetry,
-                    &mut Decode::default(),
-                    &mut out,
-                    true,
-                )?;
-                out
-            } else {
-                self.forward_token_with_telemetry(tokens[0], start_pos, kv, need_logits, telemetry)?
-            };
+            let mut out = Vec::new();
+            self.forward_token_inner(
+                tokens[0], start_pos, kv, need_logits, telemetry,
+                &mut Decode::default(), &mut out, states_only, client,
+            )?;
             if let Some(dst) = per_tok_deps_out {
                 dst.push(telemetry.selected_pack_fingerprints[dep_start..].to_vec());
             }
@@ -1932,7 +2011,14 @@ impl Gemma4MoeEngine {
         let h_dim = self.config.hidden_size;
         let embed_scale = (h_dim as f32).sqrt();
         let mut xs: Vec<Vec<f32>> = Vec::with_capacity(b);
-        for &tok in tokens {
+        for (i,&tok) in tokens.iter().enumerate() {
+            if let Some(im) = image {
+                let pos = start_pos + i;
+                if (im.start..im.end()).contains(&pos) {
+                    xs.push(im.rows[pos-im.start].clone());
+                    continue;
+                }
+            }
             if (tok as usize) >= self.config.vocab_size {
                 return Err(InferError::new(
                     "token_id_oob",
@@ -1967,6 +2053,9 @@ impl Gemma4MoeEngine {
         let mut prev_layer_experts: Vec<Vec<usize>> = vec![Vec::new(); b];
 
         for l in 0..self.config.num_hidden_layers {
+            if let Some(client) = client {
+                client.check(self)?;
+            }
             let l_type = self.config.layer_types[l];
             let hd = self.config.layer_head_dim(l);
             let n_kv = self.config.layer_kv_heads(l);
@@ -2059,13 +2148,31 @@ impl Gemma4MoeEngine {
                 l
             };
 
-            let mut attn_outs: Vec<Vec<f32>> = Vec::with_capacity(b);
-            for (ti, q) in qs.iter().enumerate() {
+            // Resolve each immutable page just once per position and layer. A
+            // clipped page can share backing storage, never the divergent tail.
+            let first_row = if is_sliding {
+                (start_pos + 1).saturating_sub(self.config.sliding_window.unwrap_or(usize::MAX))
+            } else {
+                0
+            };
+            let rows: Vec<_> = (first_row..start_pos + b)
+                .map(|t| (
+                    kv.head(true, kv_source_layer, t * kv_dim, kv_dim),
+                    kv.head(false, kv_source_layer, t * kv_dim, kv_dim),
+                ))
+                .collect();
+            // The KV writes above are complete. Each query owns its output,
+            // preserving head, position and dot-product order within the row.
+            let query = |ti: usize| {
+                let q = &qs[ti];
                 let pos_t = start_pos + ti;
-                let t_end = pos_t + 1;
+                let t_end = match image {
+                    Some(im) if is_sliding && im.bidirectional && (im.start..im.end()).contains(&pos_t) => im.end(),
+                    _ => pos_t + 1,
+                };
                 let t_start = if is_sliding {
                     match self.config.sliding_window {
-                        Some(sw) => t_end.saturating_sub(sw),
+                        Some(sw) => (pos_t+1).saturating_sub(sw),
                         None => 0,
                     }
                 } else {
@@ -2073,13 +2180,13 @@ impl Gemma4MoeEngine {
                 };
                 let attn_len = t_end - t_start;
                 let mut attn_out = vec![0.0f32; n_heads * hd];
+                let mut scores = vec![0.0f32; attn_len];
                 for h in 0..n_heads {
                     let kv_h = h / gqa_group;
                     let q_head = &q[h * hd..(h + 1) * hd];
-                    let mut scores = vec![0.0f32; attn_len];
                     for (si, t) in (t_start..t_end).enumerate() {
-                        let k_off = t * kv_dim + kv_h * hd;
-                        let k_head = kv.head(true, kv_source_layer, k_off, hd);
+                        let k_off = kv_h * hd;
+                        let k_head = &rows[t - first_row].0[k_off..k_off + hd];
                         let mut d0 = 0.0f32;
                         let mut d1 = 0.0f32;
                         let mut d2 = 0.0f32;
@@ -2102,17 +2209,32 @@ impl Gemma4MoeEngine {
                     let out_head = &mut attn_out[h * hd..(h + 1) * hd];
                     for (si, t) in (t_start..t_end).enumerate() {
                         let w = scores[si];
-                        let v_off = t * kv_dim + kv_h * hd;
-                        let v_head = kv.head(false, kv_source_layer, v_off, hd);
+                        let v_off = kv_h * hd;
+                        let v_head = &rows[t - first_row].1[v_off..v_off + hd];
                         for d in 0..hd {
                             out_head[d] += w * v_head[d];
                         }
                     }
                 }
-                attn_outs.push(attn_out);
+                attn_out
+            };
+            let slots: Vec<_> = (0..b).map(|_| std::sync::OnceLock::new()).collect();
+            let next = AtomicUsize::new(0);
+            let compute = || loop {
+                let ti = next.fetch_add(1, AtomicOrdering::Relaxed);
+                if ti >= b {
+                    break;
+                }
+                slots[ti].get_or_init(|| query(ti));
+            };
+            if b >= 2 && b * n_heads * hd * rows.len() >= 32768 {
+                self.worker_pool.dispatch(compute);
+            } else {
+                compute();
             }
-
-            let attn_refs: Vec<&[f32]> = attn_outs.iter().map(|v| v.as_slice()).collect();
+            let attn_refs: Vec<&[f32]> = slots.iter()
+                .map(|s| s.get().expect("query completed").as_slice())
+                .collect();
             let proj_outs = self.safetensors.matvec_checked_batch_f32_with_pool(
                 o_name,
                 &attn_refs,
@@ -2192,23 +2314,49 @@ impl Gemma4MoeEngine {
                 )?);
             }
 
+            // Remote experts do not know this process's row mask or calibration state.
+            let local = self.neurons.as_ref().filter(|n| n.local(l));
             // Evaluate each grouped (layer, expert) ONCE across all batch tokens routing to it.
             let mut per_tok_expert_outs: Vec<Vec<Option<GroupedExpertResult>>> =
                 topks.iter().map(|tk| vec![None; tk.len()]).collect();
-            for (eid, members) in expert_groups {
-                let group_xs: Vec<&[f32]> = members
-                    .iter()
-                    .map(|&(ti, _)| moe_ins[ti].as_slice())
-                    .collect();
-                let (group_outs, fp) = self.moe.compute_expert_group_mlp_with_pool(
-                    l,
-                    eid,
-                    &group_xs,
-                    self.config.hidden_activation,
-                    Some(&self.worker_pool),
-                    self.threads,
-                    telemetry,
-                )?;
+            #[cfg(unix)]
+            if let Some(mesh) = self.mesh.as_ref().filter(|_| local.is_none()) {
+                for ti in 0..b {
+                    for (rank, y) in mesh.dispatch(l, &topks[ti], &moe_ins[ti]).into_iter().enumerate() {
+                        if let Some(y) = y {
+                            let fp = self.moe.dependency(l, topks[ti][rank].0)?;
+                            per_tok_expert_outs[ti][rank] = Some((fp, y));
+                        }
+                    }
+                }
+            }
+            for (eid, mut members) in expert_groups {
+                if let Some(client) = client {
+                    client.check(self)?;
+                }
+                members.retain(|&(ti, rank)| per_tok_expert_outs[ti][rank].is_none());
+                if members.is_empty() { continue; }
+                let group_xs: Vec<&[f32]> =
+                    members.iter().map(|&(ti, _)| moe_ins[ti].as_slice()).collect();
+                let (group_outs, fp) = if let Some(state) = local {
+                    let (pack, base, extra, spec) = self.moe.load_verified_expert_pack(l, eid, telemetry)?;
+                    #[cfg(unix)]
+                    let _window = crate::liquid::expert_window(&pack)?;
+                    let mut buf = crate::liquid::MlpBuffers::default();
+                    let mut outs = Vec::with_capacity(members.len());
+                    for x in group_xs {
+                        if let Some(client) = client { client.check(self)?; }
+                        state.expert(self, l, &spec, pack.slice(0, base)?, pack.slice(base, extra)?, x, &mut buf)?;
+                        self.local_neuron_calls.fetch_add(1, AtomicOrdering::Relaxed);
+                        outs.push(std::mem::take(&mut buf.down));
+                    }
+                    (outs, pack.stat_fingerprint())
+                } else {
+                    self.moe.compute_expert_group_mlp_with_pool(
+                        l, eid, &group_xs, self.config.hidden_activation,
+                        Some(&self.worker_pool), self.threads, telemetry,
+                    )?
+                };
                 for (&(ti, r_rank), out_vec) in members.iter().zip(group_outs) {
                     per_tok_expert_outs[ti][r_rank] = Some((fp, out_vec));
                 }
@@ -2300,6 +2448,10 @@ impl Gemma4MoeEngine {
                 }
             }
         }
+        // A FIN in the last layer must also skip the full-vocabulary projection.
+        if let Some(client) = client {
+            client.check(self)?;
+        }
         kv.seq_len = start_pos + b;
         if let Some(dst) = per_tok_deps_out {
             dst.extend(local_deps);
@@ -2338,6 +2490,17 @@ impl Gemma4MoeEngine {
             self.safetensors.resolve_name(&["lm_head.weight"])?
         };
 
+        if self.neurons.as_ref().is_some_and(|n| n.has_short()) {
+            let start = match logit_mode {
+                BatchLogitMode::None => b,
+                BatchLogitMode::LastOnly => b - 1,
+                BatchLogitMode::AllTokens => 0,
+            };
+            return xs[start..].iter().map(|x| {
+                if let Some(client) = client { client.check(self)?; }
+                self.neuron_head(lm_head_name, &rms_norm(x, &final_norm_w, self.config.rms_norm_eps)?)
+            }).collect();
+        }
         let mut all_logits = match logit_mode {
             BatchLogitMode::None => Vec::new(),
             BatchLogitMode::LastOnly => {
@@ -2399,6 +2562,7 @@ impl Gemma4MoeEngine {
                 &mut Decode::default(),
                 &mut logits,
                 false,
+                None,
             )
             .map(|()| logits);
         if res.is_err() {
@@ -2418,6 +2582,7 @@ impl Gemma4MoeEngine {
         d: &mut Decode,
         logits: &mut Vec<f32>,
         states_only: bool,
+        client: Option<&Client<'_>>,
     ) -> Result<()> {
         if (token_id as usize) >= self.config.vocab_size {
             return Err(InferError::new(
@@ -2456,8 +2621,12 @@ impl Gemma4MoeEngine {
             .config
             .num_hidden_layers
             .saturating_sub(self.config.num_kv_shared_layers);
+        let mut exited = false;
         let mut sources = [None; 2];
         for l in 0..self.config.num_hidden_layers {
+            if let Some(client) = client {
+                client.check(self)?;
+            }
             let l_type = self.config.layer_types[l];
             let hd = self.config.layer_head_dim(l);
             let n_kv = self.config.layer_kv_heads(l);
@@ -2472,27 +2641,6 @@ impl Gemma4MoeEngine {
                 h_dim,
             )?;
             norm_copy(&mut d.norm, x, &in_norm_w, self.config.rms_norm_eps);
-
-            let q_name = self.resolve_layer_tensor(l, "self_attn.q_proj.weight")?;
-            let o_name = self.resolve_layer_tensor(l, "self_attn.o_proj.weight")?;
-            let qn_w = self
-                .read_checked_norm(self.resolve_layer_tensor(l, "self_attn.q_norm.weight")?, hd)?;
-
-            let q = &mut d.q;
-            self.safetensors.project_into(
-                q_name,
-                &d.norm,
-                n_heads * hd,
-                Some(&self.worker_pool),
-                self.threads,
-                &mut d.a,
-                q,
-            )?;
-            for h in 0..n_heads {
-                let s = h * hd;
-                normalize(&mut q[s..s + hd], Some(&qn_w), self.config.rms_norm_eps);
-            }
-            apply_rope_params(q, n_heads, hd, pos, rope);
 
             let kv_source_layer = if is_kv_shared {
                 sources[usize::from(is_sliding)].ok_or_else(|| {
@@ -2543,6 +2691,30 @@ impl Gemma4MoeEngine {
                 l
             };
 
+            // Keep the time axis aligned for a later full-depth step. After
+            // exit, only form tail K/V from the frozen residual stream.
+            if exited { continue; }
+            let q_name = self.resolve_layer_tensor(l, "self_attn.q_proj.weight")?;
+            let o_name = self.resolve_layer_tensor(l, "self_attn.o_proj.weight")?;
+            let qn_w = self
+                .read_checked_norm(self.resolve_layer_tensor(l, "self_attn.q_norm.weight")?, hd)?;
+
+            let q = &mut d.q;
+            self.safetensors.project_into(
+                q_name,
+                &d.norm,
+                n_heads * hd,
+                Some(&self.worker_pool),
+                self.threads,
+                &mut d.a,
+                q,
+            )?;
+            for h in 0..n_heads {
+                let s = h * hd;
+                normalize(&mut q[s..s + hd], Some(&qn_w), self.config.rms_norm_eps);
+            }
+            apply_rope_params(q, n_heads, hd, pos, rope);
+
             let t_start = if is_sliding {
                 match self.config.sliding_window {
                     Some(sw) => (pos + 1).saturating_sub(sw),
@@ -2558,12 +2730,12 @@ impl Gemma4MoeEngine {
             attn_out.fill(0.);
             let scores = &mut d.scores;
             scores.resize(attn_len, 0.);
+            let rows = kv.attention_rows(kv_source_layer, t_start, t_end);
             for h in 0..n_heads {
                 let kv_h = h / gqa_group;
                 let q_head = &q[h * hd..(h + 1) * hd];
-                for (si, t) in (t_start..t_end).enumerate() {
-                    let k_off = t * kv_dim + kv_h * hd;
-                    let k_head = kv.head(true, kv_source_layer, k_off, hd);
+                for (si, (k, _)) in rows.clone().enumerate() {
+                    let k_head = &k[kv_h * hd..(kv_h + 1) * hd];
                     let mut d0 = 0.0f32;
                     let mut d1 = 0.0f32;
                     let mut d2 = 0.0f32;
@@ -2584,10 +2756,8 @@ impl Gemma4MoeEngine {
                 }
                 softmax_inplace(scores);
                 let out_head = &mut attn_out[h * hd..(h + 1) * hd];
-                for (si, t) in (t_start..t_end).enumerate() {
-                    let w = scores[si];
-                    let v_off = t * kv_dim + kv_h * hd;
-                    let v_head = kv.head(false, kv_source_layer, v_off, hd);
+                for (&w, (_, v)) in scores.iter().zip(rows.clone()) {
+                    let v_head = &v[kv_h * hd..(kv_h + 1) * hd];
                     for d in 0..hd {
                         out_head[d] += w * v_head[d];
                     }
@@ -2692,18 +2862,27 @@ impl Gemma4MoeEngine {
             );
             d.moe.resize(h_dim, 0.);
             d.moe.fill(0.);
+            let local = self.neurons.as_ref().filter(|n| n.local(l));
+            #[cfg(unix)]
+            let mut remote = self.mesh.as_ref().filter(|_| local.is_none()).map(|m| m.dispatch(l, &d.route.ranked, &d.norm)).unwrap_or_default().into_iter();
             for &(eid, weight) in &d.route.ranked {
+                #[cfg(unix)]
+                if let Some(y) = remote.next().flatten() {
+                    telemetry.selected_experts.push((l, eid, weight));
+                    for (v, y) in d.moe.iter_mut().zip(y) { *v += weight * y; }
+                    continue;
+                }
                 telemetry.selected_experts.push((l, eid, weight));
                 let (pack, base, extra, spec) =
                     self.moe.load_verified_expert_pack(l, eid, telemetry)?;
-                mlp.run(
-                    &spec,
-                    pack.slice(0, base)?,
-                    pack.slice(base, extra)?,
-                    &d.norm,
-                    act,
-                    pool,
-                )?;
+                #[cfg(unix)]
+                let _window = crate::liquid::expert_window(&pack)?;
+                if let Some(state) = local {
+                    state.expert(self, l, &spec, pack.slice(0, base)?, pack.slice(base, extra)?, &d.norm, mlp)?;
+                    self.local_neuron_calls.fetch_add(1, AtomicOrdering::Relaxed);
+                } else {
+                    mlp.run(&spec, pack.slice(0, base)?, pack.slice(base, extra)?, &d.norm, act, pool)?;
+                }
                 for (v, y) in d.moe.iter_mut().zip(&mlp.down) {
                     *v += weight * y;
                 }
@@ -2770,8 +2949,24 @@ impl Gemma4MoeEngine {
                     *v *= scalar;
                 }
             }
+            if let Some((at, threshold)) = d.exit {
+                if l == at && l + 1 < self.config.num_hidden_layers {
+                    if let Some(client) = client { client.check(self)?; }
+                    if let Some(prediction) = self.exit_prediction(x, threshold)? {
+                        *logits = prediction;
+                        exited = true;
+                        d.approximate = true;
+                        if let Some(n) = &self.neurons { n.exit_hit(); }
+                    }
+                }
+            }
+        }
+        // A FIN in the last layer must also skip the full-vocabulary projection.
+        if let Some(client) = client {
+            client.check(self)?;
         }
         kv.seq_len = pos + 1;
+        if exited { return Ok(()); }
 
         if !compute_logits {
             logits.clear();
@@ -2798,6 +2993,10 @@ impl Gemma4MoeEngine {
         } else {
             self.safetensors.resolve_name(&["lm_head.weight"])?
         };
+        if self.neurons.as_ref().is_some_and(|n| n.has_short()) {
+            *logits = self.neuron_head(lm_head_name, &d.norm)?;
+            return Ok(());
+        }
         self.safetensors.project_into(
             lm_head_name,
             &d.norm,
@@ -2857,8 +3056,10 @@ impl Gemma4MoeEngine {
                 top_p,
                 seed,
                 &mut |_| Ok(true),
+                &Client::default(),
                 None,
                 false,
+            None,
             );
         }
         let res = self.generate_with_telemetry_inner(
@@ -2899,7 +3100,10 @@ impl Gemma4MoeEngine {
             &mut telemetry,
             None,
         )?;
-        let mut scratch = Decode::default();
+        let mut scratch = Decode {
+            exit: self.neurons.as_ref().and_then(|n| n.exit_threshold()),
+            ..Decode::default()
+        };
         let mut generated = Vec::with_capacity(max_new_tokens.min(MAX_PREFIX_CACHE_TOKENS));
         let mut rng_state = if seed == 0 {
             0x9e37_79b9_7f4a_7c15
@@ -2929,6 +3133,7 @@ impl Gemma4MoeEngine {
                 &mut scratch,
                 &mut last_logits,
                 false,
+                None,
             )?;
         }
         Ok((generated, telemetry))
@@ -2957,7 +3162,7 @@ impl Gemma4MoeEngine {
 
     /// Generates tokens with Prefix KV-Cache reuse and an incremental per-token callback.
     /// Returning `Ok(false)` stops generation cleanly; returning `Err` aborts immediately and
-    /// clears Prefix KV-Cache without committing any partial/corrupt KV state.
+    /// discards this turn. Q4 retains completed branches after a disconnect.
     pub fn generate_with_prefix_cache_streaming<F>(
         &self,
         prompt_tokens: &[u32],
@@ -2965,33 +3170,98 @@ impl Gemma4MoeEngine {
         temperature: f32,
         top_p: f32,
         seed: u64,
-        mut on_piece: F,
+        on_token: F,
     ) -> Result<(Vec<u32>, MoeRunTelemetry)>
     where
         F: FnMut(u32) -> Result<bool>,
     {
+        self.generate_for_client(
+            prompt_tokens, max_new_tokens, temperature, top_p, seed, &Client::default(), on_token,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn generate_for_client<F: FnMut(u32) -> Result<bool>>(
+        &self,
+        prompt_tokens: &[u32],
+        max_new_tokens: usize,
+        temperature: f32,
+        top_p: f32,
+        seed: u64,
+        client: &Client<'_>,
+        mut on_token: F,
+    ) -> Result<(Vec<u32>, MoeRunTelemetry)> {
         let res = self.generate_with_prefix_cache_inner(
             prompt_tokens,
             max_new_tokens,
             temperature,
             top_p,
             seed,
-            &mut on_piece,
+            &mut on_token,
+            client,
             None,
             true,
+            None,
         );
-        match &res {
-            Ok(_) => {}
-            Err(e) if e.code == "sse_client_disconnected" => {
-                // Client disconnected mid-stream: clear prefix KV without committing partial state.
+        res.inspect_err(|e| self.generation_failed(e, client))
+    }
+
+    fn generation_failed(&self, e: &InferError, client: &Client<'_>) {
+        if matches!(e.code, "sse_client_disconnected" | "client_disconnected") {
+            // HTTP JSON works on private KV until delivery. Keep the legacy
+            // non-Q4 streaming and local callback invalidation policy.
+            if !self.safetensors.q4_full && (client.http.is_none() || client.streaming.get()) {
                 self.clear_prefix_kv_cache();
             }
-            Err(_) => {
-                self.invalidate_all_caches();
-            }
+        } else {
+            self.invalidate_all_caches();
         }
-        res
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn generate_request<F: FnMut(u32) -> Result<bool>>(
+        &self, ids: &[u32], visual: Option<&(usize,Vec<f32>)>, max: usize,
+        temp: f32, top_p: f32, seed: u64, client:&Client<'_>, mut callback: F,
+    ) -> Result<(Vec<u32>,MoeRunTelemetry,usize)> {
+        client.prefilling.set(true);
+        client.check(self)?;
+        let Some((pos,rgb)) = visual else {
+            return self.generate_for_client(ids,max,temp,top_p,seed,client,callback)
+                .inspect(|(_, run)| self.observe_daemon_run(run))
+                .map(|(out, run)| (out, run, ids.len()));
+        };
+        let mut tokens = ids.to_vec();
+        let image = self.prepare_image_controlled(&mut tokens, *pos, rgb, || client.check(self))
+            .inspect_err(|e| {
+                if client.aborted.get() {
+                    self.generation_failed(e, client);
+                }
+            })?;
+        self.generate_with_prefix_cache_inner(
+            &tokens, max, temp, top_p, seed, &mut callback, client, None, true, Some(&image),
+        )
+        .inspect(|(_, run)| self.observe_daemon_run(run))
+        .map(|(out, run)| (out, run, tokens.len()))
+        .inspect_err(|e| self.generation_failed(e, client))
+    }
+
+    /// Expose prefill logits for parity and projector checks without sampling or caching.
+    pub fn project_raster(&self, hex:&str)->Result<Vec<Vec<f32>>> {
+        let pixels=vision::raster(&JsonValue::Str(hex.to_string()))?;
+        Ok(self.prepare_image(&mut Vec::new(),0,&pixels)?.rows)
+    }
+
+    pub fn image_logits(&self, tokens:&[u32], position:usize, hex:&str)->Result<Vec<f32>> {
+        let mut ids=tokens.to_vec();
+        let pixels=vision::raster(&JsonValue::Str(hex.to_string()))?;
+        let image=self.prepare_image(&mut ids,position,&pixels)?;
+        let mut kv=KvCache::new_for_config(&self.config);
+        self.validate_kv_for_forward(&kv,0,ids.len())?;
+        let mut rows=self.forward_prefill_batch_inner(&ids,0,&mut kv,BatchLogitMode::LastOnly,
+            &mut MoeRunTelemetry::default(),None,false,None,Some(&image))?;
+        rows.pop().ok_or_else(||InferError::new("vision_logits","missing logits"))
+    }
+
 
     #[allow(clippy::too_many_arguments)]
     fn generate_with_prefix_cache_inner<F>(
@@ -3001,9 +3271,11 @@ impl Gemma4MoeEngine {
         temperature: f32,
         top_p: f32,
         seed: u64,
-        on_piece: &mut F,
+        on_token: &mut F,
+        client: &Client<'_>,
         external: Option<(&MemoryTrieDrafter, usize)>,
         use_cache: bool,
+        image: Option<&vision::Image>,
     ) -> Result<(Vec<u32>, MoeRunTelemetry)>
     where
         F: FnMut(u32) -> Result<bool>,
@@ -3018,14 +3290,17 @@ impl Gemma4MoeEngine {
         let start_epoch = self.moe.cache_epoch();
         let mut telemetry = MoeRunTelemetry::default();
 
+        client.check(self)?;
+        if let Some(hints) = client.http {
+            self.prefetch_planned_experts(client, hints, &mut telemetry)?;
+        }
+        let mut parent = None;
         // Match only the longest identical token prefix. Completed assistant
         // turns may omit the pending generation marker. Never bridge that gap.
-        let candidate = if !use_cache {
+        let candidate = if !use_cache || image.is_some() {
             None
         } else {
-            let guard = self.prefix_kv_cache.lock().map_err(|_| {
-                InferError::policy("prefix_kv_lock_poisoned", "prefix KV cache lock poisoned")
-            })?;
+            let guard = self.prefix_kv_cache.lock().map_err(|_| prefix_lock_error())?;
             let limit = prompt_tokens
                 .len()
                 .saturating_sub(1)
@@ -3050,6 +3325,7 @@ impl Gemma4MoeEngine {
                 .filter(|(_, len)| *len > 0)
                 .max_by_key(|(_, len)| *len)
                 .map(|(entry, len)| {
+                    parent = Some(entry.tokens.clone());
                     (
                         entry.kv.clone_prefix(len),
                         prompt_tokens[..len].to_vec(),
@@ -3067,9 +3343,10 @@ impl Gemma4MoeEngine {
                         dep_map.insert((l, e), fp);
                     }
                 }
-                if self.moe.verify_prefix_dependencies(&dep_map)? {
+                if self.moe.verify_prefix_dependencies(&dep_map)? && self.moe.cache_epoch() == start_epoch {
                     (kvc, toks, deps_slice, rlen)
                 } else {
+                    parent = None;
                     self.clear_prefix_kv_cache();
                     (
                         KvCache::new_for_config(&self.config),
@@ -3087,38 +3364,29 @@ impl Gemma4MoeEngine {
             ),
         };
         telemetry.prefix_cache_hits = reuse_len;
-        let run_epoch = self.moe.cache_epoch();
+        let run_epoch = if reuse_len == 0 { self.moe.cache_epoch() } else { start_epoch };
 
         let unskipped = &prompt_tokens[reuse_len..];
         let mut batch_deps: Vec<PackDepList> = Vec::new();
-        let mut last_logits = if self.shortlist.is_some() {
-            self.validate_kv_for_forward(&kv, reuse_len, unskipped.len())?;
-            let mode = if max_new_tokens > 0 {
-                BatchLogitMode::LastOnly
-            } else {
-                BatchLogitMode::None
-            };
-            self.forward_prefill_batch_inner(
-                unskipped,
-                reuse_len,
-                &mut kv,
-                mode,
-                &mut telemetry,
-                Some(&mut batch_deps),
-                true,
-            )?
-            .pop()
-            .unwrap_or_default()
+        // Both decoder modes use the same chunk boundary. KV is private until a clean return.
+        self.validate_kv_for_forward(&kv, reuse_len, unskipped.len())?;
+        let mode = if max_new_tokens > 0 {
+            BatchLogitMode::LastOnly
         } else {
-            self.forward_prefill_batch_with_telemetry(
-                unskipped,
-                reuse_len,
-                &mut kv,
-                max_new_tokens > 0,
-                &mut telemetry,
-                Some(&mut batch_deps),
-            )?
+            BatchLogitMode::None
         };
+        let mut last_logits = self.forward_prefill_batch_inner(
+            unskipped,
+            reuse_len,
+            &mut kv,
+            mode,
+            &mut telemetry,
+            Some(&mut batch_deps),
+            self.shortlist.is_some(),
+            Some(client),
+            image,
+        )?.pop().unwrap_or_default();
+        client.check(self)?;
         for (&tok, deps) in unskipped.iter().zip(batch_deps) {
             if kv_tokens.len() < MAX_PREFIX_CACHE_TOKENS {
                 kv_tokens.push(tok);
@@ -3126,6 +3394,8 @@ impl Gemma4MoeEngine {
             }
         }
 
+        client.check(self)?;
+        client.prefilling.set(false);
         let generated = if let Some(mode) = &self.shortlist {
             self.shortlist_decode(
                 mode,
@@ -3140,7 +3410,8 @@ impl Gemma4MoeEngine {
                 &mut telemetry,
                 last_logits,
                 external,
-                on_piece,
+                client,
+                on_token,
             )?
         } else {
             // Keep only offsets during decode. Freeze immutable dependency rows once
@@ -3149,7 +3420,11 @@ impl Gemma4MoeEngine {
             let mut ends = Vec::with_capacity(room);
             kv_tokens.reserve(room);
             let mut begin = telemetry.selected_pack_fingerprints.len();
-            let mut scratch = Decode::default();
+            let mut scratch = Decode {
+                exit: self.neurons.as_ref().and_then(|n| n.exit_threshold())
+                    .filter(|_| !client.http.is_some_and(|h| h.force_full)),
+                ..Decode::default()
+            };
             let mut generated = Vec::with_capacity(max_new_tokens.min(MAX_PREFIX_CACHE_TOKENS));
             let mut rng_state = if seed == 0 {
                 0x9e37_79b9_7f4a_7c15
@@ -3157,6 +3432,8 @@ impl Gemma4MoeEngine {
                 seed
             };
             for (step, pos) in (0..max_new_tokens).zip(prompt_tokens.len()..) {
+                client.check(self)?;
+                self.decode_steps_started.fetch_add(1, AtomicOrdering::Relaxed);
                 let next_tok = sample_into(
                     &last_logits,
                     temperature,
@@ -3164,8 +3441,9 @@ impl Gemma4MoeEngine {
                     &mut rng_state,
                     &mut scratch.sampler,
                 )?;
+                client.check(self)?;
                 generated.push(next_tok);
-                let keep_going = on_piece(next_tok)?;
+                let keep_going = on_token(next_tok)?;
                 if !keep_going
                     || self.config.eos_token_ids.contains(&next_tok)
                     || step + 1 == max_new_tokens
@@ -3183,8 +3461,10 @@ impl Gemma4MoeEngine {
                     &mut scratch,
                     &mut last_logits,
                     false,
+                    Some(client),
                 )?;
-                if kv_tokens.len() < MAX_PREFIX_CACHE_TOKENS {
+                // No approximation, including later tokens conditioned on it, enters the LRU.
+                if !scratch.approximate && kv_tokens.len() < MAX_PREFIX_CACHE_TOKENS {
                     kv_tokens.push(next_tok);
                     ends.push(telemetry.selected_pack_fingerprints.len());
                 }
@@ -3199,11 +3479,12 @@ impl Gemma4MoeEngine {
             }
             generated
         };
+        client.check(self)?;
         if !use_cache {
             return Ok((generated, telemetry));
         }
         let end_epoch = self.moe.cache_epoch();
-        if end_epoch == run_epoch && !kv_tokens.is_empty() {
+        if image.is_none() && end_epoch == run_epoch && !kv_tokens.is_empty() {
             let cap = kv_tokens.len().min(MAX_PREFIX_CACHE_TOKENS);
             let entry = PrefixKvCacheEntry {
                 moe_epoch: end_epoch,
@@ -3211,23 +3492,41 @@ impl Gemma4MoeEngine {
                 token_pack_deps: kv_deps,
                 kv: kv.freeze(cap),
             };
-            if let Some(snapshot) = &self.snapshot {
-                snapshot.publish(&entry, &self.config, cap.min(prompt_tokens.len()))?;
+            let pending = PendingPrefix { entry, prompt_len: cap.min(prompt_tokens.len()), parent };
+            if client.streaming.get() || client.http.is_some() {
+                client.pending.replace(Some(pending));
+            } else {
+                self.commit_prefix(pending, Some(client))?;
             }
-            if let Ok(mut guard) = self.prefix_kv_cache.lock() {
-                // Keep unrelated turns within the original aggregate token budget.
-                guard.retain(|e| e.moe_epoch == end_epoch && !entry.tokens.starts_with(&e.tokens));
-                guard.push(entry);
-                while guard.len() > 4
-                    || guard.iter().map(|e| e.tokens.len()).sum::<usize>() > MAX_PREFIX_CACHE_TOKENS
-                {
-                    guard.remove(0);
-                }
-            }
-        } else {
+        } else if image.is_none() || end_epoch != run_epoch {
             self.clear_prefix_kv_cache();
         }
         Ok((generated, telemetry))
+    }
+
+    // A successful JSON or DONE flush completes delivery. Only an in-flight turn
+    // can still be cancelled. No peer probes between publication and insertion.
+    fn commit_prefix(&self, pending: PendingPrefix, client: Option<&Client<'_>>) -> Result<()> {
+        let mut guard = self.prefix_kv_cache.lock().map_err(|_| prefix_lock_error())?;
+        if let Some(client) = client {
+            client.check(self)?;
+        }
+        let PendingPrefix { entry, prompt_len, parent } = pending;
+        if entry.moe_epoch != self.moe.cache_epoch() {
+            return Ok(());
+        }
+        if let Some(snapshot) = &self.snapshot {
+            snapshot.publish(&entry, &self.config, prompt_len)?;
+        }
+        guard.retain(|e| e.moe_epoch == entry.moe_epoch && !entry.tokens.starts_with(&e.tokens));
+        if let Some(tokens) = parent {
+            if let Some(i) = guard.iter().position(|e| e.tokens == tokens) {
+                guard[i..].rotate_left(1);
+            }
+        }
+        guard.push(entry);
+        bound_prefix_pages(&mut guard);
+        Ok(())
     }
 
     /// Stitches verified `.kv.bin` (`AUGKVPG1`) pages sequentially into `kv` starting at
@@ -3275,8 +3574,11 @@ impl Gemma4MoeEngine {
 
         let res: Result<()> = (|| {
             for &(page_key, orig_start_pos) in pages {
-                let page =
-                    load_and_verify_kv_page(store_dir, page_key, expected_model_fingerprint)?;
+                let page = load_and_verify_kv_page(
+                    store_dir,
+                    page_key,
+                    expected_model_fingerprint,
+                )?;
                 let p_layers = page.manifest.num_layers as usize;
                 if p_layers != non_shared && p_layers != self.config.num_hidden_layers {
                     return Err(InferError::policy(
@@ -3298,9 +3600,9 @@ impl Gemma4MoeEngine {
                     .map_err(|_| InferError::policy("kv_page_pos_overflow", "position overflow"))?;
                 let orig_pos_i64 = i64::try_from(orig_start_pos)
                     .map_err(|_| InferError::policy("kv_page_pos_overflow", "position overflow"))?;
-                let delta_pos = target_pos_i64.checked_sub(orig_pos_i64).ok_or_else(|| {
-                    InferError::policy("kv_page_pos_overflow", "position overflow")
-                })?;
+                let delta_pos = target_pos_i64
+                    .checked_sub(orig_pos_i64)
+                    .ok_or_else(|| InferError::policy("kv_page_pos_overflow", "position overflow"))?;
 
                 for l in 0..non_shared {
                     let m_heads = self.config.layer_kv_heads(l);
@@ -3373,8 +3675,10 @@ impl Gemma4MoeEngine {
                 top_p,
                 seed,
                 &mut |_| Ok(true),
+                &Client::default(),
                 Some((drafter, max_draft_len)),
                 false,
+            None,
             );
         }
         let res = (|| -> Result<(Vec<u32>, MoeRunTelemetry)> {
@@ -3579,12 +3883,8 @@ impl Gemma4MoeEngine {
                 )?;
                 let x_norm = rms_norm(&x, &in_w, eps)?;
 
-                let qw = self
-                    .safetensors
-                    .read_f32_vec(self.resolve_layer_tensor(l, "self_attn.q_proj.weight")?)?;
-                let ow = self
-                    .safetensors
-                    .read_f32_vec(self.resolve_layer_tensor(l, "self_attn.o_proj.weight")?)?;
+                let qw = self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "self_attn.q_proj.weight")?)?;
+                let ow = self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "self_attn.o_proj.weight")?)?;
                 let qnw = self.read_checked_norm(
                     self.resolve_layer_tensor(l, "self_attn.q_norm.weight")?,
                     hd,
@@ -3600,9 +3900,7 @@ impl Gemma4MoeEngine {
                 let kv_src = if is_kv_shared {
                     *last_non_shared.get(&l_type).unwrap()
                 } else {
-                    let kw = self
-                        .safetensors
-                        .read_f32_vec(self.resolve_layer_tensor(l, "self_attn.k_proj.weight")?)?;
+                    let kw = self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "self_attn.k_proj.weight")?)?;
                     let knw = self.read_checked_norm(
                         self.resolve_layer_tensor(l, "self_attn.k_norm.weight")?,
                         hd,
@@ -3610,9 +3908,7 @@ impl Gemma4MoeEngine {
                     let k_raw = naive_matvec(&kw, kv_dim, h_dim, &x_norm);
                     let use_alt = self.config.attention_k_eq_v && !is_sliding;
                     let mut v = if !use_alt {
-                        let vw = self.safetensors.read_f32_vec(
-                            self.resolve_layer_tensor(l, "self_attn.v_proj.weight")?,
-                        )?;
+                        let vw = self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "self_attn.v_proj.weight")?)?;
                         naive_matvec(&vw, kv_dim, h_dim, &x_norm)
                     } else {
                         k_raw.clone()
@@ -3687,12 +3983,9 @@ impl Gemma4MoeEngine {
                         )
                     }
                     SharedDenseSpine::SafeTensors => (
-                        self.safetensors
-                            .read_f32_vec(self.resolve_layer_tensor(l, "mlp.gate_proj.weight")?)?,
-                        self.safetensors
-                            .read_f32_vec(self.resolve_layer_tensor(l, "mlp.up_proj.weight")?)?,
-                        self.safetensors
-                            .read_f32_vec(self.resolve_layer_tensor(l, "mlp.down_proj.weight")?)?,
+                        self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "mlp.gate_proj.weight")?)?,
+                        self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "mlp.up_proj.weight")?)?,
+                        self.safetensors.read_f32_vec(self.resolve_layer_tensor(l, "mlp.down_proj.weight")?)?,
                     ),
                 };
                 let g1 = naive_matvec(&gw1, inter, h_dim, &in1);
@@ -3709,15 +4002,17 @@ impl Gemma4MoeEngine {
 
                 // Naive router
                 let mut r_in = rms_norm_no_scale(&residual2, eps);
-                let r_scale =
-                    self.read_checked_norm(self.resolve_layer_tensor(l, "router.scale")?, h_dim)?;
+                let r_scale = self.read_checked_norm(
+                    self.resolve_layer_tensor(l, "router.scale")?,
+                    h_dim,
+                )?;
                 let rs_root = (h_dim as f32).sqrt().recip();
                 for i in 0..h_dim {
                     r_in[i] = r_in[i] * r_scale[i] * rs_root;
                 }
-                let r_proj_w = self
-                    .safetensors
-                    .read_f32_vec(self.resolve_layer_tensor(l, "router.proj.weight")?)?;
+                let r_proj_w = self.safetensors.read_f32_vec(
+                    self.resolve_layer_tensor(l, "router.proj.weight")?,
+                )?;
                 let mut r_logits = naive_matvec(&r_proj_w, self.config.num_experts, h_dim, &r_in);
                 softmax_inplace(&mut r_logits);
                 let pe_scale = self.read_checked_norm(
@@ -3740,14 +4035,11 @@ impl Gemma4MoeEngine {
                 let mut moe_sum = vec![0.0f32; h_dim];
                 for (eid, prob) in ranked {
                     let w = (prob / rsum) * pe_scale[eid];
-                    let (ge, ue, de, mi, hi) =
-                        self.moe.dequantize_expert_f32(l, eid, &mut ref_tel)?;
+                    let (ge, ue, de, mi, hi) = self.moe.dequantize_expert_f32(l, eid, &mut ref_tel)?;
                     let g_val = naive_matvec(&ge, mi, hi, &in2);
                     let u_val = naive_matvec(&ue, mi, hi, &in2);
                     let act_e: Vec<f32> = (0..mi)
-                        .map(|i| {
-                            activate_scalar(self.config.hidden_activation, g_val[i]) * u_val[i]
-                        })
+                        .map(|i| activate_scalar(self.config.hidden_activation, g_val[i]) * u_val[i])
                         .collect();
                     let d_val = naive_matvec(&de, hi, mi, &act_e);
                     for i in 0..hi {
@@ -3851,17 +4143,11 @@ fn naive_matvec(w: &[f32], rows: usize, cols: usize, x: &[f32]) -> Vec<f32> {
 
 pub fn rms_norm(x: &[f32], weight: &[f32], eps: f32) -> Result<Vec<f32>> {
     if x.len() != weight.len() || x.is_empty() {
-        return Err(InferError::new(
-            "rms_norm_dim",
-            "rms_norm length mismatch or empty",
-        ));
+        return Err(InferError::new("rms_norm_dim", "rms_norm length mismatch or empty"));
     }
     let ms = x.iter().map(|&v| v * v).sum::<f32>() / (x.len() as f32);
     let inv = (ms + eps).sqrt().recip();
-    Ok(x.iter()
-        .zip(weight.iter())
-        .map(|(&a, &w)| a * inv * w)
-        .collect())
+    Ok(x.iter().zip(weight.iter()).map(|(&a, &w)| a * inv * w).collect())
 }
 
 pub fn rms_norm_no_scale(x: &[f32], eps: f32) -> Vec<f32> {
@@ -4090,10 +4376,7 @@ pub fn bind_unix_listener_0600(
     };
 
     let parent = abs_sock.parent().ok_or_else(|| {
-        InferError::policy(
-            "invalid_socket_path",
-            "socket path missing parent directory",
-        )
+        InferError::policy("invalid_socket_path", "socket path missing parent directory")
     })?;
     let clean_parent = validate_dir_nofollow(parent)?;
     let fname = abs_sock.file_name().ok_or_else(|| {
@@ -4152,10 +4435,7 @@ pub fn bind_unix_listener_0600(
                 if UnixStream::connect(&canon_sock).is_ok() {
                     return Err(InferError::policy(
                         "socket_already_active",
-                        format!(
-                            "active daemon already listening at {}",
-                            canon_sock.display()
-                        ),
+                        format!("active daemon already listening at {}", canon_sock.display()),
                     ));
                 }
                 std::fs::remove_file(&canon_sock).map_err(|e| {
@@ -4227,8 +4507,7 @@ pub fn bind_unix_listener_0600(
                 ));
             }
         };
-        let proc_sock =
-            std::path::PathBuf::from(format!("/proc/self/fd/{}/s", dir_file.as_raw_fd()));
+        let proc_sock = std::path::PathBuf::from(format!("/proc/self/fd/{}/s", dir_file.as_raw_fd()));
         let listener = match UnixListener::bind(&proc_sock) {
             Ok(l) => l,
             Err(e) => {
@@ -4272,9 +4551,7 @@ pub fn bind_unix_listener_0600(
         };
         (tmp_sock.clone(), listener, None)
     };
-    if let Err(e) =
-        std::fs::set_permissions(&bind_target_path, std::fs::Permissions::from_mode(0o600))
-    {
+    if let Err(e) = std::fs::set_permissions(&bind_target_path, std::fs::Permissions::from_mode(0o600)) {
         drop(_dir_holder);
         let _ = std::fs::remove_file(&tmp_sock);
         let _ = std::fs::remove_dir(&tmp_dir);
@@ -4289,11 +4566,7 @@ pub fn bind_unix_listener_0600(
         let _ = std::fs::remove_dir(&tmp_dir);
         return Err(InferError::new(
             "socket_bind_failed",
-            format!(
-                "rename {} -> {}: {e}",
-                tmp_sock.display(),
-                canon_sock.display()
-            ),
+            format!("rename {} -> {}: {e}", tmp_sock.display(), canon_sock.display()),
         ));
     }
     drop(_dir_holder);
@@ -4370,6 +4643,156 @@ pub fn read_bounded_line_buf<R: std::io::BufRead>(
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid_utf8"))
 }
 
+// Readiness only. The request reader remains the sole consumer, including on pipelined Unix sockets.
+#[cfg(unix)]
+fn peer_gone(stream: &impl std::os::fd::AsRawFd) -> bool {
+    #[repr(C)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    type Count = std::os::raw::c_ulong;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    type Count = u32;
+    unsafe extern "C" {
+        fn poll(fds: *mut PollFd, count: Count, timeout: i32) -> i32;
+        fn recv(fd: i32, buf: *mut u8, len: usize, flags: i32) -> isize;
+    }
+    const POLLIN: i16 = 1;
+    const ERR_HUP_NVAL: i16 = 0x008 | 0x010 | 0x020;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const RDHUP: i16 = 0x2000;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    const RDHUP: i16 = 0;
+    let mut p = PollFd {
+        fd: stream.as_raw_fd(),
+        events: POLLIN | RDHUP,
+        revents: 0,
+    };
+    // SAFETY: stream outlives the call, one initialized pollfd and a zero timeout.
+    let ready = unsafe { poll(&mut p, 1, 0) };
+    if ready < 0 {
+        return std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted;
+    }
+    if p.revents & (ERR_HUP_NVAL | RDHUP) != 0 {
+        return true;
+    }
+    if p.revents & POLLIN == 0 {
+        return false;
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const FLAGS: i32 = 2 | 0x40; // MSG_PEEK | MSG_DONTWAIT
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    const FLAGS: i32 = 2; // MSG_PEEK after POLLIN, single reader.
+    let mut byte = 0;
+    // SAFETY: the borrowed descriptor is still open, with space for one byte.
+    match unsafe { recv(p.fd, &mut byte, 1, FLAGS) } {
+        0 => true,
+        n if n > 0 => false,
+        _ => !matches!(
+            std::io::Error::last_os_error().kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+        ),
+    }
+}
+
+#[cfg(not(unix))]
+fn peer_gone(stream: &std::net::TcpStream) -> bool {
+    // No concurrent I/O on this connection during a probe.
+    if stream.set_nonblocking(true).is_err() {
+        return true;
+    }
+    let read = stream.peek(&mut [0]);
+    stream.set_nonblocking(false).is_err()
+        || match read {
+            Ok(n) => n == 0,
+            Err(e) => !matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+            ),
+        }
+}
+
+// One per request, never shared between client threads or successive Unix messages.
+#[derive(Default)]
+struct Client<'a> {
+    lock: Option<&'a Mutex<()>>,
+    gone: Option<&'a dyn Fn() -> bool>,
+    http: Option<&'a PlannerHints>,
+    prefilling: std::cell::Cell<bool>,
+    aborted: std::cell::Cell<bool>,
+    streaming: std::cell::Cell<bool>,
+    pending: std::cell::RefCell<Option<PendingPrefix>>,
+}
+impl<'a> Client<'a> {
+    fn local(lock: Option<&'a Mutex<()>>) -> Self {
+        Self {
+            lock,
+            ..Self::default()
+        }
+    }
+    fn remote(lock: &'a Mutex<()>, gone: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            lock: Some(lock),
+            gone: Some(gone),
+            ..Self::default()
+        }
+    }
+    fn abort(&self, engine: &Gemma4MoeEngine) -> InferError {
+        if !self.aborted.replace(true) {
+            if self.prefilling.get() {
+                engine.prefill_disconnect_aborts.fetch_add(1, AtomicOrdering::Relaxed);
+            }
+            engine
+                .aborted_disconnects
+                .fetch_add(1, AtomicOrdering::Relaxed);
+            if self.streaming.get() {
+                engine
+                    .sse_disconnect_aborts
+                    .fetch_add(1, AtomicOrdering::Relaxed);
+            }
+        }
+        InferError::new("client_disconnected", "inference client disconnected")
+    }
+    fn delivered(&self, engine: &Gemma4MoeEngine) {
+        if let Some(pending) = self.pending.take() {
+            if let Err(e) = engine.commit_prefix(pending, None) {
+                eprintln!("prefix cache commit failed ({})", e.code);
+            }
+        }
+    }
+    fn check(&self, engine: &Gemma4MoeEngine) -> Result<()> {
+        if self.gone.is_some_and(|probe| probe()) {
+            return Err(self.abort(engine));
+        }
+        Ok(())
+    }
+    fn acquire(&self, engine: &Gemma4MoeEngine) -> Result<Option<std::sync::MutexGuard<'a, ()>>> {
+        let Some(lock) = self.lock else {
+            return Ok(None);
+        };
+        let poisoned = || InferError::policy("inference_lock_poisoned", "inference lock poisoned");
+        if self.gone.is_none() {
+            return lock.lock().map(Some).map_err(|_| poisoned());
+        }
+        loop {
+            self.check(engine)?;
+            match lock.try_lock() {
+                Ok(guard) => {
+                    self.check(engine)?;
+                    return Ok(Some(guard));
+                }
+                Err(std::sync::TryLockError::Poisoned(_)) => return Err(poisoned()),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    std::thread::sleep(std::time::Duration::from_millis(5))
+                }
+            }
+        }
+    }
+}
+
 fn daemon_err_json(id_val: Option<&JsonValue>, code: &str, msg: &str) -> String {
     let mut obj = BTreeMap::new();
     if let Some(id) = id_val {
@@ -4394,6 +4817,15 @@ pub fn handle_daemon_line_with_lock(
     tokenizer: &crate::tokenizer::Tokenizer,
     line: &str,
     infer_lock: Option<&std::sync::Mutex<()>>,
+) -> (String, bool) {
+    handle_daemon_line_for_client(engine, tokenizer, line, &Client::local(infer_lock))
+}
+
+fn handle_daemon_line_for_client(
+    engine: &Gemma4MoeEngine,
+    tokenizer: &crate::tokenizer::Tokenizer,
+    line: &str,
+    client: &Client<'_>,
 ) -> (String, bool) {
     let val = match strict_json_parse(line) {
         Ok(v) => v,
@@ -4431,13 +4863,10 @@ pub fn handle_daemon_line_with_lock(
                 "crate".to_string(),
                 JsonValue::Str("augur_gemma4_moe_infer".to_string()),
             );
-            if let Some(mode) = &engine.shortlist {
-                obj.insert(
-                    "active_bytes_per_token".into(),
-                    JsonValue::Int(mode.active as i64),
-                );
-                obj.insert("draft_k".into(), JsonValue::Int(mode.draft_k as i64));
-                obj.insert("exact_head".into(), JsonValue::Bool(mode.exact_head));
+            if let Some(mode)=&engine.shortlist {
+                obj.insert("active_bytes_per_token".into(),JsonValue::Int(mode.active as i64));
+                obj.insert("draft_k".into(),JsonValue::Int(mode.draft_k as i64));
+                obj.insert("exact_head".into(),JsonValue::Bool(mode.exact_head));
             }
             obj.insert("threads".to_string(), JsonValue::Int(engine.threads as i64));
             obj.insert(
@@ -4445,6 +4874,7 @@ pub fn handle_daemon_line_with_lock(
                 JsonValue::Int(engine.config.vocab_size as i64),
             );
             let dense_mode = match engine.shared_dense {
+                _ if engine.safetensors.q4_full => "q4-full",
                 _ if engine.shortlist.is_some() => "packed-shortlist",
                 SharedDenseSpine::Liquid(_) => "liquid",
                 SharedDenseSpine::SafeTensors => "safetensors",
@@ -4475,11 +4905,7 @@ pub fn handle_daemon_line_with_lock(
         "infer" => {
             let Some(prompt) = req.get("prompt").and_then(|v| v.as_str()) else {
                 return (
-                    daemon_err_json(
-                        id_val,
-                        "missing_prompt",
-                        "infer request requires string prompt",
-                    ),
+                    daemon_err_json(id_val, "missing_prompt", "infer request requires string prompt"),
                     false,
                 );
             };
@@ -4539,15 +4965,23 @@ pub fn handle_daemon_line_with_lock(
                     }
                 },
             };
-            let prompt_ids = tokenizer.encode(prompt, true);
-            let (gen_ids, telemetry) = {
-                let _infer_guard = infer_lock.map(|m| m.lock().unwrap());
-                match engine.generate_with_prefix_cache(
-                    &prompt_ids,
+            let (prompt_ids,visual) = match tokenize_visual(tokenizer,prompt,req.get("image_rgb")) {
+                Ok(pair)=>pair,
+                Err(e)=>return (daemon_err_json(id_val,e.code,&e.message),false),
+            };
+            let (gen_ids, telemetry, effective_prefill_tokens) = {
+                let _guard = match client.acquire(engine) {
+                    Ok(g) => g,
+                    Err(e) => return (daemon_err_json(id_val, e.code, &e.message), false),
+                };
+                match engine.generate_request(
+                    &prompt_ids, visual.as_ref(),
                     max_tokens,
                     temperature,
                     top_p,
                     seed,
+                    client,
+                    |_| Ok(true),
                 ) {
                     Ok(res) => res,
                     Err(e) => return (daemon_err_json(id_val, e.code, &e.message), false),
@@ -4555,10 +4989,13 @@ pub fn handle_daemon_line_with_lock(
             };
             let reply = tokenizer.decode(&gen_ids);
             let mut obj = BTreeMap::new();
+            if visual.is_some() { obj.insert("image_processed".into(),JsonValue::Bool(true)); }
             if let Some(id) = id_val {
                 obj.insert("id".to_string(), id.clone());
             }
             obj.insert("ok".to_string(), JsonValue::Bool(true));
+            // Keep the text ID array stable for existing clients.
+            obj.insert("effective_prefill_tokens".into(), JsonValue::Int(effective_prefill_tokens as i64));
             obj.insert(
                 "prompt_tokens".to_string(),
                 JsonValue::Arr(
@@ -4634,17 +5071,28 @@ pub const MAX_HTTP_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_HTTP_HEADERS: usize = 64;
 pub const HTTP_CLIENT_TIMEOUT_SECS: u64 = 5;
 
-static DAEMON_SIGNAL_STOP: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static DAEMON_SIGNAL_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 extern "C" fn daemon_signal_handler(_sig: i32) {
     DAEMON_SIGNAL_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 extern "C" {
     fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+}
+
+#[cfg(windows)]
+extern "system" fn windows_ctrl_handler(_ctrl_type: u32) -> i32 {
+    DAEMON_SIGNAL_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    1
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn SetConsoleCtrlHandler(handler_routine: extern "system" fn(u32) -> i32, add: i32) -> i32;
 }
 
 fn install_daemon_signal_handlers() {
@@ -4661,17 +5109,15 @@ fn install_daemon_signal_handlers() {
     }
     #[cfg(windows)]
     {
-        // CRT interrupt and break handlers only request graceful shutdown.
+        // SAFETY: `windows_ctrl_handler` only performs an atomic store.
         unsafe {
-            signal(2, daemon_signal_handler); // SIGINT
-            signal(21, daemon_signal_handler); // SIGBREAK
-            signal(15, daemon_signal_handler); // SIGTERM
+            let _ = SetConsoleCtrlHandler(windows_ctrl_handler, 1);
         }
     }
 }
 
 /// Validates and parses `--http-bind <ip:port>` against the strict private-network allowlist:
-/// Only the exact loopback addresses (scope 0) and approved container bridge. Refuses wildcard binds,
+/// ONLY `127.0.0.1`, `::1` (scope_id 0), or Docker bridge IPv4. Refuses wildcard,
 /// IPv4-mapped IPv6, hostnames, and all other IPs fail-closed with `exit_code = 65`.
 pub fn validate_http_bind_addr(raw: &str) -> Result<std::net::SocketAddr> {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -4679,15 +5125,15 @@ pub fn validate_http_bind_addr(raw: &str) -> Result<std::net::SocketAddr> {
     let addr: SocketAddr = raw.parse().map_err(|_| {
         InferError::policy(
             "http_bind_refused",
-            format!("invalid --http-bind '{raw}': expected <ip:port> on loopback or allowlisted private interface"),
+            format!("invalid --http-bind '{raw}': expected <ip:port> on loopback (127.0.0.1, ::1) or allowlisted private interface"),
         )
     })?;
     let allowed = match addr {
         SocketAddr::V4(v4) => {
             let ip = *v4.ip();
-            ip == Ipv4Addr::from([127, 0, 0, 1]) || ip == Ipv4Addr::new(172, 18, 0, 1)
+            ip == Ipv4Addr::LOCALHOST || ip == Ipv4Addr::new(172, 18, 0, 1)
         }
-        SocketAddr::V6(v6) => *v6.ip() == Ipv6Addr::from(1u128) && v6.scope_id() == 0,
+        SocketAddr::V6(v6) => *v6.ip() == Ipv6Addr::LOCALHOST && v6.scope_id() == 0,
     };
     if !allowed {
         let ip_s = match addr.ip() {
@@ -4702,13 +5148,14 @@ pub fn validate_http_bind_addr(raw: &str) -> Result<std::net::SocketAddr> {
     Ok(addr)
 }
 
-/// Binds a private HTTP listener after enforcing `AUGUR_READ_ONLY=1` (`rc=64`) and
+/// Binds a private HTTP listener after enforcing `AUG_READONLY_GATE=1` (`rc=64`) and
 /// `validate_http_bind_addr` (`rc=65`) BEFORE any socket bind syscall.
 pub fn bind_http_listener(raw: &str) -> Result<std::net::TcpListener> {
     enforce_readonly_gate()?;
     let addr = validate_http_bind_addr(raw)?;
-    std::net::TcpListener::bind(addr)
-        .map_err(|e| InferError::new("http_bind_failed", format!("bind {addr}: {e}")))
+    std::net::TcpListener::bind(addr).map_err(|e| {
+        InferError::new("http_bind_failed", format!("bind {addr}: {e}"))
+    })
 }
 
 /// Strips untrusted chat template & special markers to a fixed point in linear time O(N)
@@ -4794,9 +5241,9 @@ pub fn compute_kv_page_key(content_sha256: &str, model_fingerprint: &str) -> Str
 
 fn read_kv_page_file_capped(path: &Path, cap: usize) -> Result<Vec<u8>> {
     let mut f = open_regular_nofollow(path)?;
-    let md = f.metadata().map_err(|e| {
-        InferError::policy("kv_page_stat_failed", format!("{}: {e}", path.display()))
-    })?;
+    let md = f
+        .metadata()
+        .map_err(|e| InferError::policy("kv_page_stat_failed", format!("{}: {e}", path.display())))?;
     let _ = verified_file_nlink(Some(&f), &md, path)?;
     if md.len() > cap as u64 {
         return Err(InferError::policy(
@@ -4806,9 +5253,9 @@ fn read_kv_page_file_capped(path: &Path, cap: usize) -> Result<Vec<u8>> {
     }
     let mut buf = Vec::with_capacity(md.len() as usize);
     let mut limited = std::io::Read::by_ref(&mut f).take((cap as u64).saturating_add(1));
-    limited.read_to_end(&mut buf).map_err(|e| {
-        InferError::policy("kv_page_read_failed", format!("{}: {e}", path.display()))
-    })?;
+    limited
+        .read_to_end(&mut buf)
+        .map_err(|e| InferError::policy("kv_page_read_failed", format!("{}: {e}", path.display())))?;
     if buf.len() > cap {
         return Err(InferError::policy(
             "kv_page_file_too_large",
@@ -4855,7 +5302,8 @@ fn parse_kv_page_manifest(bytes: &[u8]) -> Result<KvPageManifest> {
         }
     }
     let schema = map.get("schema").copied().unwrap_or("");
-    if schema.len() != KV_SCHEMA_FNV_LEN || fnv1a64_bytes(schema.as_bytes()) != KV_SCHEMA_FNV_HASH {
+    if schema.len() != KV_SCHEMA_FNV_LEN || fnv1a64_bytes(schema.as_bytes()) != KV_SCHEMA_FNV_HASH
+    {
         return Err(InferError::policy(
             "kv_page_bad_schema",
             "unsupported kv page schema",
@@ -4864,24 +5312,18 @@ fn parse_kv_page_manifest(bytes: &[u8]) -> Result<KvPageManifest> {
     let parse_u32 = |k: &str| -> Result<u32> {
         map.get(k)
             .and_then(|v| v.parse::<u32>().ok())
-            .ok_or_else(|| {
-                InferError::policy("kv_page_corrupt_manifest", format!("missing/bad {k}"))
-            })
+            .ok_or_else(|| InferError::policy("kv_page_corrupt_manifest", format!("missing/bad {k}")))
     };
     let parse_u64 = |k: &str| -> Result<u64> {
         map.get(k)
             .and_then(|v| v.parse::<u64>().ok())
-            .ok_or_else(|| {
-                InferError::policy("kv_page_corrupt_manifest", format!("missing/bad {k}"))
-            })
+            .ok_or_else(|| InferError::policy("kv_page_corrupt_manifest", format!("missing/bad {k}")))
     };
     let get_str = |k: &str| -> Result<String> {
         map.get(k)
             .filter(|v| !v.is_empty())
             .map(|v| (*v).to_string())
-            .ok_or_else(|| {
-                InferError::policy("kv_page_corrupt_manifest", format!("missing/bad {k}"))
-            })
+            .ok_or_else(|| InferError::policy("kv_page_corrupt_manifest", format!("missing/bad {k}")))
     };
     let page_key = get_str("page_key")?;
     let content_sha256 = get_str("content_sha256")?;
@@ -4946,9 +5388,7 @@ pub fn load_and_verify_kv_page(
     }
     if expected_model_fingerprint.is_empty()
         || expected_model_fingerprint.len() > MAX_KV_MODEL_FP_LEN
-        || expected_model_fingerprint
-            .bytes()
-            .any(|b| b.is_ascii_control())
+        || expected_model_fingerprint.bytes().any(|b| b.is_ascii_control())
     {
         return Err(InferError::policy(
             "kv_page_invalid_fingerprint",
@@ -5289,12 +5729,12 @@ impl MemoryTrieDrafter {
 }
 
 /// Collects all single-token stop IDs: `config.eos_token_ids` plus added/vocab special stop
-/// markers (`<turn|>`, `<end_of_turn>`, `<eos>`, `</s>`) excluding BOS and UNK.
+/// markers (`<|turn>`, `<turn|>`, `<end_of_turn>`, `<eos>`, `</s>`) excluding BOS and UNK.
 pub fn collect_stop_token_ids(
     engine: &Gemma4MoeEngine,
     tokenizer: &crate::tokenizer::Tokenizer,
 ) -> Vec<u32> {
-    const STOP_MARKERS: &[&str] = &["<turn|>", "<end_of_turn>", "<eos>", "</s>"];
+    const STOP_MARKERS: &[&str] = &["<|turn>", "<turn|>", "<end_of_turn>", "<eos>", "</s>"];
     let mut stop_ids = engine.config.eos_token_ids.clone();
     for marker in STOP_MARKERS {
         let ids = tokenizer.encode(marker, false);
@@ -5313,7 +5753,7 @@ pub fn collect_stop_token_ids(
 
 /// Truncates generated text at the earliest literal stop marker and reports whether one matched.
 pub fn trim_stop_markers(raw: &str) -> (String, bool) {
-    const STOP_MARKERS: &[&str] = &["<turn|>", "<end_of_turn>", "<eos>", "</s>"];
+    const STOP_MARKERS: &[&str] = &["<|turn>", "<turn|>", "<end_of_turn>", "<eos>", "</s>"];
     let mut cut = raw.len();
     let mut hit = false;
     for m in STOP_MARKERS {
@@ -5325,97 +5765,95 @@ pub fn trim_stop_markers(raw: &str) -> (String, bool) {
     (raw[..cut].to_string(), hit)
 }
 
-fn strip_nested_span(input: &str, open: &str, close: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0usize;
-    let mut depth = 0usize;
-    while i < input.len() {
-        let rest = &input[i..];
-        if rest.starts_with(open) {
-            depth += 1;
-            i += open.len();
-        } else if depth > 0 && rest.starts_with(close) {
-            depth -= 1;
-            i += close.len();
-        } else if let Some(ch) = rest.chars().next() {
-            if depth == 0 {
-                out.push(ch);
+const CHAT_DECODE_MARKERS: &[&str] = &[
+    "<|channel>", "<channel|>", "<|thought>", "<thought|>", "<|thought|>", "<|think|>",
+    "<think>", "</think>", "<thought>", "</thought>", "[thought]", "[/thought]",
+];
+
+fn starts_tag(s: &str, tag: &str) -> bool {
+    s.get(..tag.len()).is_some_and(|p| p.eq_ignore_ascii_case(tag))
+}
+
+// Scan the raw stream before removing any tags. An unknown channel label is
+// private too. Only a matching close or an explicit final header releases it.
+// Return the raw byte offset of the outermost unfinished span.
+fn private_spans(raw: &str, remove_strays: bool, mut hide: impl FnMut(std::ops::Range<usize>)) -> usize {
+    const PAIRS: &[(&str, &str)] = &[
+        ("<|channel>", "<channel|>"),
+        ("<|thought>", "<thought|>"),
+        ("<think>", "</think>"),
+        ("<thought>", "</thought>"),
+        ("[thought]", "[/thought]"),
+    ];
+    let mut stack = Vec::new();
+    let mut outer = raw.len();
+    for (pos, _) in raw.match_indices(['<', '[']) {
+        let rest = &raw[pos..];
+        let final_header = ["<|channel>final\n", "<|channel>final\r\n"]
+            .into_iter().find(|t| rest.starts_with(t));
+        let close = if let Some(header) = final_header {
+            if stack.last() == Some(&"<channel|>") {
+                stack.pop();
             }
-            i += ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    out
-}
-
-fn strip_tags_linear(input: &str, tags: &[&str]) -> (String, bool) {
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0usize;
-    let mut removed = false;
-    while i < input.len() {
-        let rest = &input[i..];
-        if let Some(&tag) = tags.iter().find(|&&t| rest.starts_with(t)) {
-            i += tag.len();
-            removed = true;
-        } else if let Some(ch) = rest.chars().next() {
-            out.push(ch);
-            i += ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    (out, removed)
-}
-
-fn strip_thought_channel_inner(raw: &str, hold_partial_thought_label: bool) -> String {
-    const OPEN_STRAY_TAGS: &[&str] = &["<|channel>", "<|thought|>", "<|thought>", "<|think|>"];
-    const CLOSE_STRAY_TAGS: &[&str] = &["<channel|>", "<thought|>"];
-    let mut cur = raw.to_string();
-    loop {
-        let mut next = strip_nested_span(&cur, "<|channel>thought", "<channel|>");
-        next = strip_nested_span(&next, "<|thought>", "<thought|>");
-        if next != cur {
-            cur = next;
-            continue;
-        }
-        if hold_partial_thought_label {
-            if let Some(pos) = next.rfind("<|channel>") {
-                let after = &next[pos + "<|channel>".len()..];
-                if after.len() < "thought".len() && "thought".starts_with(after) {
-                    next.truncate(pos);
-                    cur = next;
-                    continue;
-                }
+            header
+        } else if let Some(&(open, close)) = PAIRS.iter().find(|(open, _)| starts_tag(rest, open)) {
+            if stack.is_empty() {
+                // A duplicated opener can interrupt another copy of itself.
+                // Include its leading fragment in the concealed span.
+                let overlap = (1..open.len()).find(|&n| {
+                    raw[..pos].ends_with(&open[..n]) && rest[open.len()..].starts_with(&open[n..])
+                }).unwrap_or(0);
+                outer = pos - overlap;
             }
-        }
-        // Single O(N) forward scan removing non-overlapping stray opener tags first so
-        // reconstructed `<|channel>thought...<channel|>` still finds its closing `<channel|>`.
-        let (after_open, removed_open) = strip_tags_linear(&next, OPEN_STRAY_TAGS);
-        if removed_open {
-            cur = after_open;
+            stack.push(close);
             continue;
+        } else if let Some(&tag) = CHAT_DECODE_MARKERS.iter().find(|tag| starts_tag(rest, tag)) {
+            if stack.last() == Some(&tag) {
+                stack.pop();
+            } else if !remove_strays && PAIRS.iter().any(|&(_, close)| close == tag) {
+                // A reconstructed opener may still need this close on the next pass.
+                continue;
+            }
+            tag
+        } else {
+            continue;
+        };
+        if stack.is_empty() {
+            hide(outer.min(pos)..pos + close.len());
+            outer = raw.len();
         }
-        let (after_close, removed_close) = strip_tags_linear(&next, CLOSE_STRAY_TAGS);
-        if !removed_close {
-            return after_close;
-        }
-        cur = after_close;
     }
+    outer
 }
 
-/// Strips any `<|channel>thought...<channel|>` or `<|thought>...<thought|>` blocks
-/// (including nested, reconstructed, and unclosed trailing thought blocks and stray
-/// channel/thought/think tags) to a fixed point so internal reasoning tokens never leak.
+/// Remove nested and unclosed private spans and stray control tokens. Repeat
+/// when removing a span could have assembled a new marker across its edges.
 pub fn strip_thought_channel(raw: &str) -> String {
-    strip_thought_channel_inner(raw, false)
+    let mut text = raw.to_owned();
+    let mut remove_strays = false;
+    loop {
+        let mut next = String::new();
+        let mut from = 0;
+        let end = private_spans(&text, remove_strays, |span| {
+            next.push_str(&text[from..span.start]);
+            from = span.end;
+        });
+        text.truncate(end);
+        if from == 0 {
+            if remove_strays || !text.contains(['<', '[']) {
+                return text;
+            }
+            remove_strays = true;
+            continue;
+        }
+        remove_strays = false;
+        next.push_str(&text[from..]);
+        text = next;
+    }
 }
 
-/// Streaming variant of `strip_thought_channel` that also holds back an unclosed
-/// `<|channel>` followed by a partial prefix of `"thought"` (e.g. `"<|channel>tho"`),
-/// including after collapsing nested/reconstructed `<|channel>` openers.
 pub fn strip_thought_channel_streaming(raw: &str) -> String {
-    strip_thought_channel_inner(raw, true)
+    strip_thought_channel(raw)
 }
 
 #[derive(Debug, Clone)]
@@ -5428,10 +5866,7 @@ pub struct HttpChatMessage {
 /// system prompts folded cleanly into the first user turn.
 pub fn format_gemma4_chat_prompt(messages: &[HttpChatMessage]) -> Result<String> {
     if messages.is_empty() {
-        return Err(InferError::usage(
-            "invalid_messages",
-            "messages must be non-empty",
-        ));
+        return Err(InferError::usage("invalid_messages", "messages must be non-empty"));
     }
     let mut system_parts: Vec<String> = Vec::new();
     let mut turns: Vec<(&str, String)> = Vec::new();
@@ -5529,51 +5964,28 @@ fn write_http_json_response(
     writer.flush()
 }
 
-const CHAT_DECODE_MARKERS: &[&str] = &[
-    "<|channel>",
-    "<channel|>",
-    "<|thought>",
-    "<thought|>",
-    "<|thought|>",
-    "<|think|>",
-];
-
 const HTTP_SSE_HOLD_MARKERS: &[&str] = &[
-    "<turn|>",
-    "<end_of_turn>",
-    "<eos>",
-    "</s>",
-    "<|channel>",
-    "<channel|>",
-    "<|thought|>",
-    "<|thought>",
-    "<thought|>",
-    "<|think|>",
+    "<|turn>", "<|tool>", "<|tool_call>", "<|tool_response>", "<turn|>",
+    "<end_of_turn>", "<eos>", "</s>",
 ];
 
-fn trim_trailing_partial_markers(decoded: &str, mut end: usize, finalization: bool) -> usize {
-    let max_hold = HTTP_SSE_HOLD_MARKERS
-        .iter()
-        .map(|m| m.len().saturating_sub(1))
-        .max()
-        .unwrap_or(0);
-    let mut check_from = end.saturating_sub(max_hold);
-    while check_from > 0 && !decoded.is_char_boundary(check_from) {
-        check_from -= 1;
-    }
-    for (idx, _) in decoded[check_from..end].char_indices() {
-        let pos = check_from + idx;
-        let tail = &decoded[pos..end];
-        if finalization && !(tail.starts_with("<|") || tail.len() >= 3) {
-            continue;
-        }
-        if HTTP_SSE_HOLD_MARKERS
-            .iter()
-            .any(|m| m.starts_with(tail) || tail.starts_with(m))
-        {
-            end = pos;
+fn trim_trailing_partial_markers(decoded: &str, end: usize, finalization: bool) -> usize {
+    let mut end = private_spans(&decoded[..end], false, |_| {});
+    // Peel adjacent proper prefixes. A later literal '<' inside a private
+    // span cannot mask its opener. Preserve ordinary comparisons at EOF.
+    loop {
+        let tail = &decoded[..end];
+        let Some(pos) = tail.rfind(['<', '[']) else { break };
+        let fragment = &tail[pos..];
+        if finalization && fragment.len() < 3 && !fragment.starts_with("<|") {
             break;
         }
+        if !CHAT_DECODE_MARKERS.iter().chain(HTTP_SSE_HOLD_MARKERS)
+            .any(|tag| fragment.len() < tag.len() && starts_tag(tag, fragment))
+        {
+            break;
+        }
+        end = pos;
     }
     end
 }
@@ -5593,6 +6005,87 @@ pub fn safe_sse_prefix_end(decoded: &str) -> usize {
 
 pub fn trim_trailing_incomplete_marker(decoded: &str) -> usize {
     trim_trailing_partial_markers(decoded, decoded.len(), true)
+}
+
+fn finalize_chat_visible_text(raw: &str) -> (String, bool) {
+    let (trimmed, stopped) = trim_stop_markers(raw);
+    let end = trim_trailing_incomplete_marker(&trimmed);
+    let mut visible = strip_thought_channel_streaming(&trimmed[..end]);
+    visible.truncate(trim_trailing_incomplete_marker(&visible));
+    (visible, stopped)
+}
+
+#[test]
+fn final_control_fragments() {
+    for end in ["<|channel>tho", "<|channel", "<turn|", "<thought|", "<|think",
+        "<|tur", "<|tool_res", "<|tool_call", "<|channel>tho<|tool_", "<turn|<|chan"] {
+        assert_eq!(finalize_chat_visible_text(&format!("OK{end}")).0, "OK");
+    }
+    assert_eq!(finalize_chat_visible_text("2 <").0, "2 <");
+    assert_eq!(finalize_chat_visible_text("OK<|tool>abc").0, "OK<|tool>abc");
+    assert_eq!(safe_sse_prefix_end("OK<|tool_res"), 2);
+}
+
+#[test]
+fn private_channels_and_split_tags() {
+    for suffix in ["<|channel>tho<x", "<|channel>th<x", "<|channel>thoyo",
+        "<|channel>analysis\nsecret<x", "<|channel>💡<x", "<THINK>secret", "[THOUGHT]secret"] {
+        let raw = format!("OK{suffix}");
+        assert_eq!(safe_sse_prefix_end(&raw), 2);
+        assert_eq!(trim_trailing_incomplete_marker(&raw), 2);
+        assert_eq!(finalize_chat_visible_text(&raw).0, "OK");
+    }
+    for (raw, expected) in [
+        ("ok<THINK>secret</THINK>!", "ok!"),
+        ("ok[THOUGHT]secret[/thought]!", "ok!"),
+        ("a<tHiNk>x[thought]y[/THOUGHT]z</Think>b", "ab"),
+        ("é<|channel>analysis\n<x<channel|>💡", "é💡"),
+        ("OK<|channel>thought\nprivate<|channel>final\nanswer", "OKanswer"),
+        ("a<|channel>thought\nX<|channel>thought\nY<channel|>z<channel|>b", "ab"),
+        ("OK<th<|think|>ink>private</think>!", "OK!"),
+        ("OK<|channel>thoyo<turn|>ignored", "OK"),
+        ("OK<|turn>user", "OK"),
+        ("OK[THOU", "OK"), ("OK<THI", "OK"), ("2 <", "2 <"), ("2 <x", "2 <x"),
+    ] {
+        let mut sent = String::new();
+        for (i, _) in raw.char_indices().skip(1).chain(std::iter::once((raw.len(), ' '))) {
+            let (s, stopped) = trim_stop_markers(&raw[..i]);
+            let visible = strip_thought_channel_streaming(&s[..safe_sse_prefix_end(&s)]);
+            let safe = &visible[..safe_sse_prefix_end(&visible)];
+            assert!(safe.starts_with(&sent) && expected.starts_with(safe), "{i} {raw:?} {safe:?}");
+            sent = safe.to_owned();
+            if stopped { break; }
+        }
+        let (final_text, _) = finalize_chat_visible_text(raw);
+        assert_eq!(final_text, expected);
+        assert!(final_text.starts_with(&sent));
+    }
+}
+
+#[test]
+fn borrowed_attention_rows() {
+    fn no_heap_owner<T>(_: &T) {
+        assert!(!std::mem::needs_drop::<T>());
+    }
+    let source = KvCache {
+        pages: Vec::new(), kv_dims: vec![2], seq_len: 130,
+        k_layers: vec![(0..260).map(|i| i as f32).collect()],
+        v_layers: vec![(0..260).map(|i| -(i as f32)).collect()],
+    }.freeze(130);
+    let mut kv = source.clone_prefix(67);
+    kv.k_layers[0].extend([9., 10., 11., 12.]);
+    kv.v_layers[0].extend([7., 8., 5., 6.]);
+    // The last row has been appended but decode has not advanced seq_len yet.
+    kv.seq_len = 68;
+    for (start, end) in [(0, 69), (63, 69), (64, 67), (66, 67), (67, 69), (68, 69), (69, 69)] {
+        let rows = kv.attention_rows(0, start, end);
+        no_heap_owner(&rows);
+        assert_eq!(rows.clone().count(), end - start);
+        for (pos, (k, v)) in (start..end).zip(rows) {
+            assert!(std::ptr::eq(k, kv.head(true, 0, pos * 2, 2)));
+            assert!(std::ptr::eq(v, kv.head(false, 0, pos * 2, 2)));
+        }
+    }
 }
 
 fn format_sse_chat_chunk(
@@ -5629,7 +6122,7 @@ fn format_sse_chat_chunk(
         "choices".to_string(),
         JsonValue::Arr(vec![JsonValue::Obj(choice_obj)]),
     );
-    if let Some(t) = stats.filter(|t| t.active_bytes_per_step > 0) {
+    if let Some(t) = stats.filter(|t| t.active_bytes_per_token > 0) {
         let mut usage = BTreeMap::new();
         t.emit_shortlist_stats(&mut usage);
         root.insert("usage".into(), JsonValue::Obj(usage));
@@ -5637,7 +6130,19 @@ fn format_sse_chat_chunk(
     format!("data: {}\n\n", JsonValue::Obj(root).to_json_string())
 }
 
+type VisualPrompt = (Vec<u32>, Option<(usize,Vec<f32>)>);
+fn tokenize_visual(tokenizer:&crate::tokenizer::Tokenizer, text:&str, image:Option<&JsonValue>) -> Result<VisualPrompt> {
+    let Some(value) = image else { return Ok((tokenizer.encode(text,true),None)); };
+    let rgb=vision::raster(value)?;
+    let marker="<|turn>user\n";
+    let at=text.rfind(marker).map_or(0,|i|i+marker.len());
+    let mut ids=tokenizer.encode(&text[..at],true);
+    let pos=ids.len();
+    ids.extend(tokenizer.encode(&text[at..],false));
+    Ok((ids,Some((pos,rgb))))
+}
 struct ParsedHttpChatRequest {
+    visual: Option<(usize,Vec<f32>)>,
     prompt_ids: Vec<u32>,
     max_tokens: usize,
     temperature: f32,
@@ -5650,13 +6155,10 @@ fn parse_http_chat_request(
     tokenizer: &crate::tokenizer::Tokenizer,
     body: &[u8],
 ) -> std::result::Result<ParsedHttpChatRequest, (u16, String)> {
-    let body_str = std::str::from_utf8(body).map_err(|_| {
-        (
-            400,
-            http_err_json("invalid_utf8", "body must be valid UTF-8"),
-        )
-    })?;
-    let val = strict_json_parse(body_str).map_err(|e| (400, http_err_json(e.code, &e.message)))?;
+    let body_str = std::str::from_utf8(body)
+        .map_err(|_| (400, http_err_json("invalid_utf8", "body must be valid UTF-8")))?;
+    let val = strict_json_parse(body_str)
+        .map_err(|e| (400, http_err_json(e.code, &e.message)))?;
     let Some(req) = val.as_obj() else {
         return Err((
             400,
@@ -5665,10 +6167,7 @@ fn parse_http_chat_request(
     };
     if let Some(m) = req.get("model") {
         if !matches!(m, JsonValue::Null) && m.as_str().is_none() {
-            return Err((
-                400,
-                http_err_json("invalid_model", "model must be a string"),
-            ));
+            return Err((400, http_err_json("invalid_model", "model must be a string")));
         }
     }
     let Some(raw_msgs) = req.get("messages").and_then(|v| v.as_arr()) else {
@@ -5771,7 +6270,8 @@ fn parse_http_chat_request(
     };
     let prompt_str =
         format_gemma4_chat_prompt(&msgs).map_err(|e| (400, http_err_json(e.code, &e.message)))?;
-    let prompt_ids = tokenizer.encode(&prompt_str, true);
+    let (prompt_ids,visual) = tokenize_visual(tokenizer,&prompt_str,req.get("image_rgb"))
+        .map_err(|e| (400,http_err_json(e.code,&e.message)))?;
     if prompt_ids.is_empty() {
         return Err((
             400,
@@ -5779,6 +6279,7 @@ fn parse_http_chat_request(
         ));
     }
     Ok(ParsedHttpChatRequest {
+        visual,
         prompt_ids,
         max_tokens,
         temperature,
@@ -5807,7 +6308,7 @@ fn stream_http_chat_sse<W: Write>(
     engine: &Gemma4MoeEngine,
     tokenizer: &crate::tokenizer::Tokenizer,
     parsed: &ParsedHttpChatRequest,
-    infer_lock: Option<&std::sync::Mutex<()>>,
+    client: &Client<'_>,
     req_seq: &std::sync::atomic::AtomicU64,
 ) -> std::result::Result<(), (u16, String)> {
     let req_id = req_seq.fetch_add(1, AtomicOrdering::Relaxed) + 1;
@@ -5817,55 +6318,35 @@ fn stream_http_chat_sse<W: Write>(
     let mut sent_len = 0usize;
     let mut stopped_early = false;
 
-    let _guard = infer_lock.map(|m| m.lock().unwrap());
+    client.streaming.set(true);
+    let _guard = match client.acquire(engine) {
+        Ok(g) => g,
+        Err(_) if client.aborted.get() => return Ok(()),
+        Err(e) => return Err((500, http_err_json(e.code, &e.message))),
+    };
     let mut emit_raw = |payload: Option<&str>| -> Result<()> {
+        client.check(engine)?;
         if let Some(data) = payload {
             if !headers_sent.get() {
-                let hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
-                if let Err(e) = writer
-                    .write_all(hdr.as_bytes())
-                    .and_then(|_| writer.flush())
-                {
-                    engine
-                        .sse_disconnect_aborts
-                        .fetch_add(1, AtomicOrdering::Relaxed);
-                    return Err(InferError::new(
-                        "sse_client_disconnected",
-                        format!("client disconnected sending headers: {e}"),
-                    ));
-                }
+                let hdr = if parsed.visual.is_some() {
+                    "HTTP/1.1 200 OK\r\nX-Augur-Image: processed\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+                } else { "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" };
+                writer.write_all(hdr.as_bytes()).and_then(|_| writer.flush())
+                    .map_err(|_| client.abort(engine))?;
                 headers_sent.set(true);
             }
-            if let Err(e) = writer
-                .write_all(data.as_bytes())
-                .and_then(|_| writer.flush())
-            {
-                engine
-                    .sse_disconnect_aborts
-                    .fetch_add(1, AtomicOrdering::Relaxed);
-                return Err(InferError::new(
-                    "sse_client_disconnected",
-                    format!("client disconnected streaming chunk: {e}"),
-                ));
-            }
-        } else if let Err(e) = writer.flush() {
-            engine
-                .sse_disconnect_aborts
-                .fetch_add(1, AtomicOrdering::Relaxed);
-            return Err(InferError::new(
-                "sse_client_disconnected",
-                format!("client disconnected while buffered: {e}"),
-            ));
+            writer.write_all(data.as_bytes()).map_err(|_| client.abort(engine))?;
         }
-        Ok(())
+        writer.flush().map_err(|_| client.abort(engine))
     };
 
-    let gen_res = engine.generate_with_prefix_cache_streaming(
-        &parsed.prompt_ids,
+    let gen_res = engine.generate_request(
+        &parsed.prompt_ids, parsed.visual.as_ref(),
         parsed.max_tokens,
         parsed.temperature,
         parsed.top_p,
         parsed.seed,
+        client,
         |tok| {
             if stop_ids.contains(&tok) {
                 stopped_early = true;
@@ -5876,8 +6357,8 @@ fn stream_http_chat_sse<W: Write>(
                 tokenizer.decode_preserving_markers(&emitted_ids, CHAT_DECODE_MARKERS);
             let (trimmed, hit_stop_str) = trim_stop_markers(&decoded_now);
             if hit_stop_str {
-                let visible = strip_thought_channel_streaming(&trimmed);
-                let safe_end = trim_trailing_incomplete_marker(&visible);
+                let (visible, _) = finalize_chat_visible_text(&trimmed);
+                let safe_end = visible.len();
                 if let Some(delta) = sse_delta_slice(&visible, sent_len, safe_end) {
                     let chunk = format_sse_chat_chunk(req_id, Some(delta), None, None);
                     emit_raw(Some(&chunk))?;
@@ -5891,7 +6372,8 @@ fn stream_http_chat_sse<W: Write>(
                 stopped_early = true;
                 return Ok(false);
             }
-            let visible = strip_thought_channel_streaming(&trimmed);
+            let raw_end = safe_sse_prefix_end(&trimmed);
+            let visible = strip_thought_channel_streaming(&trimmed[..raw_end]);
             let safe_end = safe_sse_prefix_end(&visible);
             if let Some(delta) = sse_delta_slice(&visible, sent_len, safe_end) {
                 let chunk = format_sse_chat_chunk(req_id, Some(delta), None, None);
@@ -5907,9 +6389,9 @@ fn stream_http_chat_sse<W: Write>(
         },
     );
 
-    let (gen_ids, stats) = match gen_res {
+    let (gen_ids, stats, _) = match gen_res {
         Ok(r) => r,
-        Err(e) if e.code == "sse_client_disconnected" => return Ok(()),
+        Err(_) if client.aborted.get() => return Ok(()),
         Err(e) => {
             if !headers_sent.get() {
                 let (st, err_type) = if e.exit_code == 2 {
@@ -5929,13 +6411,12 @@ fn stream_http_chat_sse<W: Write>(
     };
 
     let full = tokenizer.decode_preserving_markers(&emitted_ids, CHAT_DECODE_MARKERS);
-    let (trimmed, hit_stop_str) = trim_stop_markers(&full);
-    let visible = strip_thought_channel_streaming(&trimmed);
-    let safe_end = trim_trailing_incomplete_marker(&visible);
+    let (visible, hit_stop_str) = finalize_chat_visible_text(&full);
+    let safe_end = visible.len();
     if let Some(delta) = sse_delta_slice(&visible, sent_len, safe_end) {
         let chunk = format_sse_chat_chunk(req_id, Some(delta), None, None);
-        if emit_raw(Some(&chunk)).is_err() {
-            engine.clear_prefix_kv_cache();
+        if let Err(e) = emit_raw(Some(&chunk)) {
+            engine.generation_failed(&e, client);
             return Ok(());
         }
     }
@@ -5945,10 +6426,11 @@ fn stream_http_chat_sse<W: Write>(
         "length"
     };
     let final_chunk = format_sse_chat_chunk(req_id, None, Some(finish_reason), Some(&stats));
-    if emit_raw(Some(&final_chunk)).is_err() || emit_raw(Some("data: [DONE]\n\n")).is_err() {
-        engine.clear_prefix_kv_cache();
+    if let Err(e) = emit_raw(Some(&final_chunk)).and_then(|_| emit_raw(Some("data: [DONE]\n\n"))) {
+        engine.generation_failed(&e, client);
         return Ok(());
     }
+    client.delivered(engine);
     Ok(())
 }
 
@@ -5963,14 +6445,9 @@ pub fn stream_http_chat_sse_for_writer<W: Write>(
 ) -> std::result::Result<(), (u16, String)> {
     let parsed = parse_http_chat_request(tokenizer, body)?;
     if !parsed.stream {
-        return Err((
-            400,
-            http_err_json("expected_stream", "stream=true required"),
-        ));
+        return Err((400, http_err_json("expected_stream", "stream=true required")));
     }
-    stream_http_chat_sse(
-        writer, true, engine, tokenizer, &parsed, infer_lock, req_seq,
-    )
+    stream_http_chat_sse(writer, true, engine, tokenizer, &parsed, &Client::local(infer_lock), req_seq)
 }
 
 /// Handles one parsed HTTP request and returns `(http_status, body)` (`application/json`, or
@@ -5984,6 +6461,18 @@ pub fn handle_http_request_with_lock(
     infer_lock: Option<&std::sync::Mutex<()>>,
     req_seq: &std::sync::atomic::AtomicU64,
 ) -> (u16, String) {
+    handle_http_request_for_client(engine, tokenizer, method, path, body, &Client::local(infer_lock), req_seq)
+}
+
+fn handle_http_request_for_client(
+    engine: &Gemma4MoeEngine,
+    tokenizer: &crate::tokenizer::Tokenizer,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    client: &Client<'_>,
+    req_seq: &std::sync::atomic::AtomicU64,
+) -> (u16, String) {
     match path {
         "/health" => {
             if method != "GET" {
@@ -5993,12 +6482,37 @@ pub fn handle_http_request_with_lock(
                 );
             }
             let mut obj = BTreeMap::new();
+            engine.neuron_health(&mut obj);
+            let prefetch = *engine.planner_prefetch.lock().unwrap_or_else(|e| e.into_inner());
+            prefetch.emit(&mut obj);
+            for (name, value) in [
+                ("aborted_disconnects", &engine.aborted_disconnects),
+                ("prefill_disconnect_aborts", &engine.prefill_disconnect_aborts),
+                ("sse_disconnect_aborts", &engine.sse_disconnect_aborts),
+                ("prefill_chunks_started", &engine.prefill_chunks_started),
+                ("decode_steps_started", &engine.decode_steps_started),
+            ] {
+                obj.insert(name.into(), JsonValue::Int(value.load(AtomicOrdering::Relaxed) as i64));
+            }
+            // The local path is used by profiling OR sparse experts (mutually exclusive).
+            // Empty and full masks take the dense path and are never counted here.
+            let hits = if matches!(obj["neuron_index_loaded"], JsonValue::Bool(true)) {
+                engine.local_neuron_calls.load(AtomicOrdering::Relaxed)
+            } else {
+                0
+            };
+            obj.insert("sparse_ffn_hits".into(), JsonValue::Int(hits as i64));
+            obj.insert("early_exits".into(), obj["early_exit_tokens"].clone());
+            obj.insert("disconnect_aborts".into(), obj["aborted_disconnects"].clone());
             obj.insert("status".to_string(), JsonValue::Str("ok".to_string()));
             obj.insert("ok".to_string(), JsonValue::Bool(true));
             obj.insert(
                 "runtime".to_string(),
                 JsonValue::Str("pure-rust-gemma4-moe-26b".to_string()),
             );
+            if engine.safetensors.q4_full {
+                obj.insert("dense_mode".into(), JsonValue::Str("q4-full".into()));
+            }
             if let Some(mode) = &engine.shortlist {
                 obj.insert(
                     "active_bytes_per_token".into(),
@@ -6036,7 +6550,7 @@ pub fn handle_http_request_with_lock(
                     engine,
                     tokenizer,
                     &parsed,
-                    infer_lock,
+                    client,
                     req_seq,
                 ) {
                     Ok(()) => (200, String::from_utf8_lossy(&sse_buf).into_owned()),
@@ -6044,97 +6558,11 @@ pub fn handle_http_request_with_lock(
                 };
             }
 
-            let (gen_ids, http_telemetry) = {
-                let _guard = infer_lock.map(|m| m.lock().unwrap());
-                match engine.generate_with_prefix_cache(
-                    &parsed.prompt_ids,
-                    parsed.max_tokens,
-                    parsed.temperature,
-                    parsed.top_p,
-                    parsed.seed,
-                ) {
-                    Ok(res) => res,
-                    Err(e) => {
-                        let (st, err_type) = if e.exit_code == 2 {
-                            (400, "invalid_request_error")
-                        } else {
-                            (500, "server_error")
-                        };
-                        return (st, http_err_json_with_type(err_type, e.code, &e.message));
-                    }
-                }
+            let _guard = match client.acquire(engine) {
+                Ok(g) => g,
+                Err(e) => return (500, http_err_json(e.code, &e.message)),
             };
-            let stop_ids = collect_stop_token_ids(engine, tokenizer);
-            let stop_pos = gen_ids.iter().position(|id| stop_ids.contains(id));
-            let decode_slice = match stop_pos {
-                Some(pos) => &gen_ids[..pos],
-                None => &gen_ids[..],
-            };
-            let decoded = tokenizer.decode_preserving_markers(decode_slice, CHAT_DECODE_MARKERS);
-            let (trimmed, hit_stop_str) = trim_stop_markers(&decoded);
-            let visible = strip_thought_channel_streaming(&trimmed);
-            let safe_end = trim_trailing_incomplete_marker(&visible);
-            let reply = visible[..safe_end].to_string();
-            let finish_reason =
-                if stop_pos.is_some() || hit_stop_str || gen_ids.len() < parsed.max_tokens {
-                    "stop"
-                } else {
-                    "length"
-                };
-
-            let req_id = req_seq.fetch_add(1, AtomicOrdering::Relaxed) + 1;
-
-            let mut msg_obj = BTreeMap::new();
-            msg_obj.insert("role".to_string(), JsonValue::Str("assistant".to_string()));
-            msg_obj.insert("content".to_string(), JsonValue::Str(reply));
-
-            let mut choice_obj = BTreeMap::new();
-            choice_obj.insert("index".to_string(), JsonValue::Int(0));
-            choice_obj.insert("message".to_string(), JsonValue::Obj(msg_obj));
-            choice_obj.insert(
-                "finish_reason".to_string(),
-                JsonValue::Str(finish_reason.to_string()),
-            );
-
-            let mut usage_obj = BTreeMap::new();
-            usage_obj.insert(
-                "prompt_tokens".to_string(),
-                JsonValue::Int(parsed.prompt_ids.len() as i64),
-            );
-            usage_obj.insert(
-                "completion_tokens".to_string(),
-                JsonValue::Int(gen_ids.len() as i64),
-            );
-            usage_obj.insert(
-                "total_tokens".to_string(),
-                JsonValue::Int((parsed.prompt_ids.len() + gen_ids.len()) as i64),
-            );
-            http_telemetry.emit_shortlist_stats(&mut usage_obj);
-            usage_obj.insert(
-                "prefix_cache_hits".to_string(),
-                JsonValue::Int(http_telemetry.prefix_cache_hits as i64),
-            );
-            usage_obj.insert(
-                "prefetch_hints_issued".to_string(),
-                JsonValue::Int(http_telemetry.prefetch_hints_issued as i64),
-            );
-
-            let mut root = BTreeMap::new();
-            root.insert("id".to_string(), JsonValue::Str(format!("augur-{req_id}")));
-            root.insert(
-                "object".to_string(),
-                JsonValue::Str("chat.completion".to_string()),
-            );
-            root.insert(
-                "model".to_string(),
-                JsonValue::Str("augur-gemma4-26b-a4b-pure-rust".to_string()),
-            );
-            root.insert(
-                "choices".to_string(),
-                JsonValue::Arr(vec![JsonValue::Obj(choice_obj)]),
-            );
-            root.insert("usage".to_string(), JsonValue::Obj(usage_obj));
-            (200, JsonValue::Obj(root).to_json_string())
+            json_chat(engine, tokenizer, &parsed, client, req_seq)
         }
         _ => (
             404,
@@ -6143,28 +6571,423 @@ pub fn handle_http_request_with_lock(
     }
 }
 
+fn json_chat(
+    engine: &Gemma4MoeEngine,
+    tokenizer: &crate::tokenizer::Tokenizer,
+    parsed: &ParsedHttpChatRequest,
+    client: &Client<'_>,
+    req_seq: &std::sync::atomic::AtomicU64,
+) -> (u16, String) {
+    let (gen_ids, http_telemetry, effective_prefill_tokens) = match engine.generate_request(
+        &parsed.prompt_ids, parsed.visual.as_ref(),
+        parsed.max_tokens,
+        parsed.temperature,
+        parsed.top_p,
+        parsed.seed,
+        client,
+        |_| Ok(true),
+    ) {
+        Ok(res) => res,
+        Err(e) => {
+            let (st, err_type) = if e.exit_code == 2 {
+                (400, "invalid_request_error")
+            } else {
+                (500, "server_error")
+            };
+            return (st, http_err_json_with_type(err_type, e.code, &e.message));
+        }
+    };
+    let stop_ids = collect_stop_token_ids(engine, tokenizer);
+    let stop_pos = gen_ids.iter().position(|id| stop_ids.contains(id));
+    let decode_slice = match stop_pos {
+        Some(pos) => &gen_ids[..pos],
+        None => &gen_ids[..],
+    };
+    let decoded = tokenizer.decode_preserving_markers(decode_slice, CHAT_DECODE_MARKERS);
+    let (reply, hit_stop_str) = finalize_chat_visible_text(&decoded);
+    let finish_reason =
+        if stop_pos.is_some() || hit_stop_str || gen_ids.len() < parsed.max_tokens {
+            "stop"
+        } else {
+            "length"
+        };
+
+    let req_id = req_seq.fetch_add(1, AtomicOrdering::Relaxed) + 1;
+
+    let mut msg_obj = BTreeMap::new();
+    msg_obj.insert("role".to_string(), JsonValue::Str("assistant".to_string()));
+    msg_obj.insert("content".to_string(), JsonValue::Str(reply));
+
+    let mut choice_obj = BTreeMap::new();
+    choice_obj.insert("index".to_string(), JsonValue::Int(0));
+    choice_obj.insert("message".to_string(), JsonValue::Obj(msg_obj));
+    choice_obj.insert(
+        "finish_reason".to_string(),
+        JsonValue::Str(finish_reason.to_string()),
+    );
+
+    let mut usage_obj = BTreeMap::new();
+    usage_obj.insert(
+        "prompt_tokens".to_string(),
+        JsonValue::Int(effective_prefill_tokens as i64),
+    );
+    usage_obj.insert(
+        "completion_tokens".to_string(),
+        JsonValue::Int(gen_ids.len() as i64),
+    );
+    usage_obj.insert(
+        "total_tokens".to_string(),
+        JsonValue::Int((effective_prefill_tokens + gen_ids.len()) as i64),
+    );
+    http_telemetry.emit_shortlist_stats(&mut usage_obj);
+    usage_obj.insert(
+        "prefix_cache_hits".to_string(),
+        JsonValue::Int(http_telemetry.prefix_cache_hits as i64),
+    );
+    usage_obj.insert(
+        "prefetch_hints_issued".to_string(),
+        JsonValue::Int(http_telemetry.prefetch_hints_issued as i64),
+    );
+
+    let mut root = BTreeMap::new();
+    root.insert("id".to_string(), JsonValue::Str(format!("augur-{req_id}")));
+    root.insert(
+        "object".to_string(),
+        JsonValue::Str("chat.completion".to_string()),
+    );
+    root.insert(
+        "model".to_string(),
+        JsonValue::Str("augur-gemma4-26b-a4b-pure-rust".to_string()),
+    );
+    root.insert(
+        "choices".to_string(),
+        JsonValue::Arr(vec![JsonValue::Obj(choice_obj)]),
+    );
+    if parsed.visual.is_some() {root.insert("image_processed".into(),JsonValue::Bool(true));}
+    root.insert("usage".to_string(), JsonValue::Obj(usage_obj));
+    (200, JsonValue::Obj(root).to_json_string())
+}
+
 fn is_http_tchar(b: u8) -> bool {
     b.is_ascii_alphanumeric()
         || matches!(
             b,
-            b'!' | b'#'
-                | b'$'
-                | b'%'
-                | b'&'
-                | b'\''
-                | b'*'
-                | b'+'
-                | b'-'
-                | b'.'
-                | b'^'
-                | b'_'
-                | b'`'
-                | b'|'
-                | b'~'
+            b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-'
+                | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
         )
 }
 
+pub const DEFAULT_PREFETCH_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Default, Clone, Copy)]
+struct PrefetchStats {
+    hints: u64,
+    spans: u64,
+    bytes: u64,
+    capped: u64,
+}
+
+impl PrefetchStats {
+    fn add(&mut self, turn: Self) {
+        self.hints = self.hints.saturating_add(turn.hints);
+        self.spans = self.spans.saturating_add(turn.spans);
+        self.bytes = self.bytes.saturating_add(turn.bytes);
+        self.capped = self.capped.saturating_add(turn.capped);
+    }
+
+    fn emit(self, obj: &mut BTreeMap<String, JsonValue>) {
+        for (name, count) in [
+            ("planner_prefetch_hints", self.hints),
+            ("planner_prefetch_spans_coalesced", self.spans),
+            ("planner_prefetch_bytes_advised", self.bytes),
+            ("planner_prefetch_budget_capped", self.capped),
+        ] {
+            obj.insert(
+                name.into(),
+                JsonValue::Int(count.min(i64::MAX as u64) as i64),
+            );
+        }
+    }
+}
+
+struct PrefetchTurn {
+    remaining: usize,
+    stats: PrefetchStats,
+}
+
+impl PrefetchTurn {
+    fn new(budget: usize) -> Self {
+        Self {
+            remaining: budget,
+            stats: PrefetchStats::default(),
+        }
+    }
+
+    // One budget for the entire turn, in first-hint file order. Reserve even
+    // unsuccessful calls so a failing shard cannot multiply the byte limit.
+    #[cfg(unix)]
+    fn advise_file(
+        &mut self,
+        spans: &[(usize, usize)],
+        page_size: usize,
+        len: usize,
+        mut advise: impl FnMut(usize, usize) -> bool,
+    ) {
+        let Ok(plan) =
+            augur_moe_mmap::coalesce_prefault_spans(spans, page_size, len, Some(0), self.remaining)
+        else {
+            return;
+        };
+        self.remaining -= plan.report.advised_bytes;
+        if plan.report.budget_capped {
+            self.stats.capped = 1;
+            // Do not skip past a page that did not fit to a lower priority file.
+            self.remaining = 0;
+        }
+        let mut issued = false;
+        for (start, size) in plan.spans {
+            if advise(start, size) {
+                issued = true;
+                self.stats.spans += 1;
+                self.stats.bytes += size as u64;
+            }
+        }
+        if issued {
+            // Every input in a canonical pack represents the same expert.
+            // Keep the legacy per-hint count, including repeated predictions.
+            self.stats.hints += spans.len() as u64;
+        }
+    }
+
+    #[cfg(unix)]
+    fn advise_mapping(
+        &mut self,
+        map: &augur_moe_mmap::posix_mmap::MmapRegion,
+        spans: &[(usize, usize)],
+    ) {
+        self.advise_file(spans, map.page_size(), map.len(), |start, size| {
+            map.advise_willneed(start, size).is_ok()
+        });
+    }
+
+    fn advise_pack(&mut self, path: &Path, repeats: usize) {
+        #[cfg(unix)]
+        {
+            use augur_moe_mmap::posix_mmap::MmapRegion;
+            let Ok(map) = MmapRegion::open_readonly(path) else {
+                return;
+            };
+            if map.len() > crate::liquid::MAX_EXPERT_PACK_BYTES {
+                return;
+            }
+            // One file per (layer, expert) in this bundle version. Only ranges
+            // in the same mapping may be merged, never neighbouring file IDs.
+            let spans = vec![(0, map.len()); repeats];
+            self.advise_mapping(&map, &spans);
+        }
+        #[cfg(not(unix))]
+        {
+            // The portable backend can only advise the complete mapping.
+            let Ok(map) = crate::mmap::MmapFile::open_readonly(path) else {
+                return;
+            };
+            if map.len() > crate::liquid::MAX_EXPERT_PACK_BYTES {
+                return;
+            }
+            if map.len() > self.remaining {
+                self.remaining = 0;
+                self.stats.capped = 1;
+                return;
+            }
+            self.remaining -= map.len();
+            if map.advise_willneed() {
+                self.stats.hints += repeats as u64;
+                self.stats.spans += 1;
+                self.stats.bytes += map.len() as u64;
+            }
+        }
+    }
+}
+
+impl Gemma4MoeEngine {
+    /// Affects only explicit HTTP planner hints, never the inference LRU.
+    pub fn set_prefetch_budget_bytes(&mut self, bytes: usize) {
+        self.prefetch_budget_bytes = bytes;
+    }
+
+    fn prefetch_planned_experts(
+        &self,
+        client: &Client<'_>,
+        hints: &PlannerHints,
+        telemetry: &mut MoeRunTelemetry,
+    ) -> Result<()> {
+        if hints.pairs.is_empty() {
+            return Ok(());
+        }
+        // Each in-range pair has a unique canonical filename checked by MoeBundle.
+        // Preserve priority across repeated headers, without opening files twice.
+        let mut packs: Vec<((usize, usize), usize)> = Vec::new();
+        for &(layer, expert) in &hints.pairs {
+            if layer >= self.moe.num_hidden_layers || expert >= self.moe.num_experts {
+                continue;
+            }
+            let key = (layer, expert);
+            if let Some((_, count)) = packs.iter_mut().find(|(pair, _)| *pair == key) {
+                *count += 1;
+            } else {
+                packs.push((key, 1));
+            }
+        }
+        let mut turn = PrefetchTurn::new(self.prefetch_budget_bytes);
+        let result = (|| {
+            for ((layer, expert), repeats) in packs {
+                client.check(self)?;
+                if turn.remaining == 0 {
+                    turn.stats.capped = 1;
+                    break;
+                }
+                let rel = format!("experts/L{layer:04}_E{expert:04}.moe.bin");
+                turn.advise_pack(&self.moe.dir.join(rel), repeats);
+            }
+            Ok(())
+        })();
+        // One publication even on disconnect. Never hold the health lock over I/O.
+        telemetry.prefetch_hints_issued += turn.stats.hints as usize;
+        self.planner_prefetch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .add(turn.stats);
+        result
+    }
+}
+
+#[cfg(all(test, unix))]
+mod prefault_tests {
+    use super::{PrefetchTurn, DEFAULT_PREFETCH_BUDGET_BYTES};
+
+    #[test]
+    fn prefault_real_mappings_count_syscalls_and_share_the_cap() {
+        use augur_moe_mmap::posix_mmap::{system_page_size, MmapRegion};
+        use std::{env, fs, process};
+        let p = system_page_size();
+        let file = |len: usize| {
+            let path = env::temp_dir().join(format!("prefault-{}-{len}", process::id()));
+            let fd = fs::File::create_new(&path).unwrap();
+            fd.set_len(len as u64).unwrap();
+            drop(fd);
+            let map = MmapRegion::open_readonly(&path);
+            fs::remove_file(path).unwrap();
+            map.unwrap()
+        };
+        let first = file(2 * p + 13);
+        let second = file(5 * p);
+        let mut turn = PrefetchTurn::new(3 * p + 15);
+        turn.advise_mapping(&first, &[(p, p + 13), (0, p), (0, p)]);
+        turn.advise_mapping(&second, &[(0, second.len())]);
+        turn.advise_mapping(&first, &[(0, 1)]);
+        assert_eq!(first.telemetry().willneed_calls, 1);
+        assert_eq!(first.telemetry().willneed_bytes, first.len() as u64);
+        assert_eq!(second.telemetry().willneed_calls, 1);
+        assert_eq!(second.telemetry().willneed_bytes, p as u64);
+        assert_eq!(turn.stats.spans, 2);
+        assert_eq!(turn.stats.bytes, (3 * p + 13) as u64);
+        assert_eq!(turn.stats.capped, 1);
+    }
+
+    #[test]
+    fn prefault_coalesces_adjacent_expert_ranges_without_bridging_holes() {
+        let p = 4096;
+        let mut turn = PrefetchTurn::new(DEFAULT_PREFETCH_BUDGET_BYTES);
+        let mut calls = Vec::new();
+        // One mapping, reverse order, adjacent pages, duplicates and a partial last page.
+        turn.advise_file(
+            &[(3 * p + 1, 2), (p, 14), (3, p - 3), (2, 1)],
+            p,
+            3 * p + 13,
+            |off, size| {
+                calls.push((off, size));
+                true
+            },
+        );
+        assert_eq!(calls, [(0, 2 * p), (3 * p, 13)]);
+        assert_eq!(turn.stats.spans, 2);
+        assert_eq!(turn.stats.bytes, (2 * p + 13) as u64);
+        assert_eq!(turn.stats.capped, 0);
+        assert_eq!(turn.remaining, 64 * 1024 * 1024 - (2 * p + 13));
+    }
+
+    #[test]
+    fn prefault_shards_share_one_budget_and_truncate_at_a_page() {
+        for p in [4096, 16384, 65536] {
+            let mut turn = PrefetchTurn::new(3 * p + 100);
+            let mut calls = Vec::new();
+            for (file, len) in [p + 13, 5 * p, 32].into_iter().enumerate() {
+                turn.advise_file(&[(0, len)], p, len, |off, size| {
+                    calls.push((file, off, size));
+                    true
+                });
+            }
+            assert_eq!(calls, [(0, 0, p + 13), (1, 0, 2 * p)]);
+            assert_eq!(turn.stats.bytes, (3 * p + 13) as u64);
+            assert_eq!(turn.stats.capped, 1);
+            assert_eq!(turn.remaining, 0);
+        }
+    }
+
+    #[test]
+    fn prefault_zero_invalid_ranges_and_failed_calls() {
+        let p = 4096;
+        let mut disabled = PrefetchTurn::new(0);
+        disabled.advise_file(&[(0, p)], p, p, |_, _| panic!("zero budget"));
+        assert_eq!(disabled.stats.bytes, 0);
+        assert_eq!(disabled.stats.capped, 1);
+        let mut turn = PrefetchTurn::new(p);
+        for bad in [(0, 0), (p, 1), (usize::MAX, 2), (1, usize::MAX)] {
+            turn.advise_file(&[(0, 1), bad], p, p, |_, _| panic!("invalid batch"));
+        }
+        assert_eq!(turn.remaining, p);
+        turn.advise_file(&[(0, 1)], p, p, |_, _| false);
+        assert_eq!(turn.remaining, 0);
+        assert_eq!(turn.stats.bytes, 0);
+        assert_eq!(turn.stats.spans, 0);
+        assert_eq!(turn.stats.hints, 0);
+        turn.advise_file(&[(0, 1)], p, p, |_, _| panic!("budget reused"));
+    }
+}
+
+#[derive(Default)]
+struct PlannerHints {
+    force_full: bool,
+    inspected: usize,
+    pairs: Vec<(usize, usize)>,
+}
+
+impl PlannerHints {
+    fn extend(&mut self, value: &str, moe: &MoeBundle) {
+        fn index(s: &str) -> Option<usize> {
+            if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            s.parse().ok()
+        }
+        // One budget across repeated headers, including rejected entries.
+        for item in value.split(',').take(64 - self.inspected) {
+            self.inspected += 1;
+            let Some((l, e)) = item.trim_matches([' ', '\t']).split_once(':') else {
+                continue;
+            };
+            if let (Some(l), Some(e)) = (index(l), index(e)) {
+                if l < moe.num_hidden_layers && e < moe.num_experts {
+                    self.pairs.push((l, e));
+                }
+            }
+        }
+    }
+}
+
 fn read_bounded_http_request(
+    moe: &MoeBundle,
+    hints: &mut PlannerHints,
     stream: &mut std::net::TcpStream,
     shutdown: &std::sync::atomic::AtomicBool,
 ) -> std::result::Result<(String, String, Vec<u8>), (u16, String)> {
@@ -6176,18 +6999,14 @@ fn read_bounded_http_request(
     let mut buf: Vec<u8> = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
 
+    let mut scan = 0;
     let hdr_end = loop {
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos;
+        if let Some(pos) = buf[scan..].windows(4).position(|w| w == b"\r\n\r\n") {
+            break scan + pos;
         }
-        if buf.len() > MAX_HTTP_REQUEST_BYTES {
-            return Err((
-                413,
-                http_err_json("payload_too_large", "HTTP headers exceed 1 MiB limit"),
-            ));
-        }
-        if shutdown.load(AtomicOrdering::Acquire)
-            || DAEMON_SIGNAL_STOP.load(AtomicOrdering::Acquire)
+        // Only a three-byte suffix can straddle the next read.
+        scan = buf.len().saturating_sub(3);
+        if shutdown.load(AtomicOrdering::Acquire) || DAEMON_SIGNAL_STOP.load(AtomicOrdering::Acquire)
         {
             return Err((
                 503,
@@ -6218,28 +7037,24 @@ fn read_bounded_http_request(
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
             Err(e) => {
-                return Err((
-                    400,
-                    http_err_json("read_error", &format!("read error: {e}")),
-                ));
+                return Err((400, http_err_json("read_error", &format!("read error: {e}"))));
             }
         }
     };
 
     let hdr_total = hdr_end + 4;
-    let hdr_str = std::str::from_utf8(&buf[..hdr_end]).map_err(|_| {
-        (
-            400,
-            http_err_json("invalid_utf8", "HTTP headers must be UTF-8"),
-        )
-    })?;
-    let mut lines = hdr_str.split("\r\n");
-    let req_line = lines.next().ok_or_else(|| {
-        (
-            400,
-            http_err_json("malformed_http", "missing HTTP request line"),
-        )
-    })?;
+    // Keep framing and other headers strict. In the optional hint value
+    // invalid octets spoil only their own comma-separated entry.
+    let mut lines = buf[..hdr_end + 2].split_inclusive(|&byte| byte == b'\n');
+    fn strip_crlf(line: &[u8]) -> std::result::Result<&[u8], (u16, String)> {
+        line.strip_suffix(b"\r\n")
+            .ok_or_else(|| (400, http_err_json("malformed_http", "missing CRLF")))
+    }
+    let utf8_error = || (400, http_err_json("invalid_utf8", "HTTP headers must be UTF-8"));
+    let req_line = lines
+        .next()
+        .ok_or_else(|| (400, http_err_json("malformed_http", "missing HTTP request line")))?;
+    let req_line = std::str::from_utf8(strip_crlf(req_line)?).map_err(|_| utf8_error())?;
     if req_line.contains('\r') || req_line.contains('\n') {
         return Err((
             400,
@@ -6255,10 +7070,7 @@ fn read_bounded_http_request(
             http_err_json("malformed_http", "invalid HTTP request line"),
         ));
     };
-    if method.is_empty()
-        || !matches!(version, "HTTP/1.1" | "HTTP/1.0")
-        || !raw_target.starts_with('/')
-    {
+    if method.is_empty() || !matches!(version, "HTTP/1.1" | "HTTP/1.0") || !raw_target.starts_with('/') {
         return Err((
             400,
             http_err_json("malformed_http", "unsupported HTTP version or target"),
@@ -6273,9 +7085,19 @@ fn read_bounded_http_request(
 
     let mut content_len: Option<usize> = None;
     let mut hdr_count = 0usize;
-    for line in lines {
+    for raw in lines {
+        let raw = strip_crlf(raw)?;
+        const HINT: &[u8] = b"x-augur-prefetch-experts:";
+        let line = if raw.get(..HINT.len()).is_some_and(|k| k.eq_ignore_ascii_case(HINT)) {
+            String::from_utf8_lossy(raw)
+        } else {
+            std::borrow::Cow::Borrowed(std::str::from_utf8(raw).map_err(|_| utf8_error())?)
+        };
         if line.contains('\r') || line.contains('\n') {
-            return Err((400, http_err_json("malformed_http", "bare CR/LF in header")));
+            return Err((
+                400,
+                http_err_json("malformed_http", "bare CR/LF in header"),
+            ));
         }
         hdr_count += 1;
         if hdr_count > MAX_HTTP_HEADERS {
@@ -6304,6 +7126,12 @@ fn read_bounded_http_request(
                 ),
             ));
         }
+        if key.eq_ignore_ascii_case("x-augur-early-exit-policy") && val.eq_ignore_ascii_case("off") {
+            hints.force_full = true;
+        }
+        if key.eq_ignore_ascii_case("x-augur-prefetch-experts") {
+            hints.extend(val, moe);
+        }
         if key.eq_ignore_ascii_case("content-length") {
             if val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit()) {
                 return Err((
@@ -6320,10 +7148,7 @@ fn read_bounded_http_request(
             if content_len.replace(parsed).is_some() {
                 return Err((
                     400,
-                    http_err_json(
-                        "duplicate_content_length",
-                        "duplicate Content-Length header",
-                    ),
+                    http_err_json("duplicate_content_length", "duplicate Content-Length header"),
                 ));
             }
         }
@@ -6335,17 +7160,13 @@ fn read_bounded_http_request(
         _ => {
             return Err((
                 413,
-                http_err_json(
-                    "payload_too_large",
-                    "HTTP header + body exceeds 1 MiB limit",
-                ),
+                http_err_json("payload_too_large", "HTTP header + body exceeds 1 MiB limit"),
             ));
         }
     };
 
     while buf.len() < total_len {
-        if shutdown.load(AtomicOrdering::Acquire)
-            || DAEMON_SIGNAL_STOP.load(AtomicOrdering::Acquire)
+        if shutdown.load(AtomicOrdering::Acquire) || DAEMON_SIGNAL_STOP.load(AtomicOrdering::Acquire)
         {
             return Err((
                 503,
@@ -6371,10 +7192,7 @@ fn read_bounded_http_request(
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
             Err(e) => {
-                return Err((
-                    400,
-                    http_err_json("read_error", &format!("read error: {e}")),
-                ));
+                return Err((400, http_err_json("read_error", &format!("read error: {e}"))));
             }
         }
     }
@@ -6410,8 +7228,7 @@ fn run_unix_client(
     let mut reader = BufReader::new(cloned);
     let mut writer = stream;
     let mut pending = Vec::new();
-    while !shutdown.load(AtomicOrdering::Acquire)
-        && !DAEMON_SIGNAL_STOP.load(AtomicOrdering::Acquire)
+    while !shutdown.load(AtomicOrdering::Acquire) && !DAEMON_SIGNAL_STOP.load(AtomicOrdering::Acquire)
     {
         match read_bounded_line_buf(&mut reader, &mut pending, MAX_DAEMON_LINE_BYTES) {
             Ok(None) => break,
@@ -6419,8 +7236,12 @@ fn run_unix_client(
                 if line.trim().is_empty() {
                     continue;
                 }
-                let (resp, stop) =
-                    handle_daemon_line_with_lock(engine, tokenizer, &line, Some(infer_lock));
+                let probe = || peer_gone(reader.get_ref());
+                let client = Client::remote(infer_lock, &probe);
+                let (resp, stop) = handle_daemon_line_for_client(engine, tokenizer, &line, &client);
+                if client.aborted.get() {
+                    break;
+                }
                 if writeln!(writer, "{resp}").is_err() || writer.flush().is_err() {
                     break;
                 }
@@ -6468,40 +7289,84 @@ fn run_http_client(
     let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(HTTP_CLIENT_TIMEOUT_SECS)));
 
-    match read_bounded_http_request(&mut stream, shutdown) {
+    let mut hints = PlannerHints::default();
+    match read_bounded_http_request(&engine.moe, &mut hints, &mut stream, shutdown) {
         Ok((method, path, req_body)) => {
+            // Only probe after the complete body. Connection: close is harmless.
+            // A peer write-half-close is indistinguishable from a clean FIN.
+            let probe = || peer_gone(&stream);
+            let mut client = Client::remote(infer_lock, &probe);
+            client.http = Some(&hints);
             if method == "POST" && path == "/v1/chat/completions" {
                 match parse_http_chat_request(tokenizer, &req_body) {
                     Ok(parsed) if parsed.stream => {
                         if let Err((st, err_body)) = stream_http_chat_sse(
-                            &mut stream,
+                            &mut &stream,
                             true,
                             engine,
                             tokenizer,
                             &parsed,
-                            Some(infer_lock),
+                            &client,
                             req_seq,
                         ) {
                             let _ = write_http_json_response(&mut stream, st, &err_body);
                         }
                         return;
                     }
-                    Ok(_) | Err(_) => {}
+                    Ok(parsed) => {
+                        let _guard = match client.acquire(engine) {
+                            Ok(g) => g,
+                            Err(_) if client.aborted.get() => return,
+                            Err(e) => {
+                                let _ = write_http_json_response(&mut &stream, 500, &http_err_json(e.code, &e.message));
+                                return;
+                            }
+                        };
+                        let (status, body) = json_chat(engine, tokenizer, &parsed, &client, req_seq);
+                        if !client.aborted.get() && client.check(engine).is_ok() {
+                            if write_http_json_response(&mut &stream, status, &body).is_err() {
+                                client.abort(engine);
+                            } else if status == 200 {
+                                client.delivered(engine);
+                            }
+                        }
+                        return;
+                    }
+                    Err((status, body)) => {
+                        let _ = write_http_json_response(&mut stream, status, &body);
+                        return;
+                    }
                 }
             }
-            let (status, body) = handle_http_request_with_lock(
+            let (status, body) = handle_http_request_for_client(
                 engine,
                 tokenizer,
                 &method,
                 &path,
                 &req_body,
-                Some(infer_lock),
+                &client,
                 req_seq,
             );
-            let _ = write_http_json_response(&mut stream, status, &body);
+            if !client.aborted.get() {
+                let _ = write_http_json_response(&mut stream, status, &body);
+            }
         }
         Err((st, err_body)) => {
             let _ = write_http_json_response(&mut stream, st, &err_body);
+            // An early 413 may leave part of the header queued. Finish the
+            // response first, then discard a bounded amount without waiting
+            // for a body. Closing with queued input can otherwise send RST.
+            if st == 413 {
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                if stream.set_nonblocking(true).is_ok() {
+                    let mut discard = [0u8; 4096];
+                    for _ in 0..16 {
+                        if !matches!(stream.read(&mut discard), Ok(1..)) {
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -6605,11 +7470,8 @@ pub fn serve_daemon_until(
                         if prev >= MAX_CONCURRENT_CLIENTS {
                             active_clients.fetch_sub(1, AtomicOrdering::AcqRel);
                             let mut w = stream;
-                            let resp = daemon_err_json(
-                                None,
-                                "server_busy",
-                                "max concurrent clients reached",
-                            );
+                            let resp =
+                                daemon_err_json(None, "server_busy", "max concurrent clients reached");
                             let _ = writeln!(w, "{resp}");
                             let _ = w.flush();
                         } else {
@@ -6722,11 +7584,7 @@ mod tests {
     fn unit_cross_platform_serve_endpoint_and_socket_limit() {
         let err_none = validate_serve_endpoints(None, None).unwrap_err();
         assert_eq!(err_none.exit_code, 2);
-        assert!(validate_serve_endpoints(
-            None,
-            Some(&format!("{}:0", std::net::Ipv4Addr::from([127, 0, 0, 1])))
-        )
-        .is_ok());
+        assert!(validate_serve_endpoints(None, Some("127.0.0.1:0")).is_ok());
         #[cfg(unix)]
         assert!(validate_serve_endpoints(Some(Path::new("x.sock")), None).is_ok());
         #[cfg(not(unix))]
@@ -6776,6 +7634,9 @@ mod prefix_disk {
         /// Opt in before serving. Only a successful generation may publish a new file.
         /// Existing snapshots are immutable and always verified, even in read-only mode.
         pub fn enable_prefix_snapshot(&mut self, path: &Path) -> Result<()> {
+            if self.neurons.is_some() {
+                return Err(InferError::usage("snapshot_binding", "neuron mode requires private KV"));
+            }
             if self.shortlist_sources_detached() {
                 return Err(InferError::policy(
                     "snapshot_binding",
@@ -6792,14 +7653,17 @@ mod prefix_disk {
             let mut hash = Sha256::new();
             hash.update(MAGIC);
             hash.update(b"dense-int4-v1");
+            if self.safetensors.q4_full {
+                hash.update(b"q4-full-v1");
+            }
             if let Some(mode) = &self.shortlist {
                 hash.update(b"shortlist-v1");
                 hash.update(&[u8::from(mode.exact_head)]);
             }
             hash.update(crate::safetensors::active_simd_dot_backend().as_bytes());
             for p in [
-                self.model_root.join("config.json"),
-                self.model_root.join("tokenizer.json"),
+                self.hf_root.join("config.json"),
+                self.hf_root.join("tokenizer.json"),
                 self.moe.dir.join("SHA256SUMS"),
             ] {
                 hash.update(sha256_file(&p)?.as_bytes());
@@ -7028,3 +7892,84 @@ mod prefix_disk {
     }
 }
 use prefix_disk::Snapshot;
+
+#[cfg(unix)]
+use augur_moe_mmap::mesh;
+
+#[cfg(unix)]
+fn kind(c: &Gemma4MoeConfig) -> &'static str {
+    match c.hidden_activation {
+        crate::liquid::HiddenActivation::GeluTanh => "GEMMA_GELU",
+        crate::liquid::HiddenActivation::Silu => "GEMMA_SILU",
+    }
+}
+
+#[cfg(unix)]
+pub fn serve_peer() -> std::io::Result<()> {
+    let (addr, dir, limit) = mesh::peer_options()?;
+    let hf = std::env::var_os("AUGUR_GEMMA_CONFIG_DIR").ok_or_else(|| std::io::Error::other("missing config dir"))?;
+    let c = Gemma4MoeConfig::from_hf_dir(Path::new(&hf)).map_err(|e| std::io::Error::other(e.code))?;
+    let moe = MoeBundle::open_verified(&dir, c.num_hidden_layers, c.num_experts, c.hidden_size, c.moe_intermediate_size)
+        .map_err(|e| std::io::Error::other(e.code))?;
+    mesh::admit(limit, moe.largest_pack())?;
+    let server = mesh::Server::bind(addr, mesh::bank(kind(&c), &moe.sums), c.hidden_size, c.num_hidden_layers, c.num_experts)?;
+    println!("peer ready {}", server.address()?);
+    server.serve(|l, id, x| moe.compute_expert_mlp(l, id, x, c.hidden_activation, 1, &mut Default::default())
+        .map_err(|e| std::io::Error::other(e.code)))
+}
+
+/// Aggregate only actual router selections. No prompt text, weights or cache replay.
+#[derive(Default)]
+pub struct RoutingCounts(BTreeMap<(usize, usize), u64>);
+
+impl RoutingCounts {
+    pub fn observe(&mut self, run: &MoeRunTelemetry) {
+        for &(layer, expert, _) in &run.selected_experts {
+            let count = self.0.entry((layer, expert)).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+
+    pub fn ranked(&self) -> Vec<(usize, usize)> {
+        let mut entries: Vec<_> = self.0.iter().collect();
+        entries.sort_unstable_by_key(|&(&pair, &count)| (std::cmp::Reverse(count), pair));
+        entries
+            .into_iter()
+            .take(256)
+            .map(|(&pair, _)| pair)
+            .collect()
+    }
+}
+
+impl Gemma4MoeEngine {
+    pub fn enable_daemon_trace(&mut self) {
+        self.daemon_trace = Some(Mutex::default());
+    }
+
+    fn observe_daemon_run(&self, run: &MoeRunTelemetry) {
+        if let Some(trace) = &self.daemon_trace {
+            trace.lock().expect("routing counts").observe(run);
+        }
+    }
+
+    pub fn daemon_routes(&self) -> Vec<(usize, usize)> {
+        self.daemon_trace
+            .as_ref()
+            .map(|t| t.lock().expect("routing counts").ranked())
+            .unwrap_or_default()
+    }
+}
+
+#[test]
+fn routing_counts_rank_real_selections_and_bound_ties() {
+    let mut run = MoeRunTelemetry::default();
+    run.selected_experts
+        .extend((0..300).rev().map(|i| (i / 10, i % 10, 0.1)));
+    run.selected_experts.push((29, 9, 0.01));
+    let mut counts = RoutingCounts::default();
+    counts.observe(&run);
+    let ranked = counts.ranked();
+    assert_eq!(ranked.len(), 256);
+    assert_eq!(&ranked[..3], &[(29, 9), (0, 0), (0, 1)]);
+    assert_eq!(ranked[255], (25, 4));
+}

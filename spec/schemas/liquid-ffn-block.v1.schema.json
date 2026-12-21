@@ -1,0 +1,288 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://augmentationai.com/schemas/augur/liquid-ffn-block.v1.schema.json",
+  "title": "AugurLiquidFFNBlock",
+  "description": "Factorized transformer FFN/expert block stored as an augmem-indexable liquid record (ADR 0002): Track A low-rank quantized micro-LoRA residual, Track B Product-Key / semantic routing centroid, and Track C 1.58-bit ternary T-MAC LUT weight pack with per-row absmean scales, SHA-256 content pins, Ed25519 signature, and additive supersession chain.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "block_id",
+    "layer_index",
+    "cluster_id",
+    "domain",
+    "status",
+    "block_sha256",
+    "payload_sha256",
+    "parent_block_sha256",
+    "supersedes_block_id",
+    "dims",
+    "track_a_lora",
+    "track_b_routing",
+    "track_c_tmac",
+    "provenance",
+    "ed25519_sig_hex"
+  ],
+  "properties": {
+    "schema_version": { "const": "augur.liquid-ffn-block/1" },
+    "block_id": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "layer_index": { "type": "integer", "minimum": 0 },
+    "cluster_id": { "type": "integer", "minimum": 0 },
+    "domain": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "status": {
+      "type": "string",
+      "enum": ["active", "superseded", "rolled_back", "quarantined"]
+    },
+    "block_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "payload_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "parent_block_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "supersedes_block_id": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "dims": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "d_model",
+        "d_ff_cluster",
+        "d_ff_total",
+        "rank",
+        "pack_offset",
+        "pack_bytes"
+      ],
+      "properties": {
+        "d_model": { "type": "integer", "minimum": 4, "multipleOf": 4 },
+        "d_ff_cluster": { "type": "integer", "minimum": 4, "multipleOf": 4 },
+        "d_ff_total": { "type": "integer", "minimum": 4, "multipleOf": 4 },
+        "rank": { "type": "integer", "enum": [4, 8, 16, 32] },
+        "pack_offset": { "type": "integer", "minimum": 0 },
+        "pack_bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "track_a_lora": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rank", "alpha", "quantization", "matrices"],
+      "properties": {
+        "rank": { "type": "integer", "enum": [4, 8, 16, 32] },
+        "alpha": { "type": "number", "exclusiveMinimum": 0.0 },
+        "quantization": { "type": "string", "enum": ["int8", "fp16"] },
+        "matrices": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gate", "up", "down"],
+          "properties": {
+            "gate": { "$ref": "#/$defs/lora_factor_spec" },
+            "up": { "$ref": "#/$defs/lora_factor_spec" },
+            "down": { "$ref": "#/$defs/lora_factor_spec" }
+          }
+        }
+      }
+    },
+    "track_b_routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "centroid_key",
+        "pkm_subkey_hi",
+        "pkm_subkey_lo",
+        "neuron_indices",
+        "recall_k"
+      ],
+      "properties": {
+        "centroid_key": {
+          "type": "array",
+          "minItems": 4,
+          "items": { "type": "number" }
+        },
+        "pkm_subkey_hi": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "type": "number" }
+        },
+        "pkm_subkey_lo": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "type": "number" }
+        },
+        "neuron_indices": {
+          "type": "array",
+          "minItems": 4,
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        "recall_k": { "const": 50 }
+      }
+    },
+    "track_c_tmac": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bit_width", "packing", "matrices"],
+      "properties": {
+        "bit_width": { "const": "ternary_1_58" },
+        "packing": { "const": "4_trits_per_byte_nibble_lut" },
+        "matrices": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gate", "up", "down"],
+          "properties": {
+            "gate": { "$ref": "#/$defs/tmac_pack_spec" },
+            "up": { "$ref": "#/$defs/tmac_pack_spec" },
+            "down": { "$ref": "#/$defs/tmac_pack_spec" }
+          }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "teacher_model",
+        "trust_tier",
+        "origin_kind",
+        "source_ref",
+        "quarantined",
+        "verified_by",
+        "created_utc"
+      ],
+      "properties": {
+        "teacher_model": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "trust_tier": {
+          "type": "string",
+          "enum": [
+            "tier_0_owner",
+            "tier_0_verifier",
+            "tier_1_teacher",
+            "tier_2_sandbox_web"
+          ]
+        },
+        "origin_kind": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "source_ref": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "quarantined": { "type": "boolean" },
+        "verified_by": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "created_utc": { "type": "string", "minLength": 10, "maxLength": 40 }
+      }
+    },
+    "ed25519_sig_hex": { "type": "string", "pattern": "^[0-9a-f]{128}$" }
+  },
+  "$defs": {
+    "lora_factor_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "a_shape",
+        "b_shape",
+        "a_scale",
+        "b_scale",
+        "a_offset",
+        "a_bytes",
+        "b_offset",
+        "b_bytes",
+        "factors_sha256"
+      ],
+      "properties": {
+        "a_shape": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "integer", "enum": [4, 8, 16, 32] }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "b_shape": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "integer", "enum": [4, 8, 16, 32] },
+            { "type": "integer", "minimum": 1 }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "a_scale": { "type": "number", "minimum": 0.0 },
+        "b_scale": { "type": "number", "minimum": 0.0 },
+        "a_offset": { "type": "integer", "minimum": 0 },
+        "a_bytes": { "type": "integer", "minimum": 1 },
+        "b_offset": { "type": "integer", "minimum": 0 },
+        "b_bytes": { "type": "integer", "minimum": 1 },
+        "factors_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "tmac_pack_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "cols",
+        "row_scales",
+        "global_scale",
+        "pack_offset",
+        "pack_bytes",
+        "packed_sha256"
+      ],
+      "properties": {
+        "rows": { "type": "integer", "minimum": 4 },
+        "cols": { "type": "integer", "minimum": 4, "multipleOf": 4 },
+        "row_scales": {
+          "type": "array",
+          "minItems": 4,
+          "items": { "type": "number", "minimum": 0.0 }
+        },
+        "global_scale": { "type": "number", "minimum": 0.0 },
+        "pack_offset": { "type": "integer", "minimum": 0 },
+        "pack_bytes": { "type": "integer", "minimum": 1 },
+        "packed_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "provenance": {
+            "type": "object",
+            "properties": { "quarantined": { "const": true } }
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "status": { "const": "quarantined" }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "status": { "const": "active" },
+          "provenance": {
+            "type": "object",
+            "properties": { "trust_tier": { "const": "tier_2_sandbox_web" } }
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "provenance": {
+            "type": "object",
+            "properties": {
+              "quarantined": { "const": false },
+              "verified_by": { "type": "array", "minItems": 1 }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

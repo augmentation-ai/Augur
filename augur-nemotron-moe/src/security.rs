@@ -1,7 +1,7 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
-//! Fail-closed security: O_NOFOLLOW, nlink==1, AUGUR_READ_ONLY, isolated store guard,
+
+//! Fail-closed security: O_NOFOLLOW, nlink==1, AUG_READONLY_GATE, isolated store guard,
 //! origin_policy NVIDIA Nemotron-3 provenance, and SHA256SUMS verification.
 
 use std::fmt;
@@ -25,6 +25,7 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 extern "C" {
     fn flock(fd: i32, operation: i32) -> i32;
+    fn geteuid() -> u32;
 }
 
 pub const ALLOWED_NEMOTRON_ORIGINS: &[&str] = &[
@@ -94,10 +95,10 @@ impl std::error::Error for InferError {}
 pub type Result<T> = std::result::Result<T, InferError>;
 
 pub fn enforce_readonly_gate() -> Result<()> {
-    if let Some(raw) = std::env::var_os("AUGUR_READ_ONLY") {
+    if let Some(raw) = std::env::var_os("AUG_READONLY_GATE") {
         if !raw.is_empty() && raw != "0" {
             return Err(InferError::readonly(format!(
-                "write/serve refused: AUGUR_READ_ONLY={raw:?}"
+                "write/serve refused: AUG_READONLY_GATE={raw:?}"
             )));
         }
     }
@@ -133,8 +134,7 @@ fn check_protected_components(path: &Path) -> Result<()> {
         })
         .collect();
     for (i, comp) in comps.iter().enumerate() {
-        if comp.ends_with("-board")
-            || matches_protected_comp(comp, PROTECTED_PRIMARY)
+        if matches_protected_comp(comp, PROTECTED_PRIMARY)
             || matches_protected_comp(comp, PROTECTED_LEDGER)
         {
             return Err(InferError::policy(
@@ -179,7 +179,8 @@ pub fn resolve_abs_path(path: &Path) -> Result<PathBuf> {
     if path.is_absolute() {
         return Ok(path.to_path_buf());
     }
-    let cwd = std::env::current_dir().map_err(|e| InferError::io("cwd_failed", e.to_string()))?;
+    let cwd = std::env::current_dir()
+        .map_err(|e| InferError::io("cwd_failed", e.to_string()))?;
     if let Some(pwd_os) = std::env::var_os("PWD") {
         let pwd = PathBuf::from(pwd_os);
         if pwd.is_absolute() {
@@ -404,10 +405,12 @@ pub fn acquire_flock_nonblocking_preserve(lock_path: &Path) -> Result<FlockGuard
     let meta = file
         .metadata()
         .map_err(|e| InferError::io("lock_stat_failed", e.to_string()))?;
-    if !meta.is_file() || meta.nlink() != 1 {
+    // SAFETY: geteuid has no arguments or preconditions.
+    let uid = unsafe { geteuid() };
+    if !meta.is_file() || meta.nlink() != 1 || meta.uid() != uid || meta.mode() & 0o7777 != 0o600 {
         return Err(InferError::policy(
             "invalid_lock_file",
-            format!("lock file must be regular with nlink==1: {}", abs.display()),
+            format!("expected owned single-link regular 0600 lock: {}", abs.display()),
         ));
     }
     const LOCK_NB_FLAG: i32 = 4;
@@ -418,6 +421,11 @@ pub fn acquire_flock_nonblocking_preserve(lock_path: &Path) -> Result<FlockGuard
             "lock_held",
             format!("socket lock held at {}", abs.display()),
         ));
+    }
+    let actual = fs::symlink_metadata(&abs)
+        .map_err(|e| InferError::io("lock_stat_failed", e.to_string()))?;
+    if (actual.dev(), actual.ino()) != (meta.dev(), meta.ino()) || actual.nlink() != 1 {
+        return Err(InferError::policy("invalid_lock_file", "lock changed during acquisition"));
     }
     Ok(FlockGuard { file })
 }

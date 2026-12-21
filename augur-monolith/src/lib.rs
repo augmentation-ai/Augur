@@ -1,6 +1,5 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! Zero-dependency native Rust monolith runtime (`augur`) consolidating inference,
 //! read-only bus tap & workspace bridge, resident daemon, worker JSON-RPC 2.0,
@@ -11,12 +10,16 @@ pub mod bus_tap;
 pub mod daemon;
 pub mod head;
 pub mod infer;
+pub mod liquid_reflex;
 pub mod live_spine;
 pub mod memory_cascade;
 pub mod mesh;
+pub mod neuron_refresh;
 pub mod outreach;
 pub mod sandbox;
 pub mod security;
+pub mod seeking_loop;
+pub mod team_bus;
 pub mod trainer;
 pub mod worker;
 
@@ -41,13 +44,13 @@ pub const STATIC_KV_SYSTEM_PREFIX: &str = concat!(
     "5. Strictly separate your Two Memory Planes:\n",
     "   - [AUGUR SELF MEMORY]: your own personality traits, internal thoughts, affective drives, ",
     "episodes, and liquid-matrix state stored exclusively in your own sovereign store.\n",
-    "   - [WORKSPACE / USER MEMORY (READ-ONLY)]: the active user's project facts, decisions, skills, ",
+    "   - [WORKSPACE / USER MEMORY (READ-ONLY)]: The active user's project facts, decisions, skills, ",
     "and living truth used when working on projects or interacting with the user ",
     "(strictly read-only; never mix internal thoughts or self-state into workspace/user memory)."
 );
 
 pub const STATIC_KV_SYSTEM_PREFIX_SHA256: &str =
-    "76e8f9b07cb2fddbe6eac328ec1ff1be737758818562fc0082ba71339b6ed68b";
+    "8acaedeb801b28870ac13715d534f111492f7cd20843a7faf084aaa29d84e107";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonolithError {
@@ -118,6 +121,7 @@ pub const COMPILED_MODULES: &[&str] = &[
     "outreach",
     "worker",
     "daemon",
+    "neuron_refresh",
     "trainer",
     "main",
 ];

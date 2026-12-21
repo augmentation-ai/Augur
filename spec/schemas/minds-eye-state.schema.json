@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://augmentationai.com/schemas/augur/minds-eye-state.schema.json",
+  "title": "AugurMindsEyeState",
+  "description": "Dual-representation spatial-causal scene graph (entities with optional ADR 0004 bounding_box & force vectors, typed relations) + conditional CPU vector/pixel buffer (ADR 0004).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "scene_id",
+    "step_index",
+    "active",
+    "scene_graph",
+    "spatial_error",
+    "counterfactual_checks"
+  ],
+  "properties": {
+    "schema_version": { "const": "augur.minds-eye/1" },
+    "scene_id": { "type": "string", "minLength": 1 },
+    "step_index": { "type": "integer", "minimum": 0 },
+    "active": { "type": "boolean" },
+    "scene_graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dimensions", "entities", "relations", "constraints"],
+      "properties": {
+        "dimensions": { "type": "integer", "enum": [2, 3] },
+        "entities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "kind", "pose", "velocity"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "kind": { "type": "string", "minLength": 1 },
+              "pose": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 6 },
+              "velocity": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 3 },
+              "bounding_box": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["min", "max"],
+                "properties": {
+                  "min": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 3 },
+                  "max": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 3 }
+                }
+              },
+              "force": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 3 }
+            }
+          }
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "source_id", "target_id"],
+            "properties": {
+              "kind": { "type": "string", "minLength": 1 },
+              "source_id": { "type": "string", "minLength": 1 },
+              "target_id": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "constraints": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "canvas_buffer": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["format", "width", "height", "sha256"],
+          "properties": {
+            "format": { "type": "string", "enum": ["svg", "rgb888_cpu", "gray8_cpu"] },
+            "width": { "type": "integer", "minimum": 32, "maximum": 2048 },
+            "height": { "type": "integer", "minimum": 32, "maximum": 2048 },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          }
+        }
+      ]
+    },
+    "spatial_error": { "type": "number", "minimum": 0.0 },
+    "counterfactual_checks": { "type": "integer", "minimum": 0 }
+  },
+  "if": {
+    "properties": { "active": { "const": true } }
+  },
+  "then": {
+    "required": ["canvas_buffer"],
+    "properties": {
+      "canvas_buffer": { "type": "object" }
+    }
+  }
+}

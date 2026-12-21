@@ -1,6 +1,5 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! Zero-copy memory-mapped SafeTensors reader (single-file or `model.safetensors.index.json` sharded)
 //! supporting `F32`, `F16`, and `BF16`, plus Gemma-4 `model.language_model.*` / `model.*` lookup.
@@ -33,10 +32,7 @@ impl DType {
             "F32" => Ok(DType::F32),
             "F16" => Ok(DType::F16),
             "BF16" => Ok(DType::BF16),
-            other => Err(InferError::new(
-                "unsupported_dtype",
-                format!("unsupported SafeTensors dtype: {other}"),
-            )),
+            other => Err(InferError::new("unsupported_dtype", format!("unsupported SafeTensors dtype: {other}"))),
         }
     }
 }
@@ -51,6 +47,7 @@ pub struct TensorMeta {
 }
 
 pub struct SafeTensorsStore {
+    pub(crate) q4_full: bool,
     index: Option<dense::Index>,
     packed: BTreeMap<String, dense::Matrix>,
     vectors: BTreeMap<String, std::sync::Arc<[f32]>>,
@@ -108,8 +105,8 @@ impl SafeTensorsStore {
         }
     }
 
-    pub fn open_hf_dir(model_dir: &Path) -> Result<Self> {
-        let dir = validate_dir_nofollow(model_dir)?;
+    pub fn open_hf_dir(hf_dir: &Path) -> Result<Self> {
+        let dir = validate_dir_nofollow(hf_dir)?;
         let single = dir.join("model.safetensors");
         let index = dir.join("model.safetensors.index.json");
 
@@ -117,9 +114,7 @@ impl SafeTensorsStore {
             vec!["model.safetensors".to_string()]
         } else if path_exists_nofollow(&index)? {
             let raw = String::from_utf8(read_regular_nofollow_capped(&index, 32 * 1024 * 1024)?)
-                .map_err(|_| {
-                    InferError::new("index_utf8", "model.safetensors.index.json not UTF-8")
-                })?;
+                .map_err(|_| InferError::new("index_utf8", "model.safetensors.index.json not UTF-8"))?;
             let parsed = strict_json_parse(&raw)?;
             let wm = parsed
                 .get("weight_map")
@@ -131,10 +126,7 @@ impl SafeTensorsStore {
                     .as_str()
                     .ok_or_else(|| InferError::new("index_bad_shard", "non-string shard name"))?;
                 if s.contains('/') || s.contains("..") {
-                    return Err(InferError::policy(
-                        "index_unsafe_shard",
-                        format!("unsafe shard name: {s}"),
-                    ));
+                    return Err(InferError::policy("index_unsafe_shard", format!("unsafe shard name: {s}")));
                 }
                 set.insert(s.to_string());
             }
@@ -145,10 +137,7 @@ impl SafeTensorsStore {
         } else {
             return Err(InferError::new(
                 "missing_safetensors",
-                format!(
-                    "neither model.safetensors nor model.safetensors.index.json found in {}",
-                    dir.display()
-                ),
+                format!("neither model.safetensors nor model.safetensors.index.json found in {}", dir.display()),
             ));
         };
 
@@ -159,104 +148,79 @@ impl SafeTensorsStore {
             let mmap = MmapFile::open_readonly(&dir.join(rel))?;
             let bytes = mmap.as_slice();
             if bytes.len() < 8 {
-                return Err(InferError::new(
-                    "safetensors_short",
-                    format!("{rel}: < 8 bytes"),
-                ));
+                return Err(InferError::new("safetensors_short", format!("{rel}: < 8 bytes")));
             }
             let hdr_len_u64 = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
             let hdr_len = usize::try_from(hdr_len_u64)
                 .map_err(|_| InferError::new("safetensors_hdr_overflow", "header len overflow"))?;
-            let data_base = 8usize.checked_add(hdr_len).ok_or_else(|| {
-                InferError::new("safetensors_hdr_overflow", "header end overflow")
-            })?;
+            let data_base = 8usize
+                .checked_add(hdr_len)
+                .ok_or_else(|| InferError::new("safetensors_hdr_overflow", "header end overflow"))?;
             if data_base > bytes.len() || hdr_len > 64 * 1024 * 1024 {
-                return Err(InferError::new(
-                    "safetensors_bad_hdr_len",
-                    format!("{rel}: invalid header len {hdr_len}"),
-                ));
+                return Err(InferError::new("safetensors_bad_hdr_len", format!("{rel}: invalid header len {hdr_len}")));
             }
-            let hdr_str = std::str::from_utf8(&bytes[8..data_base]).map_err(|_| {
-                InferError::new("safetensors_hdr_utf8", format!("{rel}: header not UTF-8"))
-            })?;
+            let hdr_str = std::str::from_utf8(&bytes[8..data_base])
+                .map_err(|_| InferError::new("safetensors_hdr_utf8", format!("{rel}: header not UTF-8")))?;
             let hdr_json = strict_json_parse(hdr_str)?;
-            let obj = hdr_json.as_obj().ok_or_else(|| {
-                InferError::new("safetensors_hdr_not_obj", "header must be JSON object")
-            })?;
+            let obj = hdr_json
+                .as_obj()
+                .ok_or_else(|| InferError::new("safetensors_hdr_not_obj", "header must be JSON object"))?;
 
             for (name, val) in obj {
                 if name == "__metadata__" {
                     continue;
                 }
-                let dtype_s = val.get("dtype").and_then(|v| v.as_str()).ok_or_else(|| {
-                    InferError::new(
-                        "safetensors_missing_dtype",
-                        format!("{name}: missing dtype"),
-                    )
-                })?;
+                let dtype_s = val
+                    .get("dtype")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| InferError::new("safetensors_missing_dtype", format!("{name}: missing dtype")))?;
                 let dtype = DType::from_str(dtype_s)?;
-                let shape_arr = val.get("shape").and_then(|v| v.as_arr()).ok_or_else(|| {
-                    InferError::new(
-                        "safetensors_missing_shape",
-                        format!("{name}: missing shape"),
-                    )
-                })?;
+                let shape_arr = val
+                    .get("shape")
+                    .and_then(|v| v.as_arr())
+                    .ok_or_else(|| InferError::new("safetensors_missing_shape", format!("{name}: missing shape")))?;
                 let mut shape = Vec::with_capacity(shape_arr.len());
                 let mut elems: usize = 1;
                 for dim_v in shape_arr {
-                    let d = dim_v.as_u64().ok_or_else(|| {
-                        InferError::new("safetensors_bad_dim", format!("{name}: invalid dim"))
-                    })? as usize;
-                    elems = elems.checked_mul(d).ok_or_else(|| {
-                        InferError::new(
-                            "safetensors_shape_overflow",
-                            format!("{name}: shape overflow"),
-                        )
-                    })?;
+                    let d = dim_v
+                        .as_u64()
+                        .ok_or_else(|| InferError::new("safetensors_bad_dim", format!("{name}: invalid dim")))?
+                        as usize;
+                    elems = elems
+                        .checked_mul(d)
+                        .ok_or_else(|| InferError::new("safetensors_shape_overflow", format!("{name}: shape overflow")))?;
                     shape.push(d);
                 }
                 let offs = val
                     .get("data_offsets")
                     .and_then(|v| v.as_arr())
-                    .ok_or_else(|| {
-                        InferError::new(
-                            "safetensors_missing_offsets",
-                            format!("{name}: missing data_offsets"),
-                        )
-                    })?;
+                    .ok_or_else(|| InferError::new("safetensors_missing_offsets", format!("{name}: missing data_offsets")))?;
                 if offs.len() != 2 {
-                    return Err(InferError::new(
-                        "safetensors_bad_offsets",
-                        format!("{name}: data_offsets len != 2"),
-                    ));
+                    return Err(InferError::new("safetensors_bad_offsets", format!("{name}: data_offsets len != 2")));
                 }
-                let start = offs[0].as_u64().ok_or_else(|| {
-                    InferError::new("safetensors_bad_offsets", format!("{name}: bad start"))
-                })? as usize;
-                let end = offs[1].as_u64().ok_or_else(|| {
-                    InferError::new("safetensors_bad_offsets", format!("{name}: bad end"))
-                })? as usize;
-                let expected_bytes = elems.checked_mul(dtype.elem_bytes()).ok_or_else(|| {
-                    InferError::new(
-                        "safetensors_bytes_overflow",
-                        format!("{name}: bytes overflow"),
-                    )
-                })?;
+                let start = offs[0]
+                    .as_u64()
+                    .ok_or_else(|| InferError::new("safetensors_bad_offsets", format!("{name}: bad start")))?
+                    as usize;
+                let end = offs[1]
+                    .as_u64()
+                    .ok_or_else(|| InferError::new("safetensors_bad_offsets", format!("{name}: bad end")))?
+                    as usize;
+                let expected_bytes = elems
+                    .checked_mul(dtype.elem_bytes())
+                    .ok_or_else(|| InferError::new("safetensors_bytes_overflow", format!("{name}: bytes overflow")))?;
                 if end < start || end - start != expected_bytes {
                     return Err(InferError::new(
                         "safetensors_size_mismatch",
-                        format!(
-                            "{name}: offset span {} != expected {expected_bytes}",
-                            end.saturating_sub(start)
-                        ),
+                        format!("{name}: offset span {} != expected {expected_bytes}", end.saturating_sub(start)),
                     ));
                 }
-                let abs_start = data_base.checked_add(start).ok_or_else(|| {
-                    InferError::new("safetensors_offset_overflow", "abs_start overflow")
-                })?;
-                let abs_end = data_base.checked_add(end).ok_or_else(|| {
-                    InferError::new("safetensors_offset_overflow", "abs_end overflow")
-                })?;
+                let abs_start = data_base
+                    .checked_add(start)
+                    .ok_or_else(|| InferError::new("safetensors_offset_overflow", "abs_start overflow"))?;
+                let abs_end = data_base
+                    .checked_add(end)
+                    .ok_or_else(|| InferError::new("safetensors_offset_overflow", "abs_end overflow"))?;
                 if abs_end > bytes.len() {
                     return Err(InferError::new(
                         "safetensors_oob",
@@ -280,6 +244,7 @@ impl SafeTensorsStore {
         Ok(Self {
             shards,
             tensors,
+            q4_full: false,
             index: None,
             packed: BTreeMap::new(),
             vectors: BTreeMap::new(),
@@ -308,6 +273,12 @@ impl SafeTensorsStore {
             .ok_or_else(|| InferError::new("tensor_not_found", format!("missing tensor '{name}'")))
     }
 
+    fn source_bytes(&self, m: &TensorMeta) -> Result<&[u8]> {
+        self.shards.get(m.shard_idx)
+            .and_then(|shard| shard.as_slice().get(m.data_start..m.data_end))
+            .ok_or_else(dense::invalid)
+    }
+
     pub fn read_f32_vec(&self, name: &str) -> Result<Vec<f32>> {
         if self.index.is_some() {
             return self
@@ -317,7 +288,7 @@ impl SafeTensorsStore {
                 .ok_or_else(dense::invalid);
         }
         let m = self.meta(name)?;
-        let raw = &self.shards[m.shard_idx].as_slice()[m.data_start..m.data_end];
+        let raw = self.source_bytes(m)?;
         decode_slice_to_f32(raw, m.dtype)
     }
 
@@ -358,11 +329,14 @@ impl SafeTensorsStore {
             matrix.unpack(id, out);
             return Ok(());
         }
+        if m.shard_idx == usize::MAX {
+            self.packed.get(name).ok_or_else(dense::invalid)?.unpack(row_idx, out);
+            return Ok(());
+        }
         let eb = m.dtype.elem_bytes();
         let row_bytes = cols * eb;
-        let start = m.data_start + row_idx * row_bytes;
-        let end = start + row_bytes;
-        let raw = &self.shards[m.shard_idx].as_slice()[start..end];
+        let start = row_idx * row_bytes;
+        let raw = self.source_bytes(m)?.get(start..start + row_bytes).ok_or_else(dense::invalid)?;
         out.clear();
         out.extend((0..cols).map(|i| dense::read_number(raw, m.dtype, i)));
         Ok(())
@@ -496,6 +470,18 @@ impl SafeTensorsStore {
             }
             return Ok(rows);
         }
+        if self.q4_full {
+            if let Some(matrix) = self.packed.get(name) {
+                let mut ys = matrix.batch(xs, pool, threads)?;
+                if matrix.head {
+                    let raw = self.source_bytes(m)?;
+                    for (x, y) in xs.iter().zip(&mut ys) {
+                        matrix.refine(raw, m.dtype, x, y);
+                    }
+                }
+                return Ok(ys);
+            }
+        }
         if self.packed.get(name).is_some_and(dense::Matrix::useful) {
             let mut a = Activation::default();
             return xs
@@ -512,7 +498,7 @@ impl SafeTensorsStore {
         }
         let rows = m.shape[0];
         let cols = m.shape[1];
-        let raw = &self.shards[m.shard_idx].as_slice()[m.data_start..m.data_end];
+        let raw = self.source_bytes(m)?;
         let dtype = m.dtype;
         let row_bytes = match dtype {
             DType::F32 => cols * 4,
@@ -683,12 +669,15 @@ impl SafeTensorsStore {
             }
             return Ok(());
         }
-        let raw = &self.shards[m.shard_idx].as_slice()[m.data_start..m.data_end];
-        if let Some(matrix) = self.packed.get(name).filter(|m| m.useful()) {
+        if let Some(matrix) = self.packed.get(name).filter(|m| self.q4_full || m.useful()) {
             matrix.project(x, a, out, pool, threads)?;
-            matrix.refine(raw, m.dtype, x, out);
+            if matrix.head {
+                let raw = self.source_bytes(m)?;
+                matrix.refine(raw, m.dtype, x, out);
+            }
             return Ok(());
         }
+        let raw = self.source_bytes(m)?;
         let dtype = m.dtype;
         let out_ptr = crate::SyncMutF32Ptr::from_slice(out);
         let eff = pool
@@ -826,10 +815,7 @@ pub fn dot_f32_bytes(row: &[u8], x: &[f32]) -> f32 {
 
 #[inline]
 pub fn dot_bf16_bytes_scalar(row: &[u8], x: &[f32]) -> f32 {
-    let expected = x
-        .len()
-        .checked_mul(2)
-        .expect("dot_bf16_bytes size overflow");
+    let expected = x.len().checked_mul(2).expect("dot_bf16_bytes size overflow");
     assert_eq!(
         row.len(),
         expected,
@@ -850,12 +836,12 @@ fn dot_bf16_bytes_scalar_unchecked(row: &[u8], x: &[f32]) -> f32 {
         let c = i * 4;
         let b = c * 2;
         a0 += (bf16_to_f32(u16::from_le_bytes([row[b], row[b + 1]])) as f64) * (x[c] as f64);
-        a1 +=
-            (bf16_to_f32(u16::from_le_bytes([row[b + 2], row[b + 3]])) as f64) * (x[c + 1] as f64);
-        a2 +=
-            (bf16_to_f32(u16::from_le_bytes([row[b + 4], row[b + 5]])) as f64) * (x[c + 2] as f64);
-        a3 +=
-            (bf16_to_f32(u16::from_le_bytes([row[b + 6], row[b + 7]])) as f64) * (x[c + 3] as f64);
+        a1 += (bf16_to_f32(u16::from_le_bytes([row[b + 2], row[b + 3]])) as f64)
+            * (x[c + 1] as f64);
+        a2 += (bf16_to_f32(u16::from_le_bytes([row[b + 4], row[b + 5]])) as f64)
+            * (x[c + 2] as f64);
+        a3 += (bf16_to_f32(u16::from_le_bytes([row[b + 6], row[b + 7]])) as f64)
+            * (x[c + 3] as f64);
     }
     let mut acc = (a0 + a1) + (a2 + a3);
     for (c, &xv) in x.iter().enumerate().skip(chunks * 4) {
@@ -867,10 +853,7 @@ fn dot_bf16_bytes_scalar_unchecked(row: &[u8], x: &[f32]) -> f32 {
 
 #[inline]
 pub fn dot_bf16_bytes(row: &[u8], x: &[f32]) -> f32 {
-    let expected = x
-        .len()
-        .checked_mul(2)
-        .expect("dot_bf16_bytes size overflow");
+    let expected = x.len().checked_mul(2).expect("dot_bf16_bytes size overflow");
     assert_eq!(
         row.len(),
         expected,
@@ -918,9 +901,12 @@ fn dot_f16_bytes_scalar_unchecked(row: &[u8], x: &[f32]) -> f32 {
         let c = i * 4;
         let b = c * 2;
         a0 += (f16_to_f32(u16::from_le_bytes([row[b], row[b + 1]])) as f64) * (x[c] as f64);
-        a1 += (f16_to_f32(u16::from_le_bytes([row[b + 2], row[b + 3]])) as f64) * (x[c + 1] as f64);
-        a2 += (f16_to_f32(u16::from_le_bytes([row[b + 4], row[b + 5]])) as f64) * (x[c + 2] as f64);
-        a3 += (f16_to_f32(u16::from_le_bytes([row[b + 6], row[b + 7]])) as f64) * (x[c + 3] as f64);
+        a1 +=
+            (f16_to_f32(u16::from_le_bytes([row[b + 2], row[b + 3]])) as f64) * (x[c + 1] as f64);
+        a2 +=
+            (f16_to_f32(u16::from_le_bytes([row[b + 4], row[b + 5]])) as f64) * (x[c + 2] as f64);
+        a3 +=
+            (f16_to_f32(u16::from_le_bytes([row[b + 6], row[b + 7]])) as f64) * (x[c + 3] as f64);
     }
     let mut acc = (a0 + a1) + (a2 + a3);
     for (c, &xv) in x.iter().enumerate().skip(chunks * 4) {
@@ -972,10 +958,7 @@ pub fn dot_f32_bytes_avx2_checked(row: &[u8], x: &[f32]) -> Option<f32> {
 
 #[cfg(target_arch = "x86_64")]
 pub fn dot_bf16_bytes_avx2_checked(row: &[u8], x: &[f32]) -> Option<f32> {
-    let expected = x
-        .len()
-        .checked_mul(2)
-        .expect("dot_bf16_bytes size overflow");
+    let expected = x.len().checked_mul(2).expect("dot_bf16_bytes size overflow");
     assert_eq!(row.len(), expected);
     if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
         Some(unsafe { dot_bf16_bytes_avx2(row, x) })
@@ -1011,13 +994,9 @@ pub fn dot_f32_bytes_avx512_checked(row: &[u8], x: &[f32]) -> Option<f32> {
 
 #[cfg(target_arch = "x86_64")]
 pub fn dot_bf16_bytes_avx512_checked(row: &[u8], x: &[f32]) -> Option<f32> {
-    let expected = x
-        .len()
-        .checked_mul(2)
-        .expect("dot_bf16_bytes size overflow");
+    let expected = x.len().checked_mul(2).expect("dot_bf16_bytes size overflow");
     assert_eq!(row.len(), expected);
-    if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2")
-    {
+    if std::arch::is_x86_feature_detected!("avx512f") && std::arch::is_x86_feature_detected!("avx2") {
         Some(unsafe { dot_bf16_bytes_avx512(row, x) })
     } else {
         None
@@ -1244,17 +1223,11 @@ fn decode_slice_to_f32(raw: &[u8], dtype: DType) -> Result<Vec<f32>> {
         }
         DType::BF16 => {
             let (chunks, _) = raw.as_chunks::<2>();
-            Ok(chunks
-                .iter()
-                .map(|ch| bf16_to_f32(u16::from_le_bytes(*ch)))
-                .collect())
+            Ok(chunks.iter().map(|ch| bf16_to_f32(u16::from_le_bytes(*ch))).collect())
         }
         DType::F16 => {
             let (chunks, _) = raw.as_chunks::<2>();
-            Ok(chunks
-                .iter()
-                .map(|ch| f16_to_f32(u16::from_le_bytes(*ch)))
-                .collect())
+            Ok(chunks.iter().map(|ch| f16_to_f32(u16::from_le_bytes(*ch))).collect())
         }
     }
 }
@@ -1291,7 +1264,7 @@ mod dense {
         cols: usize,
         rows: usize,
         data: Vec<u8>,
-        head: bool,
+        pub(super) head: bool,
         stride: usize,
     }
     #[derive(Default)]
@@ -1419,6 +1392,9 @@ mod dense {
                             _mm512_dpbusd_epi32(lanes, w, _mm512_set1_epi32(p.read_unaligned()));
                     }
                 } else {
+                    // Independent integer chains for low and high nibbles.
+                    // Even 64 * 15 * 127 fits comfortably in an i32.
+                    let mut high = _mm512_setzero_si512();
                     for j in 0..8 {
                         let w = _mm512_loadu_si512(tile.as_ptr().add(64 + j * 64).cast());
                         let p = b.x.as_ptr().add(j * 8).cast::<i32>();
@@ -1427,12 +1403,13 @@ mod dense {
                             _mm512_and_si512(w, mask),
                             _mm512_set1_epi32(p.read_unaligned()),
                         );
-                        lanes = _mm512_dpbusd_epi32(
-                            lanes,
+                        high = _mm512_dpbusd_epi32(
+                            high,
                             _mm512_and_si512(_mm512_srli_epi16::<4>(w), mask),
                             _mm512_set1_epi32(p.add(1).read_unaligned()),
                         );
                     }
+                    lanes = _mm512_add_epi32(lanes, high);
                 }
                 let scaled = _mm512_mul_ps(
                     _mm512_cvtepi32_ps(lanes),
@@ -1568,14 +1545,20 @@ mod dense {
                 return;
             }
             let mut ranks = [(f32::NEG_INFINITY, 0usize); 32];
-            for (i, &v) in out.iter().enumerate() {
-                if v > ranks[31].0 {
-                    let at = ranks.partition_point(|(s, _)| *s >= v);
-                    ranks.copy_within(at..31, at + 1);
-                    ranks[at] = (v, i);
+            let mut used = 0;
+            for (i, v) in out.iter_mut().enumerate() {
+                if v.is_nan() {
+                    // A NaN is unordered. Repair it independently of the top-32
+                    // budget, even if every candidate slot is already occupied.
+                    matvec_rows_slice(src, kind, self.cols, x, i, std::slice::from_mut(v));
+                } else if *v > ranks[31].0 {
+                    let at = ranks[..used].partition_point(|(s, _)| *s >= *v);
+                    ranks.copy_within(at..used.min(31), at + 1);
+                    ranks[at] = (*v, i);
+                    used = (used + 1).min(32);
                 }
             }
-            for &(_, i) in &ranks {
+            for &(_, i) in &ranks[..used] {
                 matvec_rows_slice(src, kind, self.cols, x, i, &mut out[i..=i]);
             }
         }
@@ -1714,7 +1697,7 @@ mod dense {
                     digest.update(&[m.dtype as u8]);
                     digest.update(&(rows as u64).to_le_bytes());
                     digest.update(&(cols as u64).to_le_bytes());
-                    digest.update(&self.shards[m.shard_idx].as_slice()[m.data_start..m.data_end]);
+                    digest.update(self.source_bytes(m)?);
                 }
                 weights.insert(
                     name.clone(),
@@ -1745,7 +1728,7 @@ mod dense {
             }
             for (name, w) in &mut weights {
                 let m = &self.tensors[name];
-                let src = &self.shards[m.shard_idx].as_slice()[m.data_start..m.data_end];
+                let src = self.source_bytes(m)?;
                 let stride = w.stride;
                 let count = w.rows.div_ceil(ROWS) * w.cols.div_ceil(WIDTH);
                 w.data
@@ -2115,6 +2098,9 @@ mod dense {
             pool: Option<&crate::WorkerPool>,
             threads: usize,
         ) -> Result<Vec<Vec<f32>>> {
+            if self.stride != TILE || xs.iter().any(|x| x.len() != self.cols) {
+                return Err(invalid());
+            }
             let mut out = Vec::with_capacity(xs.len());
             let mut acts: [Activation; LANES] = std::array::from_fn(|_| Activation::default());
             for chunk in xs.chunks(LANES) {
@@ -2197,6 +2183,84 @@ mod dense {
             }
             Ok(())
         }
+        pub(crate) fn compile_full(
+            &mut self,
+            cfg: &crate::model::Gemma4MoeConfig,
+            spine: Option<&crate::liquid::DenseLiquidBundle>,
+        ) -> Result<()> {
+            let head = self.packed.values().find(|m| m.head).ok_or_else(invalid)?;
+            if (head.rows, head.cols, head.stride) != (cfg.vocab_size, cfg.hidden_size, TILE) {
+                return Err(invalid());
+            }
+            // Keep the original token order and mmap for exact refinement.
+            self.q4_full = true;
+            self.compile_body(spine)
+        }
+
+        fn compile_body(&mut self, spine: Option<&crate::liquid::DenseLiquidBundle>) -> Result<()> {
+            for (name, meta) in &self.tensors {
+                if (meta.shape.len() <= 1 || name.ends_with(".layer_scalar"))
+                    && !self.vectors.contains_key(name)
+                {
+                    self.vectors
+                        .insert(name.clone(), self.read_f32_vec(name)?.into());
+                }
+                if meta.shape.len() != 2
+                    || !(name.starts_with("model.layers.")
+                        || name.starts_with("model.language_model.")
+                        || name.starts_with("model.embed_tokens")
+                        || name == "model.per_layer_model_projection.weight")
+                {
+                    continue;
+                }
+                // Keep lookup rows and the small, routing-sensitive gate at source precision.
+                if self.q4_full && (name.ends_with("embed_tokens.weight")
+                    || name.ends_with("embed_tokens_per_layer.weight")
+                    || name.ends_with(".router.proj.weight"))
+                {
+                    continue;
+                }
+                if name.contains(".experts.")
+                    || name.contains(".mlp.") && spine.is_some()
+                    || self.packed.get(name).is_some_and(|m| m.stride == TILE)
+                {
+                    continue;
+                }
+                let raw = self.source_bytes(meta)?;
+                self.packed
+                    .insert(name.clone(), Matrix::compile(raw, meta)?);
+            }
+            if let Some(bundle) = spine {
+                for (l, spec) in bundle.layers.iter().enumerate() {
+                    for (key, proj) in [
+                        ("gate", &spec.gate_proj),
+                        ("up", &spec.up_proj),
+                        ("down", &spec.down_proj),
+                    ] {
+                        let name = format!("model.language_model.layers.{l}.mlp.{key}_proj.weight");
+                        let values = crate::liquid::dequantize_proj_from_slices(
+                            proj,
+                            bundle.base_mmap.as_slice(),
+                            bundle.blocks_mmap.as_slice(),
+                        )?;
+                        let bytes: Vec<u8> =
+                            values.into_iter().flat_map(f32::to_le_bytes).collect();
+                        let meta = TensorMeta {
+                            shard_idx: usize::MAX, // Packed only, no source shard.
+                            dtype: DType::F32,
+                            shape: vec![proj.rows, proj.cols],
+                            data_start: 0,
+                            data_end: bytes.len(),
+                        };
+                        self.packed
+                            .insert(name.clone(), Matrix::compile(&bytes, &meta)?);
+                        self.tensors.insert(name, meta);
+                    }
+                }
+            }
+            Ok(())
+        }
+
         pub(crate) fn compile_blocks(
             &mut self,
             cfg: &crate::model::Gemma4MoeConfig,
@@ -2218,59 +2282,7 @@ mod dense {
             } else {
                 None
             };
-            for (name, meta) in &self.tensors {
-                if (meta.shape.len() <= 1 || name.ends_with(".layer_scalar"))
-                    && !self.vectors.contains_key(name)
-                {
-                    self.vectors
-                        .insert(name.clone(), self.read_f32_vec(name)?.into());
-                }
-                if meta.shape.len() != 2
-                    || !(name.starts_with("model.layers.")
-                        || name.starts_with("model.language_model.")
-                        || name.starts_with("model.embed_tokens")
-                        || name == "model.per_layer_model_projection.weight")
-                {
-                    continue;
-                }
-                if name.contains(".experts.")
-                    || name.contains(".mlp.") && spine.is_some()
-                    || self.packed.get(name).is_some_and(|m| m.stride == TILE)
-                {
-                    continue;
-                }
-                let raw = &self.shards[meta.shard_idx].as_slice()[meta.data_start..meta.data_end];
-                self.packed
-                    .insert(name.clone(), Matrix::compile(raw, meta)?);
-            }
-            if let Some(bundle) = spine {
-                for (l, spec) in bundle.layers.iter().enumerate() {
-                    for (key, proj) in [
-                        ("gate", &spec.gate_proj),
-                        ("up", &spec.up_proj),
-                        ("down", &spec.down_proj),
-                    ] {
-                        let name = format!("model.language_model.layers.{l}.mlp.{key}_proj.weight");
-                        let values = crate::liquid::dequantize_proj_from_slices(
-                            proj,
-                            bundle.base_mmap.as_slice(),
-                            bundle.blocks_mmap.as_slice(),
-                        )?;
-                        let bytes: Vec<u8> =
-                            values.into_iter().flat_map(f32::to_le_bytes).collect();
-                        let meta = TensorMeta {
-                            shard_idx: 0,
-                            dtype: DType::F32,
-                            shape: vec![proj.rows, proj.cols],
-                            data_start: 0,
-                            data_end: bytes.len(),
-                        };
-                        self.packed
-                            .insert(name.clone(), Matrix::compile(&bytes, &meta)?);
-                        self.tensors.insert(name, meta);
-                    }
-                }
-            }
+            self.compile_body(spine)?;
             let mut active = 0u64;
             for v in self.vectors.values() {
                 active = active.checked_add(v.len() as u64 * 4).ok_or_else(invalid)?;
@@ -2312,6 +2324,53 @@ mod dense {
         use super::*;
 
         #[test]
+        fn refine_sparse_logits() {
+            let matrix = Matrix { rows: 70, cols: 64, head: true, data: Vec::new(), stride: TILE };
+            let src = 0x3f80u16.to_le_bytes().repeat(70 * 64);
+            let mut out = [f32::NEG_INFINITY; 70];
+            out[32] = f32::NAN;
+            out[55] = 2.;
+            matrix.refine(&src, DType::BF16, &[1.; 64], &mut out);
+            assert_eq!(out[32], 64.);
+            assert_eq!(out[55], 64.);
+            assert_eq!(out.iter().filter(|v| v.is_finite()).count(), 2);
+            assert_eq!(out[0], f32::NEG_INFINITY);
+            out.fill(f32::NEG_INFINITY);
+            matrix.refine(&src, DType::BF16, &[1.; 64], &mut out);
+            assert!(out.iter().all(|v| *v == f32::NEG_INFINITY));
+            out[..36].fill(f32::NAN);
+            out[36..].fill(1.);
+            matrix.refine(&src, DType::BF16, &[1.; 64], &mut out);
+            assert_eq!(&out[..68], &[64.; 68]);
+            assert_eq!(&out[68..], &[1.; 2]);
+        }
+
+        #[test]
+        fn packed_head_missing_source() {
+            let meta = TensorMeta {
+                shard_idx: usize::MAX,
+                dtype: DType::BF16,
+                shape: vec![33, 64],
+                data_start: 0,
+                data_end: 33 * 64 * 2,
+            };
+            let mut matrix = Matrix::compile(&vec![0; meta.data_end], &meta).unwrap();
+            matrix.head = true;
+            let name = "lm_head.weight";
+            let store = SafeTensorsStore {
+                shards: Vec::new(),
+                tensors: BTreeMap::from([(name.into(), meta)]),
+                vectors: BTreeMap::new(),
+                packed: BTreeMap::from([(name.into(), matrix)]),
+                q4_full: true,
+                index: None,
+            };
+            let x = [1.; 64];
+            assert!(store.matvec_f32(name, &x).is_err());
+            assert!(store.matvec_checked_batch_f32_with_pool(name, &[&x, &x], 33, 64, None, 1).is_err());
+        }
+
+        #[test]
         fn shortlist_quality() {
             // No shards exist in this test. Any fallback to a raw weight fails.
             let (rows, cols) = (8213usize, 129usize);
@@ -2340,6 +2399,7 @@ mod dense {
                 tensors: BTreeMap::from([(name.clone(), meta)]),
                 vectors: BTreeMap::new(),
                 packed: BTreeMap::from([(name.clone(), matrix)]),
+                q4_full: false,
                 index: Some(index),
             };
             let mut batch = HeadScratch::default();

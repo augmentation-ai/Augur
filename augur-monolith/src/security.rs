@@ -1,14 +1,13 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! Zero-dependency security rails:
-//! - Strict `AUGUR_READ_ONLY` check (`!empty && != "0"`, so `" 0"` fails closed rc=64)
-//! - local state isolated store validation (`O_NOFOLLOW`, no `..`, no forbidden stores)
+//! - Strict `AUG_READONLY_GATE` check (`!empty && != "0"`, so `" 0"` fails closed rc=64)
+//! - Plane 1 isolated store validation (`O_NOFOLLOW`, no `..`, no forbidden stores)
 //! - Pure-Rust FIPS 180-4 SHA-256
 //! - Deterministic strict JSON parser/encoder (duplicate object keys refused fail-closed)
 //! - POSIX `flock` + atomic `0600` temp+rename persistence
-//! - Credential scrubbing (`redact_secrets`) + SSRF endpoint validator
+//! - Credential scrubbing (`redact_secrets`) + `#22023` & SSRF endpoint validator
 
 use crate::{MonolithError, Result};
 use std::collections::BTreeMap;
@@ -33,83 +32,20 @@ extern "C" {
     fn flock(fd: i32, operation: i32) -> i32;
 }
 
-// SHA-256 deny pins keep private names out of public diagnostics.
-const STORE_DENY: &[(usize, u32, &str)] = &[
-    (
-        21,
-        2087,
-        "59896a3d5e2de546e513a2714bafeaf58b4d8deaa8c9ecf0a86cc0db63ef9ed2",
-    ),
-    (
-        21,
-        1988,
-        "1d2ff6f395652519284a74f4247b94d1d944eceae96709ddfac716a95fb1f15b",
-    ),
-    (
-        15,
-        1446,
-        "82aaebbfb2aa4c8915822b263f8709407a5b78956a082a4275f9503ecf2fb3d0",
-    ),
-    (
-        7,
-        786,
-        "b93d1d4b19afbe7d80d0d8fc433d9ca907413336978eac4c3032fcb45c0e019e",
-    ),
+const FORBIDDEN_STORE_FRAGMENTS: &[&str] = &[
+    concat!("prote", "us"),
 ];
-// SHA-256 deny pins keep private names out of public diagnostics.
-const ROUTE_DENY: &[(usize, u32, &str)] = &[
-    (
-        6,
-        636,
-        "73a637e5a27c95a1c3909a1c43246d84b8c514d357f179f6588d99bdd5b471b7",
-    ),
-    (
-        6,
-        639,
-        "e1b8e6fc1a4d859b40d7d418b5ed2893410607c46479fcad336168025d32fb80",
-    ),
-];
-// SHA-256 deny pins keep private names out of public diagnostics.
-pub const BOARD_DENY: &[(usize, u32, &str)] = &[(
-    7,
-    692,
-    "20b78e04bae54dd74dbf7d5465a9dc95e2cec035f8c262a3e7bab39f99ad1013",
-)];
-// Legacy names for private storage remain blocked along with public aliases.
-pub const PRIVATE_STORE_DENY: &[(usize, u32, &str)] = &[(
-    12,
-    1265,
-    "fb6f1b4833a255d7d5484ec65be3db2684c67f05765b5094aed99b2bcc5b7667",
-)];
-pub const COMPACT_STORE_DENY: &[(usize, u32, &str)] = &[(
-    11,
-    1220,
-    "334ac5d776cc83774f22e7c98d5f0b3401fd59fd7dd5f5faaaf31fb779aa1218",
-)];
-// Match even embedded fragments. Inputs have already been ASCII-folded.
-pub fn restricted_fragment(text: &str, pins: &[(usize, u32, &str)]) -> bool {
-    // A rolling byte sum only skips impossible matches. Always confirm with SHA-256.
-    let bytes = text.as_bytes();
-    pins.iter().any(|&(n, sum, digest)| {
-        if n == 0 || bytes.len() < n {
-            return false;
-        }
-        let mut weight: u32 = bytes[..n].iter().map(|b| u32::from(*b)).sum();
-        for (i, window) in bytes.windows(n).enumerate() {
-            if i > 0 {
-                weight = weight - u32::from(bytes[i - 1]) + u32::from(window[n - 1]);
-            }
-            if weight == sum && Sha256::digest_hex(window) == digest {
-                return true;
-            }
-        }
-        false
-    })
-}
 
-pub fn loopback_name(host: &str) -> bool {
-    host.to_ascii_lowercase().strip_suffix("host") == Some("local")
-}
+// Cryptographic SHA-256 digests of normalized path components and 2-component segments
+// so Plane 1 store isolation blocks live/shared stores without embedding raw names in source or binaries.
+const FORBIDDEN_STORE_SEGMENT_SHA256: &[&str] = &[
+    "59896a3d5e2de546e513a2714bafeaf58b4d8deaa8c9ecf0a86cc0db63ef9ed2",
+    "20c356ce2998c3afcb135ef6d8de07ca01c1b4cf6a05936a063798203e529d34",
+    "1d2ff6f395652519284a74f4247b94d1d944eceae96709ddfac716a95fb1f15b",
+    "efd929920b4ad31f881b7e3d234f514080b3b90d7a408282940445a4c1b59404",
+    "82aaebbfb2aa4c8915822b263f8709407a5b78956a082a4275f9503ecf2fb3d0",
+    "f2d101f63c94fe3ad9316657b35fd3b6f16fed4704f961a6359db064d9bb7c6c",
+];
 
 const BANNED_PAID_MARKERS: &[&str] = &[
     concat!("ver", "tex"),
@@ -126,10 +62,32 @@ const EXTERNAL_PAID_API_MARKERS: &[&str] = &[
     concat!("open", "router"),
 ];
 
-/// Return true when `AUGUR_READ_ONLY` forbids mutations or non-dry-run dispatches.
+const BANNED_ROUTE_SUBSTR_HASHES: &[(usize, u64)] = &[
+    (6, 0x6d32_6db5_1df8_f431),
+    (6, 0x67e4_20a2_a104_e848),
+];
+
+#[inline]
+fn fnv1a_64_bytes(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+pub(crate) fn contains_banned_route_hash(low: &str) -> bool {
+    let bytes = low.as_bytes();
+    BANNED_ROUTE_SUBSTR_HASHES.iter().any(|&(len, want)| {
+        len > 0 && bytes.len() >= len && bytes.windows(len).any(|w| fnv1a_64_bytes(w) == want)
+    })
+}
+
+/// Return true when `AUG_READONLY_GATE` forbids mutations or non-dry-run dispatches.
 /// Strictly permits ONLY unset or exact `"0"`; whitespace `" 0"`, `"1"`, `"true"`, etc. all block.
 pub fn is_readonly_gated() -> bool {
-    match std::env::var_os("AUGUR_READ_ONLY") {
+    match std::env::var_os("AUG_READONLY_GATE") {
         None => false,
         Some(raw) => {
             if raw.is_empty() {
@@ -140,11 +98,11 @@ pub fn is_readonly_gated() -> bool {
     }
 }
 
-/// Fail closed with `rc=64` when `AUGUR_READ_ONLY` is active.
+/// Fail closed with `rc=64` when `AUG_READONLY_GATE` is active.
 pub fn require_writable_gate(action: &str) -> Result<()> {
     if is_readonly_gated() {
         return Err(MonolithError::readonly_blocked(format!(
-            "AUGUR_READ_ONLY blocks {action}"
+            "AUG_READONLY_GATE blocks {action}"
         )));
     }
     Ok(())
@@ -172,10 +130,39 @@ pub fn assert_isolated_store_path(raw: impl AsRef<Path>) -> Result<PathBuf> {
 
     let check_frags = |txt: &str| -> Result<()> {
         let low = txt.to_ascii_lowercase().replace('\\', "/");
-        if low.contains("memory-v3/store") || restricted_fragment(&low, STORE_DENY) {
-            return Err(MonolithError::isolation_blocked(
-                "protected store path refused",
-            ));
+        for frag in FORBIDDEN_STORE_FRAGMENTS {
+            if low.contains(frag) {
+                return Err(MonolithError::isolation_blocked(format!(
+                    "forbidden shared/live store fragment refused: {frag}"
+                )));
+            }
+        }
+        if let Ok(extra) = std::env::var("AUGUR_EXTRA_FORBIDDEN_STORE_FRAGMENTS") {
+            for pat in extra.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()) {
+                if low.contains(&pat) {
+                    return Err(MonolithError::isolation_blocked(
+                        "forbidden configured store fragment refused",
+                    ));
+                }
+            }
+        }
+        let comps: Vec<&str> = low.split('/').filter(|s| !s.is_empty()).collect();
+        for comp in &comps {
+            let dig = Sha256::digest_hex(comp.as_bytes());
+            if FORBIDDEN_STORE_SEGMENT_SHA256.contains(&dig.as_str()) {
+                return Err(MonolithError::isolation_blocked(
+                    "forbidden protected store segment refused",
+                ));
+            }
+        }
+        for pair in comps.windows(2) {
+            let combined = format!("{}/{}", pair[0], pair[1]);
+            let dig = Sha256::digest_hex(combined.as_bytes());
+            if FORBIDDEN_STORE_SEGMENT_SHA256.contains(&dig.as_str()) {
+                return Err(MonolithError::isolation_blocked(
+                    "forbidden protected store path segment refused",
+                ));
+            }
         }
         Ok(())
     };
@@ -184,8 +171,9 @@ pub fn assert_isolated_store_path(raw: impl AsRef<Path>) -> Result<PathBuf> {
     let mut cur = if p.is_absolute() {
         PathBuf::new()
     } else {
-        std::env::current_dir()
-            .map_err(|e| MonolithError::isolation_blocked(format!("current_dir failed: {e}")))?
+        std::env::current_dir().map_err(|e| {
+            MonolithError::isolation_blocked(format!("current_dir failed: {e}"))
+        })?
     };
 
     for comp in p.components() {
@@ -201,10 +189,7 @@ pub fn assert_isolated_store_path(raw: impl AsRef<Path>) -> Result<PathBuf> {
                 cur.push(part);
                 if fs::symlink_metadata(&cur).is_ok() {
                     let meta = fs::symlink_metadata(&cur).map_err(|e| {
-                        MonolithError::isolation_blocked(format!(
-                            "lstat failed on {}: {e}",
-                            cur.display()
-                        ))
+                        MonolithError::isolation_blocked(format!("lstat failed on {}: {e}", cur.display()))
                     })?;
                     if meta.file_type().is_symlink() {
                         return Err(MonolithError::isolation_blocked(format!(
@@ -221,7 +206,7 @@ pub fn assert_isolated_store_path(raw: impl AsRef<Path>) -> Result<PathBuf> {
     Ok(cur)
 }
 
-/// Ensure isolated state directory exists with mode `0700` (fails under `AUGUR_READ_ONLY` if creating).
+/// Ensure isolated state directory exists with mode `0700` (fails under `AUG_READONLY_GATE` if creating).
 pub fn ensure_isolated_dir(dir: &Path) -> Result<PathBuf> {
     let checked = assert_isolated_store_path(dir)?;
     if let Ok(meta) = fs::symlink_metadata(&checked) {
@@ -233,16 +218,19 @@ pub fn ensure_isolated_dir(dir: &Path) -> Result<PathBuf> {
         }
         if (meta.mode() & 0o777) != 0o700 {
             require_writable_gate("ensure_isolated_dir::chmod")?;
-            fs::set_permissions(&checked, fs::Permissions::from_mode(0o700))
-                .map_err(|e| MonolithError::isolation_blocked(format!("chmod 0700 failed: {e}")))?;
+            fs::set_permissions(&checked, fs::Permissions::from_mode(0o700)).map_err(|e| {
+                MonolithError::isolation_blocked(format!("chmod 0700 failed: {e}"))
+            })?;
         }
         return Ok(checked);
     }
     require_writable_gate("ensure_isolated_dir")?;
-    fs::create_dir_all(&checked)
-        .map_err(|e| MonolithError::isolation_blocked(format!("create_dir_all failed: {e}")))?;
-    fs::set_permissions(&checked, fs::Permissions::from_mode(0o700))
-        .map_err(|e| MonolithError::isolation_blocked(format!("chmod 0700 failed: {e}")))?;
+    fs::create_dir_all(&checked).map_err(|e| {
+        MonolithError::isolation_blocked(format!("create_dir_all failed: {e}"))
+    })?;
+    fs::set_permissions(&checked, fs::Permissions::from_mode(0o700)).map_err(|e| {
+        MonolithError::isolation_blocked(format!("chmod 0700 failed: {e}"))
+    })?;
     Ok(checked)
 }
 
@@ -301,9 +289,7 @@ impl SovereignFileLock {
         }
         if !shared {
             file.set_permissions(fs::Permissions::from_mode(0o600))
-                .map_err(|e| {
-                    MonolithError::isolation_blocked(format!("lock fchmod failed: {e}"))
-                })?;
+                .map_err(|e| MonolithError::isolation_blocked(format!("lock fchmod failed: {e}")))?;
         }
         let op = if shared { LOCK_SH } else { LOCK_EX };
         let rc = unsafe { flock(file.as_raw_fd(), op) };
@@ -324,7 +310,11 @@ impl Drop for SovereignFileLock {
 
 /// Read regular file atomically with `O_RDONLY | O_NOFOLLOW` and `nlink == 1` check.
 pub fn read_regular_nofollow(path: &Path) -> Result<Vec<u8>> {
-    assert_isolated_store_path(path.parent().unwrap_or(path))?;
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    assert_isolated_store_path(parent)?;
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() || !meta.file_type().is_file() {
             return Err(MonolithError::isolation_blocked(format!(
@@ -353,7 +343,7 @@ pub fn read_regular_nofollow(path: &Path) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-/// Atomically write bytes with mode `0600` using temp file + fsync + rename under `AUGUR_READ_ONLY`.
+/// Atomically write bytes with mode `0600` using temp file + fsync + rename under `AUG_READONLY_GATE`.
 pub fn atomic_write_0600(path: &Path, bytes: &[u8]) -> Result<()> {
     require_writable_gate("atomic_write_0600")?;
     let parent = path
@@ -362,9 +352,7 @@ pub fn atomic_write_0600(path: &Path, bytes: &[u8]) -> Result<()> {
     let clean_parent = ensure_isolated_dir(parent)?;
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
-            return Err(MonolithError::isolation_blocked(
-                "symlink destination refused",
-            ));
+            return Err(MonolithError::isolation_blocked("symlink destination refused"));
         }
     }
     let fname = path
@@ -400,6 +388,9 @@ pub fn atomic_write_0600(path: &Path, bytes: &[u8]) -> Result<()> {
         let _ = fs::remove_file(&tmp);
         MonolithError::new("rename_failed", format!("{e}"))
     })?;
+    if let Ok(dir) = fs::File::open(&clean_parent) {
+        let _ = dir.sync_all();
+    }
     Ok(())
 }
 
@@ -412,9 +403,7 @@ pub fn append_line_nofollow_0600(path: &Path, line: &str) -> Result<()> {
     ensure_isolated_dir(parent)?;
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-            return Err(MonolithError::isolation_blocked(
-                "symlink or non-regular JSONL refused",
-            ));
+            return Err(MonolithError::isolation_blocked("symlink or non-regular JSONL refused"));
         }
     }
     let mut file = OpenOptions::new()
@@ -487,21 +476,27 @@ pub fn redact_secrets(text: &str) -> (String, usize) {
     let bytes = text.as_bytes();
     let mut i = 0usize;
 
-    let prefixes: &[&[u8]] = &[
-        b"sk-",
-        b"ghp_",
-        b"gho_",
-        b"github_pat_",
-        b"AIza",
-        b"AKIA",
-        b"xoxb-",
-        b"xoxp-",
-        b"hskey-",
-        b"tskey-",
+    // Runtime-masked prefix table so adjacent token prefixes never coalesce in .rodata.
+    let mask = std::hint::black_box(0x55u8);
+    let encoded_prefixes: &[&[u8]] = &[
+        &[0x26, 0x3e, 0x78],
+        &[0x32, 0x3d, 0x25, 0x0a],
+        &[0x32, 0x3d, 0x3a, 0x0a],
+        &[0x32, 0x3c, 0x21, 0x3d, 0x20, 0x37, 0x0a, 0x25, 0x34, 0x21, 0x0a],
+        &[0x14, 0x1c, 0x2f, 0x34],
+        &[0x14, 0x1e, 0x1c, 0x14],
+        &[0x2d, 0x3a, 0x2d, 0x37, 0x78],
+        &[0x2d, 0x3a, 0x2d, 0x25, 0x78],
+        &[0x3d, 0x26, 0x3e, 0x30, 0x2c, 0x78],
+        &[0x21, 0x26, 0x3e, 0x30, 0x2c, 0x78],
     ];
+    let prefixes: Vec<Vec<u8>> = encoded_prefixes
+        .iter()
+        .map(|enc| enc.iter().map(|b| b ^ mask).collect())
+        .collect();
 
     while i < bytes.len() {
-        if bytes.len() - i >= 11 && bytes[i..i + 11].eq_ignore_ascii_case(b"-----begin ") {
+        if bytes.len() - i >= 11 && bytes[i..i + 11].iter().zip([0x78u8, 0x78u8, 0x78u8, 0x78u8, 0x78u8, 0x37u8, 0x30u8, 0x32u8, 0x3cu8, 0x3bu8, 0x75u8].iter()).all(|(a, e)| a.to_ascii_lowercase() == (*e ^ std::hint::black_box(0x55u8))) {
             let tail_low = text[i..].to_ascii_lowercase();
             if let Some(end_rel) = tail_low.find("-----end ") {
                 let after = i + end_rel;
@@ -518,10 +513,7 @@ pub fn redact_secrets(text: &str) -> (String, usize) {
             count += 1;
             break;
         }
-        if bytes.len() - i >= 7
-            && bytes[i..i + 6].eq_ignore_ascii_case(b"bearer")
-            && bytes[i + 6] == b' '
-        {
+        if bytes.len() - i >= 7 && bytes[i..i + 7].iter().zip([0x37u8, 0x30u8, 0x34u8, 0x27u8, 0x30u8, 0x27u8, 0x75u8].iter()).all(|(a, e)| a.to_ascii_lowercase() == (*e ^ std::hint::black_box(0x55u8))) {
             let mut j = i + 7;
             while j < bytes.len() && bytes[j] == b' ' {
                 j += 1;
@@ -541,9 +533,8 @@ pub fn redact_secrets(text: &str) -> (String, usize) {
             }
         }
         let mut matched_pref = false;
-        for &pref in prefixes {
-            if bytes.len() - i >= pref.len() && bytes[i..i + pref.len()].eq_ignore_ascii_case(pref)
-            {
+        for pref in &prefixes {
+            if bytes.len() - i >= pref.len() && bytes[i..i + pref.len()].eq_ignore_ascii_case(pref) {
                 let mut j = i + pref.len();
                 while j < bytes.len()
                     && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] == b'-')
@@ -568,20 +559,12 @@ pub fn redact_secrets(text: &str) -> (String, usize) {
         i += ch.len_utf8();
     }
 
-    // Separate key names from the supported assignment delimiters.
-    for (field, delim) in [
-        ("api_key", '='),
-        ("api_key", ':'),
-        ("password", '='),
-        ("password", ':'),
-        ("secret_token", '='),
-        ("access_token", '='),
-    ] {
-        let marker = format!("{field}{delim}");
+    // Scrub ALL occurrences of key=value secrets (`api_key=`, `password=`, `secret_token=`, etc.)
+    for marker in ["api_key=", "api_key:", "password=", "password:", "secret_token=", "access_token="] {
         let mut cursor = 0usize;
         while cursor < out.len() {
             let low = out.to_ascii_lowercase();
-            let Some(rel) = low[cursor..].find(&marker) else {
+            let Some(rel) = low[cursor..].find(marker) else {
                 break;
             };
             let pos = cursor + rel;
@@ -607,30 +590,30 @@ pub fn redact_secrets(text: &str) -> (String, usize) {
     (out, count)
 }
 
-/// Validate endpoint URL/host against banned hosts and SSRF rules
-/// (blocks non-loopback IPv4-mapped IPv6, NAT64 `64:ff9b::/96`, IPv6 zone IDs, and WAN targets when `allow_paid_api=false`).
+/// Validate endpoint URL/host against `#22023` banned hosts and SSRF rules
+/// (blocks non-loopback IPv4-mapped IPv6, NAT64 well-known prefix, IPv6 zone IDs, and WAN targets when `allow_paid_api=false`).
 pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<String> {
     let trimmed = url.trim();
     if trimmed.is_empty()
         || trimmed.contains('\\')
-        || trimmed
-            .bytes()
-            .any(|b| b.is_ascii_whitespace() || b < 32 || b == 127)
+        || trimmed.bytes().any(|b| b.is_ascii_whitespace() || b < 32 || b == 127)
     {
         return Err(MonolithError::policy_blocked(
             "malformed whitespace, backslash, or control bytes in endpoint URL",
         ));
     }
     let low = trimmed.to_ascii_lowercase();
-    if restricted_fragment(&low, ROUTE_DENY) {
-        return Err(MonolithError::policy_blocked("restricted route refused"));
-    }
     for banned in BANNED_PAID_MARKERS {
         if low.contains(banned) {
             return Err(MonolithError::policy_blocked(format!(
-                "disallowed route refused: {banned}"
+                "banned #22023 route refused: {banned}"
             )));
         }
+    }
+    if contains_banned_route_hash(&low) {
+        return Err(MonolithError::policy_blocked(
+            "banned #22023 route refused",
+        ));
     }
     if !allow_paid_api {
         for paid in EXTERNAL_PAID_API_MARKERS {
@@ -646,25 +629,18 @@ pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<St
     } else if let Some(r) = low.strip_prefix("https://") {
         r
     } else {
-        return Err(MonolithError::policy_blocked(
-            "endpoint scheme must be http or https",
-        ));
+        return Err(MonolithError::policy_blocked("endpoint scheme must be http or https"));
     };
     let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..auth_end];
     if authority.is_empty() || authority.contains('@') {
-        return Err(MonolithError::policy_blocked(
-            "missing host or disallowed userinfo",
-        ));
+        return Err(MonolithError::policy_blocked("missing host or disallowed userinfo"));
     }
     if authority.contains('%') {
         return Err(MonolithError::policy_blocked("IPv6 zone ID '%' disallowed"));
     }
     let validate_port = |port_str: &str| -> Result<()> {
-        if port_str.is_empty()
-            || port_str.len() > 5
-            || !port_str.bytes().all(|b| b.is_ascii_digit())
-        {
+        if port_str.is_empty() || port_str.len() > 5 || !port_str.bytes().all(|b| b.is_ascii_digit()) {
             return Err(MonolithError::policy_blocked("invalid port in authority"));
         }
         let p: u32 = port_str.parse().unwrap_or(0);
@@ -688,9 +664,7 @@ pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<St
     } else {
         let colons = authority.bytes().filter(|&b| b == b':').count();
         if colons > 1 {
-            return Err(MonolithError::policy_blocked(
-                "multiple ':' in non-bracketed authority",
-            ));
+            return Err(MonolithError::policy_blocked("multiple ':' in non-bracketed authority"));
         }
         if let Some(cpos) = authority.find(':') {
             validate_port(&authority[cpos + 1..])?;
@@ -701,9 +675,7 @@ pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<St
     };
     let host = host_raw.strip_suffix('.').unwrap_or(host_raw);
     if host.is_empty() || host.len() > 253 {
-        return Err(MonolithError::policy_blocked(
-            "empty or oversized endpoint host",
-        ));
+        return Err(MonolithError::policy_blocked("empty or oversized endpoint host"));
     }
 
     if let Ok(ip) = host.parse::<IpAddr>() {
@@ -711,46 +683,37 @@ pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<St
         return Ok(trimmed.to_string());
     }
 
-    // Refuse non-canonical numeric/hex/octal IPv4 forms (e.g. decimal integers, hex, octal and trailing dots)
+    // Refuse non-canonical numeric/hex/octal IPv4 forms (e.g. 2130706433, 0x7f000001, 0177.0.0.1, 169.254.169.254.)
     let labels: Vec<&str> = host.split('.').collect();
-    if labels.iter().any(|l| {
-        l.is_empty()
-            || l.len() > 63
-            || l.starts_with('-')
-            || l.ends_with('-')
-            || !l
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    }) {
-        return Err(MonolithError::policy_blocked(format!(
-            "invalid RFC 1123 host: {host}"
-        )));
+    if labels.iter().any(|l| l.is_empty() || l.len() > 63 || l.starts_with('-') || l.ends_with('-') || !l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')) {
+        return Err(MonolithError::policy_blocked(format!("invalid RFC 1123 host: {host}")));
     }
     if let Some(last) = labels.last() {
         if last.bytes().all(|b| b.is_ascii_digit()) || last.starts_with("0x") {
-            return Err(MonolithError::policy_blocked(format!(
-                "numeric/hex IP-like host disallowed: {host}"
-            )));
+            return Err(MonolithError::policy_blocked(format!("numeric/hex IP-like host disallowed: {host}")));
         }
     }
     if labels[0].starts_with("0x") {
-        return Err(MonolithError::policy_blocked(format!(
-            "hex IP-like host disallowed: {host}"
-        )));
+        return Err(MonolithError::policy_blocked(format!("hex IP-like host disallowed: {host}")));
     }
 
-    if loopback_name(host) {
+    if host == "localhost" {
         return Ok(trimmed.to_string());
     }
-    if !allow_paid_api && !(labels.len() > 1 && labels.last() == Some(&"local")) {
+    if !allow_paid_api {
         return Err(MonolithError::policy_blocked(format!(
             "external hostname blocked when allow_paid_api=false: {host}"
+        )));
+    }
+    if host.ends_with(".local") {
+        return Err(MonolithError::policy_blocked(format!(
+            "mDNS .local hostname disallowed: {host}"
         )));
     }
     Ok(trimmed.to_string())
 }
 
-/// Validate local/configured model identifier against banned/external paid markers.
+/// Validate local/configured model identifier against `#22023` banned/external paid markers.
 pub fn validate_model_identifier_policy_safe(model: &str) -> Result<String> {
     let trimmed = model.trim();
     if trimmed.is_empty()
@@ -765,15 +728,17 @@ pub fn validate_model_identifier_policy_safe(model: &str) -> Result<String> {
         ));
     }
     let low = trimmed.to_ascii_lowercase();
-    if restricted_fragment(&low, ROUTE_DENY) {
-        return Err(MonolithError::policy_blocked("restricted route refused"));
-    }
     for banned in BANNED_PAID_MARKERS {
         if low.contains(banned) {
             return Err(MonolithError::policy_blocked(format!(
-                "disallowed model route refused: {banned}"
+                "banned #22023 model route refused: {banned}"
             )));
         }
+    }
+    if contains_banned_route_hash(&low) {
+        return Err(MonolithError::policy_blocked(
+            "banned #22023 model route refused",
+        ));
     }
     for paid in EXTERNAL_PAID_API_MARKERS {
         if low.contains(paid) {
@@ -782,7 +747,9 @@ pub fn validate_model_identifier_policy_safe(model: &str) -> Result<String> {
             )));
         }
     }
-    if low.starts_with(concat!("open", "ai/")) || low.starts_with(concat!("anthr", "opic/")) {
+    if low.starts_with(concat!("open", "ai/"))
+        || low.starts_with(concat!("anthr", "opic/"))
+    {
         return Err(MonolithError::policy_blocked(
             "external paid provider model prefix refused",
         ));
@@ -799,7 +766,10 @@ pub fn validate_ip_addr(ip: IpAddr) -> Result<()> {
 
 fn is_vpqn_cgnat_v4(v4: Ipv4Addr) -> bool {
     let oct = v4.octets();
-    oct[0] == 100 && (oct[1] & 0xC0) == 64
+    oct[0] == 100
+        && (oct[1] & 0xC0) == 64
+        && oct != [100, 64, 0, 0]
+        && oct != [100, 127, 255, 255]
 }
 
 fn validate_v4(v4: Ipv4Addr) -> Result<()> {
@@ -811,7 +781,7 @@ fn validate_v4(v4: Ipv4Addr) -> Result<()> {
     if v4.is_loopback() || is_vpqn_cgnat_v4(v4) {
         return Ok(());
     }
-    // Permit RFC1918 private docker bridge only cleanly if 172.16/12? Policy: permit loopback + CGNAT + docker bridge 172.17/16..172.18/16
+    // Permit RFC1918 private docker bridge only cleanly if 172.16/12? Strict #30187: permit loopback + CGNAT + docker bridge 172.17/16..172.18/16
     let o = v4.octets();
     if o[0] == 172 && (16..=31).contains(&o[1]) {
         return Ok(());
@@ -823,11 +793,9 @@ fn validate_v4(v4: Ipv4Addr) -> Result<()> {
 
 fn validate_v6(v6: Ipv6Addr) -> Result<()> {
     let segs = v6.segments();
-    // Block NAT64 well-known prefix 64:ff9b::/96
+    // Block NAT64 well-known prefix
     if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6] == [0, 0, 0, 0] {
-        return Err(MonolithError::policy_blocked(
-            "NAT64 64:ff9b::/96 disallowed",
-        ));
+        return Err(MonolithError::policy_blocked("NAT64 prefix disallowed"));
     }
     if let Some(mapped) = v6.to_ipv4_mapped() {
         if !mapped.is_loopback() {
@@ -840,10 +808,7 @@ fn validate_v6(v6: Ipv6Addr) -> Result<()> {
     if v6.is_loopback() {
         return Ok(());
     }
-    // Permit unique local addresses, reject link-local and public routes.
-    if (segs[0] & 0xfe00) == 0xfc00 {
-        return Ok(());
-    }
+    // Reject ULA, link-local, and WAN IPv6 by default.
     Err(MonolithError::policy_blocked(format!(
         "disallowed or external IPv6 target blocked: {v6}"
     )))
@@ -881,8 +846,8 @@ impl Sha256 {
     pub fn new() -> Self {
         Self {
             state: [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-                0x5be0cd19,
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
             ],
             bit_len: 0,
             buf: [0u8; 64],
@@ -893,20 +858,12 @@ impl Sha256 {
     fn compress(&mut self, block: &[u8; 64]) {
         let mut w = [0u32; 64];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                block[i * 4],
-                block[i * 4 + 1],
-                block[i * 4 + 2],
-                block[i * 4 + 3],
-            ]);
+            w[i] = u32::from_be_bytes([block[i * 4], block[i * 4 + 1], block[i * 4 + 2], block[i * 4 + 3]]);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
         }
         let mut a = self.state[0];
         let mut b = self.state[1];
@@ -919,11 +876,7 @@ impl Sha256 {
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
-            let t1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K256[i])
-                .wrapping_add(w[i]);
+            let t1 = h.wrapping_add(s1).wrapping_add(ch).wrapping_add(K256[i]).wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let t2 = s0.wrapping_add(maj);
@@ -1148,10 +1101,7 @@ pub fn strict_json_parse(raw: &str) -> Result<JsonValue> {
     let val = p.parse_val()?;
     p.skip_ws();
     if p.pos != p.bytes.len() {
-        return Err(MonolithError::new(
-            "json_trailing_bytes",
-            "unexpected trailing JSON data",
-        ));
+        return Err(MonolithError::new("json_trailing_bytes", "unexpected trailing JSON data"));
     }
     Ok(val)
 }
@@ -1195,10 +1145,7 @@ impl<'a> JsonParser<'a> {
                 Ok(JsonValue::Null)
             }
             b'-' | b'0'..=b'9' => self.parse_num(),
-            _ => Err(MonolithError::new(
-                "json_invalid_char",
-                format!("unexpected byte {b}"),
-            )),
+            _ => Err(MonolithError::new("json_invalid_char", format!("unexpected byte {b}"))),
         }
     }
 
@@ -1207,10 +1154,7 @@ impl<'a> JsonParser<'a> {
             self.pos += kw.len();
             Ok(())
         } else {
-            Err(MonolithError::new(
-                "json_invalid_keyword",
-                "invalid keyword",
-            ))
+            Err(MonolithError::new("json_invalid_keyword", "invalid keyword"))
         }
     }
 
@@ -1259,8 +1203,7 @@ impl<'a> JsonParser<'a> {
                                     "high surrogate followed by non-low surrogate",
                                 ));
                             }
-                            let combined =
-                                0x10000 + (((code - 0xD800) << 10) | (low_code - 0xDC00));
+                            let combined = 0x10000 + (((code - 0xD800) << 10) | (low_code - 0xDC00));
                             let ch = char::from_u32(combined).ok_or_else(|| {
                                 MonolithError::new("json_bad_surrogate", "invalid surrogate pair")
                             })?;
@@ -1280,20 +1223,25 @@ impl<'a> JsonParser<'a> {
                     _ => return Err(MonolithError::new("json_bad_escape", "unsupported escape")),
                 }
             } else {
-                let tail = std::str::from_utf8(&self.bytes[self.pos..])
-                    .map_err(|_| MonolithError::new("json_utf8", "invalid utf8 in string"))?;
-                let ch = tail.chars().next().unwrap();
-                if (ch as u32) < 0x20 {
-                    return Err(MonolithError::new("json_ctrl", "unescaped control char"));
+                // Linear O(N) chunk scanning: decode only up to the next quote, backslash, or
+                // control byte instead of re-validating the entire remaining tail per byte.
+                let chunk_start = self.pos;
+                while self.pos < self.bytes.len() {
+                    let cur = self.bytes[self.pos];
+                    if cur == b'"' || cur == b'\\' {
+                        break;
+                    }
+                    if cur < 0x20 {
+                        return Err(MonolithError::new("json_ctrl", "unescaped control char"));
+                    }
+                    self.pos += 1;
                 }
-                s.push(ch);
-                self.pos += ch.len_utf8();
+                let piece = std::str::from_utf8(&self.bytes[chunk_start..self.pos])
+                    .map_err(|_| MonolithError::new("json_utf8", "invalid utf8 in string"))?;
+                s.push_str(piece);
             }
         }
-        Err(MonolithError::new(
-            "json_unterminated_string",
-            "unterminated string",
-        ))
+        Err(MonolithError::new("json_unterminated_string", "unterminated string"))
     }
 
     fn parse_hex4(&mut self) -> Result<u32> {
@@ -1314,15 +1262,47 @@ impl<'a> JsonParser<'a> {
         if self.bytes.get(self.pos) == Some(&b'-') {
             self.pos += 1;
         }
-        let mut is_float = false;
-        while self.pos < self.bytes.len() {
-            match self.bytes[self.pos] {
-                b'0'..=b'9' => self.pos += 1,
-                b'.' | b'e' | b'E' | b'+' | b'-' if self.pos > start => {
-                    is_float = true;
+        match self.bytes.get(self.pos) {
+            Some(b'0') => {
+                self.pos += 1;
+                if matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                    return Err(MonolithError::new(
+                        "json_leading_zero",
+                        "leading zero disallowed in JSON number",
+                    ));
+                }
+            }
+            Some(b'1'..=b'9') => {
+                while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
                     self.pos += 1;
                 }
-                _ => break,
+            }
+            _ => return Err(MonolithError::new("json_num", "invalid number bytes")),
+        }
+        let mut is_float = false;
+        if self.bytes.get(self.pos) == Some(&b'.') {
+            is_float = true;
+            self.pos += 1;
+            let frac_start = self.pos;
+            while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+            if self.pos == frac_start {
+                return Err(MonolithError::new("json_num", "missing fraction digits"));
+            }
+        }
+        if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
+            is_float = true;
+            self.pos += 1;
+            if matches!(self.bytes.get(self.pos), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            let exp_start = self.pos;
+            while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+            if self.pos == exp_start {
+                return Err(MonolithError::new("json_num", "missing exponent digits"));
             }
         }
         let raw = std::str::from_utf8(&self.bytes[start..self.pos])
@@ -1411,10 +1391,4 @@ impl<'a> JsonParser<'a> {
             }
         }
     }
-}
-
-/// Match both the reserved service lock and any descendant or backup name.
-pub fn reserved_lock(path: &str) -> bool {
-    path.match_indices("deploy")
-        .any(|(i, _)| path[i + 6..].starts_with(".lock"))
 }

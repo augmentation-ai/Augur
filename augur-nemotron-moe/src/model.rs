@@ -1,11 +1,94 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 //! Hybrid Nemotron-H (nemotron_h) forward engine:
 //! - Mamba-2 SSM layer: O(1) constant-size recurrent state (conv1d_state + ssm_state)
 //! - GQA Attention layer: RoPE (standard + YaRN with exact f64 cos/sin) + KV cache
 //! - Latent / Sparse MoE layer: top-k router + shared expert + O(1) mmap-streamed routed experts
 //! - Exact naive f32 reference forward + centered f64 sampling (T=1e-38/1e-39 safe).
+
+#[path = "neuron_fastpath.rs"]
+pub mod neuron_fastpath;
+use neuron_fastpath::{Expert, Runtime};
+
+// Static dispatch keeps index lookups and all instrumentation out of the
+// default dense layer and expert loops, including the reference kernel.
+pub(crate) trait Kernel {
+    fn selected(&mut self, _layer: usize, _expert: usize) {}
+    fn sparse_hit(&self) {}
+    fn reference(&self) -> bool { false }
+    fn fast(&mut self) -> Option<&mut Runtime> { None }
+}
+
+/// Only installed for calibration. Selection counts are independent of
+/// router weight, shared experts, prefetch hints and cached prefix state.
+#[derive(Default)]
+pub(crate) struct RoutingCounts(std::collections::BTreeMap<(usize, usize), u64>);
+
+impl RoutingCounts {
+    fn observe(&mut self, layer: usize, expert: usize) {
+        let n = self.0.entry((layer, expert)).or_default();
+        *n = n.saturating_add(1);
+    }
+
+    pub(crate) fn ranked(self) -> Vec<(usize, usize)> {
+        let mut pairs: Vec<_> = self.0.into_iter().collect();
+        pairs.sort_unstable_by_key(|&(key, n)| (std::cmp::Reverse(n), key));
+        pairs.into_iter().take(256).map(|(key, _)| key).collect()
+    }
+}
+
+#[test]
+fn routing_counts_sort_by_frequency_then_pair_and_bound_output() {
+    let mut counts = RoutingCounts::default();
+    for i in (0..300).rev() {
+        counts.observe(i / 100, i % 100);
+    }
+    counts.observe(2, 99);
+    counts.observe(1, 80);
+    counts.observe(2, 99);
+    let ranked = counts.ranked();
+    assert_eq!(ranked.len(), 256);
+    assert_eq!(&ranked[..4], &[(2, 99), (1, 80), (0, 0), (0, 1)]);
+    assert_eq!(ranked.last(), Some(&(2, 54)));
+}
+
+/// TRACE is chosen once per request. Untraced kernels have no per-expert
+/// trace checks and the ordinary dense request path remains unchanged.
+pub(crate) struct Observed<'a, const TRACE: bool> {
+    pub runtime: Option<&'a mut Runtime>,
+    pub sparse_hits: &'a std::sync::atomic::AtomicU64,
+    pub counts: Option<&'a mut RoutingCounts>,
+}
+
+impl<const TRACE: bool> Kernel for Observed<'_, TRACE> {
+    fn fast(&mut self) -> Option<&mut Runtime> {
+        self.runtime.as_deref_mut()
+    }
+
+    fn selected(&mut self, layer: usize, expert: usize) {
+        if TRACE {
+            if let Some(counts) = &mut self.counts {
+                counts.observe(layer, expert);
+            }
+        }
+    }
+
+    fn sparse_hit(&self) {
+        self.sparse_hits
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+struct Dense(bool);
+
+impl Kernel for Dense {
+    fn reference(&self) -> bool { self.0 }
+}
+
+impl Kernel for Runtime {
+    fn fast(&mut self) -> Option<&mut Runtime> { Some(self) }
+}
 
 use std::f64::consts::PI;
 use std::path::Path;
@@ -74,9 +157,7 @@ impl NemotronConfig {
             num_key_value_heads: 2,
             head_dim: 8,
             max_position_embeddings: 1024,
-            rope: RopeScaling::Standard {
-                theta_base: 10_000.0,
-            },
+            rope: RopeScaling::Standard { theta_base: 10_000.0 },
             num_experts: 4,
             num_experts_per_tok: 2,
             moe_intermediate_size: 32,
@@ -87,10 +168,7 @@ impl NemotronConfig {
         if self.model_type != "nemotron_h" {
             return Err(InferError::policy(
                 "invalid_model_type",
-                format!(
-                    "expected model_type='nemotron_h', got '{}'",
-                    self.model_type
-                ),
+                format!("expected model_type='nemotron_h', got '{}'", self.model_type),
             ));
         }
         if self.hybrid_override_pattern.is_empty() {
@@ -136,9 +214,7 @@ impl NemotronConfig {
         }
         if self.num_attention_heads == 0
             || self.num_key_value_heads == 0
-            || !self
-                .num_attention_heads
-                .is_multiple_of(self.num_key_value_heads)
+            || !self.num_attention_heads.is_multiple_of(self.num_key_value_heads)
             || self.head_dim == 0
             || !self.head_dim.is_multiple_of(2)
             || self.num_attention_heads.checked_mul(self.head_dim) != Some(self.hidden_size)
@@ -248,8 +324,7 @@ impl Nvfp4Linear {
         let rb = nvfp4_row_bytes(self.cols)?;
         let mut out = Vec::with_capacity(self.rows);
         for r in 0..self.rows {
-            let row =
-                dequantize_nvfp4_row(&self.packed[r * rb..(r + 1) * rb], self.cols, self.scale)?;
+            let row = dequantize_nvfp4_row(&self.packed[r * rb..(r + 1) * rb], self.cols, self.scale)?;
             let mut acc = 0.0_f64;
             for (&w, &xv) in row.iter().zip(x.iter()) {
                 acc += f64::from(w) * f64::from(xv);
@@ -487,13 +562,7 @@ fn compute_rope_cos_sin(head_dim: usize, pos: usize, rope: RopeScaling) -> (Vec<
     (cos_v, sin_v)
 }
 
-fn apply_rope_inplace(
-    vec: &mut [f32],
-    num_heads: usize,
-    head_dim: usize,
-    pos: usize,
-    rope: RopeScaling,
-) {
+fn apply_rope_inplace(vec: &mut [f32], num_heads: usize, head_dim: usize, pos: usize, rope: RopeScaling) {
     let half = head_dim / 2;
     let (cos_v, sin_v) = compute_rope_cos_sin(head_dim, pos, rope);
     for h in 0..num_heads {
@@ -537,10 +606,7 @@ fn softmax_f64(logits: &[f32]) -> Vec<f64> {
 /// Centered f64 sampling: handles ultra-small temperatures (T=1e-38 / 1e-39) cleanly without Inf/NaN.
 pub fn sample_token_centered(logits: &[f32], temperature: f64, u_unit: f64) -> Result<usize> {
     if logits.is_empty() {
-        return Err(InferError::policy(
-            "empty_logits",
-            "cannot sample from empty logits",
-        ));
+        return Err(InferError::policy("empty_logits", "cannot sample from empty logits"));
     }
     if !temperature.is_finite() || temperature < 0.0 {
         return Err(InferError::policy(
@@ -795,10 +861,7 @@ pub fn encode_f32_vec_into(buf: &mut Vec<u8>, v: &[f32]) {
 }
 
 impl NemotronModel {
-    pub fn load_verified_pack(
-        pack_dir: &Path,
-        expected_model: &str,
-    ) -> Result<(Self, SimpleTokenizer)> {
+    pub fn load_verified_pack(pack_dir: &Path, expected_model: &str) -> Result<(Self, SimpleTokenizer)> {
         let mut reg = ExpertMmapRegistry::open(pack_dir)?;
         let (cfg, block_kinds, tokenizer) =
             reg.with_verified_expert("manifest.json", |manifest_bytes| {
@@ -882,11 +945,7 @@ impl NemotronModel {
                 if vocab_arr.len() != cfg.vocab_size {
                     return Err(InferError::policy(
                         "vocab_size_mismatch",
-                        format!(
-                            "vocab len {} != vocab_size {}",
-                            vocab_arr.len(),
-                            cfg.vocab_size
-                        ),
+                        format!("vocab len {} != vocab_size {}", vocab_arr.len(), cfg.vocab_size),
                     ));
                 }
                 let mut vocab = Vec::with_capacity(vocab_arr.len());
@@ -1147,13 +1206,13 @@ impl NemotronModel {
         max_new_tokens: usize,
         threads: usize,
         state: &mut HybridState,
-        on_piece: F,
+        on_token: F,
     ) -> Result<String>
     where
         F: FnMut(usize, &str) -> std::result::Result<(), ()>,
     {
         let ids = self.prompt_ids(prompt, tokenizer, state.pos, max_new_tokens)?;
-        self.generate_ids(&ids, tokenizer, max_new_tokens, threads, state, on_piece)
+        self.generate_ids(&ids, tokenizer, max_new_tokens, threads, state, on_token)
     }
 
     /// Consume the exact preflight IDs. Restore the entire hybrid state on abort.
@@ -1164,7 +1223,7 @@ impl NemotronModel {
         max_new_tokens: usize,
         threads: usize,
         state: &mut HybridState,
-        mut on_piece: F,
+        mut on_token: F,
     ) -> Result<String>
     where
         F: FnMut(usize, &str) -> std::result::Result<(), ()>,
@@ -1185,7 +1244,7 @@ impl NemotronModel {
             for _ in 0..max_new_tokens {
                 let id = sample_token_centered(&logits, 0.0, 0.5)?;
                 let piece = &tokenizer.vocab[id];
-                on_piece(id, piece).map_err(|_| {
+                on_token(id, piece).map_err(|_| {
                     InferError::io("stream_aborted", "client disconnected during SSE stream")
                 })?;
                 text.push_str(piece);
@@ -1310,6 +1369,58 @@ impl NemotronModel {
         threads: usize,
         naive_ref: bool,
     ) -> Result<Vec<f32>> {
+        let saved = state.clone();
+        let result = self.forward_inner(token_id, state, threads, &mut Dense(naive_ref), true, &|| Ok(()));
+        if result.is_err() {
+            *state = saved;
+        } else {
+            let kv_width = self.cfg.num_key_value_heads * self.cfg.head_dim;
+            let kv_digest =
+                crate::kv_page::compute_kv_caches_digest(&state.kv_caches, state.pos, kv_width);
+            for st in state.mamba_states.iter_mut().flatten() {
+                st.bound_pos = state.pos;
+                st.bound_kv_digest = Some(kv_digest.clone());
+                st.bound_state_digest = Some(compute_mamba_state_digest(st));
+            }
+        }
+        result
+    }
+
+    /// The server owns this state exclusively and drops it on any error.
+    /// No public page attachment, so avoid copying and hashing all prior KV
+    /// on every token. Only the last prefill position needs vocabulary logits.
+    pub(crate) fn request_step(
+        &mut self,
+        id: usize,
+        state: &mut HybridState,
+        threads: usize,
+        logits: bool,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Vec<f32>> {
+        self.forward_inner(id, state, threads, &mut Dense(false), logits, check)
+    }
+
+    pub(crate) fn planned_step(
+        &mut self,
+        id: usize,
+        state: &mut HybridState,
+        threads: usize,
+        logits: bool,
+        check: &dyn Fn() -> Result<()>,
+        runtime: &mut impl Kernel,
+    ) -> Result<Vec<f32>> {
+        self.forward_inner(id, state, threads, runtime, logits, check)
+    }
+
+    fn forward_inner(
+        &mut self,
+        token_id: usize,
+        state: &mut HybridState,
+        threads: usize,
+        kernel: &mut impl Kernel,
+        need_logits: bool,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Vec<f32>> {
         if token_id >= self.cfg.vocab_size {
             return Err(InferError::policy(
                 "token_out_of_range",
@@ -1340,9 +1451,9 @@ impl NemotronModel {
         for (idx, block) in self.blocks.iter().enumerate() {
             match block {
                 BlockWeights::Mamba2(_) => {
-                    let st = state.mamba_states[idx].as_ref().ok_or_else(|| {
-                        InferError::policy("state_mismatch", "missing mamba state")
-                    })?;
+                    let st = state.mamba_states[idx]
+                        .as_ref()
+                        .ok_or_else(|| InferError::policy("state_mismatch", "missing mamba state"))?;
                     if st.conv_buf.len() != self.cfg.mamba_d_conv * self.cfg.hidden_size
                         || st.b_conv_buf.len() != self.cfg.mamba_d_conv * self.cfg.mamba_d_state
                         || st.c_conv_buf.len() != self.cfg.mamba_d_conv * self.cfg.mamba_d_state
@@ -1369,70 +1480,84 @@ impl NemotronModel {
             }
         }
 
-        let saved_state = state.clone();
-        let res = (|| -> Result<Vec<f32>> {
-            let d = self.cfg.hidden_size;
-            let mut x = self.embed_tokens[token_id * d..(token_id + 1) * d].to_vec();
+        let d = self.cfg.hidden_size;
+        let mut x = self.embed_tokens[token_id * d..(token_id + 1) * d].to_vec();
 
-            for idx in 0..self.blocks.len() {
-                let normed = rms_norm(&x, &self.norm_weights[idx], self.cfg.rms_norm_eps);
-                let delta = match &self.blocks[idx] {
-                    BlockWeights::Mamba2(m) => {
-                        let st = state.mamba_states[idx].as_mut().ok_or_else(|| {
-                            InferError::io("state_mismatch", "missing mamba state")
-                        })?;
-                        Self::forward_mamba2_block(&self.cfg, m, &normed, st, threads, naive_ref)?
+        let naive_ref = kernel.reference();
+        // Request state is private until delivery. Stop even inside a long token.
+        for idx in 0..self.blocks.len() {
+            check()?;
+            let normed = rms_norm(&x, &self.norm_weights[idx], self.cfg.rms_norm_eps);
+            let delta = match &self.blocks[idx] {
+                BlockWeights::Mamba2(m) => {
+                    let st = state.mamba_states[idx]
+                        .as_mut()
+                        .ok_or_else(|| InferError::io("state_mismatch", "missing mamba state"))?;
+                    Self::forward_mamba2_block(&self.cfg, m, &normed, st, threads, naive_ref)?
+                }
+                BlockWeights::Attention(a) => {
+                    let kv = state.kv_caches[idx]
+                        .as_mut()
+                        .ok_or_else(|| InferError::io("state_mismatch", "missing kv cache"))?;
+                    Self::forward_attention_block(
+                        &self.cfg, a, &normed, state.pos, kv, threads, naive_ref,
+                    )?
+                }
+                BlockWeights::Moe(e) => Self::moe_inner(
+                    &self.cfg,
+                    e,
+                    &normed,
+                    self.expert_registry.as_mut(),
+                    threads,
+                    idx,
+                    kernel,
+                )?,
+            };
+            for (dst, &dv) in x.iter_mut().zip(delta.iter()) {
+                *dst += dv;
+            }
+            if need_logits {
+                if let Some(run) = kernel.fast() {
+                    if let Some(margin) = run.exit_margin(idx + 1) {
+                        check()?;
+                        let h = rms_norm(&x, &self.final_norm, self.cfg.rms_norm_eps);
+                        // Exit confidence always uses the entire vocabulary.
+                        if let Ok(scores) = self.lm_head.forward(&h, threads) {
+                            if neuron_fastpath::confident(&scores, margin) {
+                                state.pos += 1;
+                                run.metrics.exits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                return Ok(scores);
+                            }
+                        }
                     }
-                    BlockWeights::Attention(a) => {
-                        let kv = state.kv_caches[idx]
-                            .as_mut()
-                            .ok_or_else(|| InferError::io("state_mismatch", "missing kv cache"))?;
-                        Self::forward_attention_block(
-                            &self.cfg, a, &normed, state.pos, kv, threads, naive_ref,
-                        )?
-                    }
-                    BlockWeights::Moe(e) => Self::forward_moe_block(
-                        &self.cfg,
-                        e,
-                        &normed,
-                        self.expert_registry.as_mut(),
-                        threads,
-                        naive_ref,
-                    )?,
-                };
-                for (dst, &dv) in x.iter_mut().zip(delta.iter()) {
-                    *dst += dv;
                 }
             }
+        }
 
-            let final_h = rms_norm(&x, &self.final_norm, self.cfg.rms_norm_eps);
-            let logits = if naive_ref {
-                self.lm_head.forward_naive_f32(&final_h)?
-            } else {
-                self.lm_head.forward(&final_h, threads)?
-            };
-            if logits.iter().any(|v| !v.is_finite()) {
-                return Err(InferError::policy(
-                    "non_finite_logits",
-                    "forward_token produced non-finite logits",
-                ));
+        if !need_logits {
+            if x.iter().any(|v| !v.is_finite()) {
+                return Err(InferError::policy("non_finite_hidden", "invalid prefill state"));
             }
             state.pos += 1;
-            let kv_width = self.cfg.num_key_value_heads * self.cfg.head_dim;
-            let kv_digest =
-                crate::kv_page::compute_kv_caches_digest(&state.kv_caches, state.pos, kv_width);
-            for st in state.mamba_states.iter_mut().flatten() {
-                st.bound_pos = state.pos;
-                st.bound_kv_digest = Some(kv_digest.clone());
-                st.bound_state_digest = Some(compute_mamba_state_digest(st));
-            }
-            Ok(logits)
-        })();
-
-        if res.is_err() {
-            *state = saved_state;
+            return Ok(Vec::new());
         }
-        res
+        check()?;
+        let final_h = rms_norm(&x, &self.final_norm, self.cfg.rms_norm_eps);
+        let logits = if naive_ref {
+            self.lm_head.forward_naive_f32(&final_h)?
+        } else if let Some(run) = kernel.fast() {
+            run.project(&self.lm_head, &final_h, threads)?
+        } else {
+            self.lm_head.forward(&final_h, threads)?
+        };
+        if logits.iter().any(|v| !v.is_finite()) {
+            return Err(InferError::policy(
+                "non_finite_logits",
+                "forward_token produced non-finite logits",
+            ));
+        }
+        state.pos += 1;
+        Ok(logits)
     }
 
     fn forward_mamba2_block(
@@ -1503,8 +1628,10 @@ impl NemotronModel {
             st.conv_buf.copy_within(src_off..src_off + d, dst_off);
             let s_dst = slot * d_state;
             let s_src = (slot + 1) * d_state;
-            st.b_conv_buf.copy_within(s_src..s_src + d_state, s_dst);
-            st.c_conv_buf.copy_within(s_src..s_src + d_state, s_dst);
+            st.b_conv_buf
+                .copy_within(s_src..s_src + d_state, s_dst);
+            st.c_conv_buf
+                .copy_within(s_src..s_src + d_state, s_dst);
         }
         st.conv_buf[(d_conv - 1) * d..d_conv * d].copy_from_slice(u_cur);
         st.b_conv_buf[(d_conv - 1) * d_state..d_conv * d_state].copy_from_slice(&b_cur);
@@ -1525,10 +1652,7 @@ impl NemotronModel {
             let c_start = b_start + d_state * d_conv;
             (&w.conv_weight[b_start..c_start], &w.conv_weight[c_start..])
         } else {
-            (
-                &w.conv_weight[..d_state * d_conv],
-                &w.conv_weight[..d_state * d_conv],
-            )
+            (&w.conv_weight[..d_state * d_conv], &w.conv_weight[..d_state * d_conv])
         };
         let mut b_act = vec![0.0_f32; d_state];
         let mut c_act = vec![0.0_f32; d_state];
@@ -1536,10 +1660,10 @@ impl NemotronModel {
             let mut b_acc = 0.0_f64;
             let mut c_acc = 0.0_f64;
             for k in 0..d_conv {
-                b_acc +=
-                    f64::from(st.b_conv_buf[k * d_state + s]) * f64::from(b_conv_w[s * d_conv + k]);
-                c_acc +=
-                    f64::from(st.c_conv_buf[k * d_state + s]) * f64::from(c_conv_w[s * d_conv + k]);
+                b_acc += f64::from(st.b_conv_buf[k * d_state + s])
+                    * f64::from(b_conv_w[s * d_conv + k]);
+                c_acc += f64::from(st.c_conv_buf[k * d_state + s])
+                    * f64::from(c_conv_w[s * d_conv + k]);
             }
             b_act[s] = silu(b_acc as f32);
             c_act[s] = silu(c_acc as f32);
@@ -1644,6 +1768,19 @@ impl NemotronModel {
         threads: usize,
         naive_ref: bool,
     ) -> Result<Vec<f32>> {
+        Self::moe_inner(cfg, w, x, expert_reg, threads, 0, &mut Dense(naive_ref))
+    }
+
+    fn moe_inner(
+        cfg: &NemotronConfig,
+        w: &MoeWeights,
+        x: &[f32],
+        expert_reg: Option<&mut ExpertMmapRegistry>,
+        threads: usize,
+        layer: usize,
+        kernel: &mut impl Kernel,
+    ) -> Result<Vec<f32>> {
+        let naive_ref = kernel.reference();
         let d = cfg.hidden_size;
         let inter = cfg.moe_intermediate_size;
         if x.len() != d || x.iter().any(|v| !v.is_finite()) {
@@ -1779,10 +1916,7 @@ impl NemotronModel {
 
         // Top-k mmap-streamed routed experts (peak_live_expert_mmaps == 1)
         let reg = expert_reg.ok_or_else(|| {
-            InferError::policy(
-                "missing_expert_registry",
-                "MoE block requires ExpertMmapRegistry",
-            )
+            InferError::policy("missing_expert_registry", "MoE block requires ExpertMmapRegistry")
         })?;
         let up_bytes = nvfp4_row_bytes(latent_dim)? * inter;
         let down_bytes = nvfp4_row_bytes(inter)? * latent_dim;
@@ -1790,16 +1924,14 @@ impl NemotronModel {
 
         let mut routed_acc = vec![0.0_f32; latent_dim];
         for &(exp_idx, _, sig) in top_k {
+            kernel.selected(layer, exp_idx);
             let rel = &w.expert_rel_paths[exp_idx];
             let weight = (sig / norm_div) * f64::from(w.routed_scaling_factor);
             let exp_out = reg.with_verified_expert(rel, |bytes| {
                 if bytes.len() != expected_expert_bytes {
                     return Err(InferError::policy(
                         "expert_blob_size_mismatch",
-                        format!(
-                            "{rel} len {} != expected {expected_expert_bytes}",
-                            bytes.len()
-                        ),
+                        format!("{rel} len {} != expected {expected_expert_bytes}", bytes.len()),
                     ));
                 }
                 let up_scale = f32::from_le_bytes(bytes[0..4].try_into().unwrap_or([0; 4]));
@@ -1812,6 +1944,16 @@ impl NemotronModel {
                 }
                 let up_packed = &bytes[8..8 + up_bytes];
                 let down_packed = &bytes[8 + up_bytes..];
+                if let Some(run) = kernel.fast() {
+                    if run.active(layer).is_some() {
+                        let expert = Expert {
+                            up: up_packed, down: down_packed, up_scale, down_scale, inter,
+                        };
+                        let output = run.sparse(layer, expert, &routed_in, threads)?;
+                        kernel.sparse_hit();
+                        return Ok(output);
+                    }
+                }
 
                 let h = if naive_ref {
                     let up_lin = Nvfp4Linear {
@@ -1825,6 +1967,9 @@ impl NemotronModel {
                     nvfp4_matvec(up_packed, inter, latent_dim, &routed_in, up_scale, threads)?
                 };
                 let act: Vec<f32> = h.into_iter().map(silu).collect();
+                if let Some(run) = kernel.fast() {
+                    run.observe(layer, &act);
+                }
                 if naive_ref {
                     let down_lin = Nvfp4Linear {
                         packed: down_packed.to_vec(),

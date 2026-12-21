@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 //! CLI entrypoint for augur-nemotron-moe.
 
 use std::collections::BTreeMap;
@@ -18,7 +18,7 @@ use augur_nemotron_moe::security::{
     validate_nvidia_nemotron_provenance, InferError, Result,
 };
 use augur_nemotron_moe::server::{
-    serve_http_once_or_loop_with_threads, serve_unix_socket_requests_with_threads,
+    serve_http_with_trace, serve_unix_with_trace,
     validate_private_http_bind,
 };
 
@@ -33,7 +33,9 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = std::env::args_os().skip(1)
+        .map(|s| s.into_string().map_err(|_| InferError::usage("expected UTF-8 argument")))
+        .collect::<Result<Vec<_>>>()?;
     let Some(cmd) = args.first().map(String::as_str) else {
         return Err(InferError::usage(
             "usage: augur-nemotron-moe <selftest|nvfp4-parity|bench-json|verify-pack|pack-hf|serve>",
@@ -61,11 +63,7 @@ fn run() -> Result<()> {
     }
 }
 
-fn parse_flags(
-    args: &[String],
-    allowed: &[&str],
-    required: &[&str],
-) -> Result<BTreeMap<String, String>> {
+fn parse_flags(args: &[String], allowed: &[&str], required: &[&str]) -> Result<BTreeMap<String, String>> {
     let mut parsed = BTreeMap::new();
     let mut i = 0_usize;
     while i < args.len() {
@@ -192,6 +190,13 @@ fn cmd_serve(args: &[String]) -> Result<()> {
             "--license",
             "--max-requests",
             "--threads",
+            "--export-routing-trace",
+            "--trace-prompt-id",
+            "--neuron-index",
+            "--profile-neurons-out",
+            "--shortlist-margin",
+            "--early-exit-margin",
+            "--early-exit-min-layer",
         ],
         &["--model"],
     )?;
@@ -230,21 +235,29 @@ fn cmd_serve(args: &[String]) -> Result<()> {
         ),
         None => None,
     };
+    let trace = augur_nemotron_moe::server::RoutingTrace::from_flags(
+        &flags, std::path::Path::new(pack_dir),
+    )?;
+    let options = augur_nemotron_moe::model::neuron_fastpath::Options::from_flags(&flags)?;
     if let Some(http_bind) = flags.get("--http-bind") {
-        serve_http_once_or_loop_with_threads(
+        serve_http_with_trace(
             http_bind,
             model,
             &PathBuf::from(pack_dir),
             max_reqs,
             threads,
+            options,
+            trace,
         )
     } else if let Some(sock) = flags.get("--socket") {
-        serve_unix_socket_requests_with_threads(
+        serve_unix_with_trace(
             &PathBuf::from(sock),
             model,
             &PathBuf::from(pack_dir),
             max_reqs,
             threads,
+            options,
+            trace,
         )
     } else {
         Err(InferError::usage("specify --http-bind or --socket"))
@@ -253,20 +266,20 @@ fn cmd_serve(args: &[String]) -> Result<()> {
 
 fn cmd_pack_hf(args: &[String]) -> Result<()> {
     enforce_readonly_gate()?;
-    let mut model_dir: Option<PathBuf> = None;
+    let mut hf_dir: Option<PathBuf> = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut delete_verified_shards = false;
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
             "--hf-dir" => {
-                if model_dir.is_some() {
+                if hf_dir.is_some() {
                     return Err(InferError::usage("duplicate flag: --hf-dir"));
                 }
                 if i + 1 >= args.len() {
                     return Err(InferError::usage("--hf-dir requires a value"));
                 }
-                model_dir = Some(PathBuf::from(&args[i + 1]));
+                hf_dir = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
             "--out-dir" => {
@@ -281,9 +294,7 @@ fn cmd_pack_hf(args: &[String]) -> Result<()> {
             }
             "--delete-verified-shards" => {
                 if delete_verified_shards {
-                    return Err(InferError::usage(
-                        "duplicate flag: --delete-verified-shards",
-                    ));
+                    return Err(InferError::usage("duplicate flag: --delete-verified-shards"));
                 }
                 delete_verified_shards = true;
                 i += 1;
@@ -293,9 +304,9 @@ fn cmd_pack_hf(args: &[String]) -> Result<()> {
             }
         }
     }
-    let model_dir = model_dir.ok_or_else(|| InferError::usage("--hf-dir is required"))?;
+    let hf_dir = hf_dir.ok_or_else(|| InferError::usage("--hf-dir is required"))?;
     let out_dir = out_dir.ok_or_else(|| InferError::usage("--out-dir is required"))?;
-    let summary = pack_hf_dir(&model_dir, &out_dir, delete_verified_shards)?;
+    let summary = pack_hf_dir(&hf_dir, &out_dir, delete_verified_shards)?;
     println!(
         "{{\"ok\":true,\"model_id\":\"{}\",\"shards_processed\":{},\"shards_deleted\":{},\"experts_written\":{}}}",
         summary.model_id, summary.shards_processed, summary.shards_deleted, summary.experts_written

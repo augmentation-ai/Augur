@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 //! Memory-Trie Speculative Drafter: deterministic zero-retrain N-gram / token-span trie
 //! built over paged memories, libraries, and active prompt, with 100% lossless verification.
 
@@ -126,12 +126,12 @@ impl MemoryTrieDrafter {
     }
 
     /// Exact verification hook: guarantees emitted tokens are 100% identical to
-    /// calling `target_next_id` autoregressively step-by-step.
+    /// calling `target_next_token` autoregressively step-by-step.
     pub fn verify_draft<F>(
         &self,
         prefix: &[u32],
         draft: &[u32],
-        mut target_next_id: F,
+        mut target_next_token: F,
     ) -> SpeculativeVerifyResult
     where
         F: FnMut(&[u32]) -> u32,
@@ -141,7 +141,7 @@ impl MemoryTrieDrafter {
         let mut accepted = 0_usize;
 
         for &d_tok in draft {
-            let exact = target_next_id(&cur);
+            let exact = target_next_token(&cur);
             emitted.push(exact);
             cur.push(exact);
             if exact == d_tok {
@@ -156,7 +156,7 @@ impl MemoryTrieDrafter {
         }
 
         // Bonus token after all K draft tokens were accepted
-        let bonus = target_next_id(&cur);
+        let bonus = target_next_token(&cur);
         emitted.push(bonus);
         SpeculativeVerifyResult {
             emitted_tokens: emitted,

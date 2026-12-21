@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 //! augur-nemotron-moe: Pure-Rust Hybrid Nemotron-H (Mamba-2 SSM + GQA + Latent/Sparse MoE),
 //! native NVFP4 SIMD/f64 engine, fast O(1)-per-byte JSON parser, and private HTTP/Unix server.
 
@@ -235,47 +235,32 @@ pub mod kv_page {
                             let (k, v) = ln.split_once('=').ok_or_else(|| {
                                 InferError::policy("corrupt_kv_manifest", "malformed manifest line")
                             })?;
-                            if m_map
-                                .insert(k.trim().to_string(), v.trim().to_string())
-                                .is_some()
-                            {
+                            if m_map.insert(k.trim().to_string(), v.trim().to_string()).is_some() {
                                 return Err(InferError::policy(
                                     "corrupt_kv_manifest",
                                     format!("duplicate manifest key '{}'", k.trim()),
                                 ));
                             }
                         }
-                        if m_map.get("schema").map(String::as_str)
-                            != Some("augur.memcodec.kvpage/1")
+                        if m_map.get("schema").map(String::as_str) != Some("augur.memcodec.kvpage/1")
                             || m_map.len() != 10
                         {
-                            return Err(InferError::policy(
-                                "corrupt_kv_manifest",
-                                "bad manifest schema or extra keys",
-                            ));
+                            return Err(InferError::policy("corrupt_kv_manifest", "bad manifest schema or extra keys"));
                         }
-                        let m_fp = m_map
-                            .get("model_fingerprint")
-                            .map(String::as_str)
-                            .unwrap_or("");
+                        let m_fp = m_map.get("model_fingerprint").map(String::as_str).unwrap_or("");
                         if m_fp != expected_model_fingerprint {
                             return Err(InferError::policy(
                                 "kv_model_fingerprint_mismatch",
                                 format!("manifest model_fingerprint '{m_fp}' != '{expected_model_fingerprint}'"),
                             ));
                         }
-                        if m_map.get("blob_sha256").map(String::as_str)
-                            != Some(file_sha256.as_str())
-                        {
+                        if m_map.get("blob_sha256").map(String::as_str) != Some(file_sha256.as_str()) {
                             return Err(InferError::policy(
                                 "kv_manifest_digest_mismatch",
                                 "manifest blob_sha256 != .kv.bin SHA-256",
                             ));
                         }
-                        let c_sha = m_map
-                            .get("content_sha256")
-                            .map(String::as_str)
-                            .unwrap_or("");
+                        let c_sha = m_map.get("content_sha256").map(String::as_str).unwrap_or("");
                         let derived_key = sha256_hex(format!("{c_sha}:{m_fp}").as_bytes());
                         if m_map.get("page_key").map(String::as_str) != Some(derived_key.as_str())
                             || stem != derived_key
@@ -285,18 +270,11 @@ pub mod kv_page {
                                 "manifest page_key mismatch",
                             ));
                         }
-                        if m_map.get("num_layers").and_then(|s| s.parse::<u32>().ok())
-                            != Some(num_layers)
-                            || m_map
-                                .get("num_kv_heads")
-                                .and_then(|s| s.parse::<u32>().ok())
-                                != Some(num_kv_heads)
-                            || m_map.get("head_dim").and_then(|s| s.parse::<u32>().ok())
-                                != Some(head_dim)
-                            || m_map.get("seq_len").and_then(|s| s.parse::<u32>().ok())
-                                != Some(seq_len)
-                            || m_map.get("generation").and_then(|s| s.parse::<u64>().ok())
-                                != Some(generation)
+                        if m_map.get("num_layers").and_then(|s| s.parse::<u32>().ok()) != Some(num_layers)
+                            || m_map.get("num_kv_heads").and_then(|s| s.parse::<u32>().ok()) != Some(num_kv_heads)
+                            || m_map.get("head_dim").and_then(|s| s.parse::<u32>().ok()) != Some(head_dim)
+                            || m_map.get("seq_len").and_then(|s| s.parse::<u32>().ok()) != Some(seq_len)
+                            || m_map.get("generation").and_then(|s| s.parse::<u64>().ok()) != Some(generation)
                         {
                             return Err(InferError::policy(
                                 "kv_manifest_header_mismatch",
@@ -623,10 +601,7 @@ pub mod kv_page {
         if state.pos != target_start_pos {
             return Err(InferError::policy(
                 "kv_attach_pos_mismatch",
-                format!(
-                    "state.pos {} != target_start_pos {target_start_pos}",
-                    state.pos
-                ),
+                format!("state.pos {} != target_start_pos {target_start_pos}", state.pos),
             ));
         }
         let next_pos = state.pos.checked_add(seq).ok_or_else(|| {
@@ -658,9 +633,11 @@ pub mod kv_page {
             .checked_mul(kv_width)
             .ok_or_else(|| InferError::policy("kv_size_overflow", "kv_width overflow"))?;
         for (l_idx, &block_idx) in attn_indices.iter().enumerate() {
-            let mut layer_cache = state.kv_caches[block_idx].clone().ok_or_else(|| {
-                InferError::policy("kv_state_layout_mismatch", "missing attention kv_cache")
-            })?;
+            let mut layer_cache = state.kv_caches[block_idx]
+                .clone()
+                .ok_or_else(|| {
+                    InferError::policy("kv_state_layout_mismatch", "missing attention kv_cache")
+                })?;
             if layer_cache.k_cache.len() != expected_cur_len
                 || layer_cache.v_cache.len() != expected_cur_len
             {
@@ -957,15 +934,13 @@ pub mod pack_hf {
         cols: usize,
     }
 
-    fn parse_safetensors_shard(shard_bytes: &[u8]) -> Result<BTreeMap<String, RawTensor>> {
+    fn parse_safetensors_shard(
+        shard_bytes: &[u8],
+    ) -> Result<BTreeMap<String, RawTensor>> {
         if shard_bytes.len() < 8 {
-            return Err(InferError::policy(
-                "safetensors_bad_header",
-                "file < 8 bytes",
-            ));
+            return Err(InferError::policy("safetensors_bad_header", "file < 8 bytes"));
         }
-        let header_len =
-            u64::from_le_bytes(shard_bytes[0..8].try_into().unwrap_or([0; 8])) as usize;
+        let header_len = u64::from_le_bytes(shard_bytes[0..8].try_into().unwrap_or([0; 8])) as usize;
         if header_len == 0 || 8 + header_len > shard_bytes.len() || header_len > 64 * 1024 * 1024 {
             return Err(InferError::policy(
                 "safetensors_bad_header_len",
@@ -973,9 +948,9 @@ pub mod pack_hf {
             ));
         }
         let header_json = strict_json_parse(&shard_bytes[8..8 + header_len])?;
-        let header_obj = header_json
-            .as_obj()
-            .ok_or_else(|| InferError::policy("safetensors_bad_header", "header must be object"))?;
+        let header_obj = header_json.as_obj().ok_or_else(|| {
+            InferError::policy("safetensors_bad_header", "header must be object")
+        })?;
         let data_base = 8 + header_len;
         let data_slice = &shard_bytes[data_base..];
         let mut out = BTreeMap::new();
@@ -1054,10 +1029,7 @@ pub mod pack_hf {
         if expected_pos != data_slice.len() {
             return Err(InferError::policy(
                 "unconsumed_shard_bytes",
-                format!(
-                    "safetensors shard has {} trailing unconsumed bytes",
-                    data_slice.len() - expected_pos
-                ),
+                format!("safetensors shard has {} trailing unconsumed bytes", data_slice.len() - expected_pos),
             ));
         }
         Ok(out)
@@ -1065,12 +1037,12 @@ pub mod pack_hf {
 
     /// Streams raw HF SafeTensors shards one-by-one into a verified `augur-nemotron-moe` pack.
     pub fn pack_hf_dir(
-        model_dir: &Path,
+        hf_dir: &Path,
         out_dir: &Path,
         delete_verified_shards: bool,
     ) -> Result<PackHfSummary> {
         enforce_readonly_gate()?;
-        let clean_hf = resolve_abs_path(model_dir)?;
+        let clean_hf = resolve_abs_path(hf_dir)?;
         let clean_out = resolve_abs_path(out_dir)?;
         validate_path_nofollow(&clean_hf)?;
         validate_path_nofollow(&clean_out)?;
@@ -1079,7 +1051,7 @@ pub mod pack_hf {
             || clean_out.starts_with(&clean_hf)
         {
             return Err(InferError::policy(
-                "model_out_overlap",
+                "hf_out_overlap",
                 "--hf-dir and --out-dir must not overlap",
             ));
         }
@@ -1100,10 +1072,7 @@ pub mod pack_hf {
             if rd.next().is_some() {
                 return Err(InferError::policy(
                     "out_dir_occupied",
-                    format!(
-                        "--out-dir {} already exists and is non-empty",
-                        clean_out.display()
-                    ),
+                    format!("--out-dir {} already exists and is non-empty", clean_out.display()),
                 ));
             }
             out_existed_empty = true;
@@ -1124,10 +1093,7 @@ pub mod pack_hf {
             }
         }
         if stage_dir.as_os_str().is_empty() {
-            return Err(InferError::io(
-                "stage_mkdir_failed",
-                "exhausted staging dir attempts",
-            ));
+            return Err(InferError::io("stage_mkdir_failed", "exhausted staging dir attempts"));
         }
         struct StageCleanup(PathBuf);
         impl Drop for StageCleanup {
@@ -1140,11 +1106,11 @@ pub mod pack_hf {
         let _stage_guard = StageCleanup(stage_dir.clone());
 
         let sums_path = clean_hf.join("SHA256SUMS");
-        let model_sums_opt = match fs::symlink_metadata(&sums_path) {
+        let hf_sums_opt = match fs::symlink_metadata(&sums_path) {
             Ok(meta) => {
                 if meta.file_type().is_symlink() || !meta.file_type().is_file() {
                     return Err(InferError::policy(
-                        "model_sha256sums_unsafe",
+                        "hf_sha256sums_unsafe",
                         "input SHA256SUMS must be a regular non-symlink file",
                     ));
                 }
@@ -1157,14 +1123,8 @@ pub mod pack_hf {
                     let mut parts = ln.splitn(2, char::is_whitespace);
                     let hex = parts.next().unwrap_or("").trim().to_ascii_lowercase();
                     let rel = parts.next().unwrap_or("").trim().trim_start_matches('*');
-                    if hex.len() != 64
-                        || !hex.bytes().all(|b| b.is_ascii_hexdigit())
-                        || rel.is_empty()
-                    {
-                        return Err(InferError::policy(
-                            "sha256sums_malformed",
-                            "malformed input SHA256SUMS",
-                        ));
+                    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) || rel.is_empty() {
+                        return Err(InferError::policy("sha256sums_malformed", "malformed input SHA256SUMS"));
                     }
                     if m.insert(rel.to_string(), hex).is_some() {
                         return Err(InferError::policy(
@@ -1178,26 +1138,19 @@ pub mod pack_hf {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => {
                 return Err(InferError::policy(
-                    "model_sha256sums_stat_failed",
+                    "hf_sha256sums_stat_failed",
                     format!("{}: {e}", sums_path.display()),
                 ));
             }
         };
 
-        let cfg_bytes =
-            read_regular_nofollow_bounded(&clean_hf.join("config.json"), 4 * 1024 * 1024)?;
-        if let Some(sums) = &model_sums_opt {
+        let cfg_bytes = read_regular_nofollow_bounded(&clean_hf.join("config.json"), 4 * 1024 * 1024)?;
+        if let Some(sums) = &hf_sums_opt {
             let exp = sums.get("config.json").ok_or_else(|| {
-                InferError::policy(
-                    "model_missing_config_sha256",
-                    "config.json missing from input SHA256SUMS",
-                )
+                InferError::policy("hf_missing_config_sha256", "config.json missing from input SHA256SUMS")
             })?;
             if &sha256_hex(&cfg_bytes) != exp {
-                return Err(InferError::policy(
-                    "model_config_sha256_mismatch",
-                    "config.json SHA-256 mismatch",
-                ));
+                return Err(InferError::policy("hf_config_sha256_mismatch", "config.json SHA-256 mismatch"));
             }
         }
         let cfg_json = strict_json_parse(&cfg_bytes)?;
@@ -1213,10 +1166,9 @@ pub mod pack_hf {
         validate_nvidia_nemotron_provenance(origin, license)?;
 
         let req_usize = |k: &str| -> Result<usize> {
-            let n = cfg_obj
-                .get(k)
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| InferError::policy("invalid_config", format!("missing int {k}")))?;
+            let n = cfg_obj.get(k).and_then(|v| v.as_i64()).ok_or_else(|| {
+                InferError::policy("invalid_config", format!("missing int {k}"))
+            })?;
             usize::try_from(n)
                 .map_err(|_| InferError::policy("invalid_config", format!("negative {k}")))
         };
@@ -1230,7 +1182,9 @@ pub mod pack_hf {
         let pattern = cfg_obj
             .get("hybrid_override_pattern")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| InferError::policy("invalid_config", "missing hybrid_override_pattern"))?
+            .ok_or_else(|| {
+                InferError::policy("invalid_config", "missing hybrid_override_pattern")
+            })?
             .to_string();
 
         let cfg = NemotronConfig {
@@ -1257,39 +1211,24 @@ pub mod pack_hf {
 
         let tok_bytes =
             read_regular_nofollow_bounded(&clean_hf.join("tokenizer.json"), 16 * 1024 * 1024)?;
-        if let Some(sums) = &model_sums_opt {
+        if let Some(sums) = &hf_sums_opt {
             let exp = sums.get("tokenizer.json").ok_or_else(|| {
-                InferError::policy(
-                    "model_missing_tokenizer_sha256",
-                    "tokenizer.json missing from input SHA256SUMS",
-                )
+                InferError::policy("hf_missing_tokenizer_sha256", "tokenizer.json missing from input SHA256SUMS")
             })?;
             if &sha256_hex(&tok_bytes) != exp {
-                return Err(InferError::policy(
-                    "model_tokenizer_sha256_mismatch",
-                    "tokenizer.json SHA-256 mismatch",
-                ));
+                return Err(InferError::policy("hf_tokenizer_sha256_mismatch", "tokenizer.json SHA-256 mismatch"));
             }
             let idx_path = clean_hf.join("model.safetensors.index.json");
             if let Ok(meta) = fs::symlink_metadata(&idx_path) {
                 if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-                    return Err(InferError::policy(
-                        "model_index_unsafe",
-                        "model.safetensors.index.json unsafe",
-                    ));
+                    return Err(InferError::policy("hf_index_unsafe", "model.safetensors.index.json unsafe"));
                 }
                 let idx_bytes = read_regular_nofollow_bounded(&idx_path, 16 * 1024 * 1024)?;
                 let idx_exp = sums.get("model.safetensors.index.json").ok_or_else(|| {
-                    InferError::policy(
-                        "model_missing_index_sha256",
-                        "model.safetensors.index.json missing from SHA256SUMS",
-                    )
+                    InferError::policy("hf_missing_index_sha256", "model.safetensors.index.json missing from SHA256SUMS")
                 })?;
                 if &sha256_hex(&idx_bytes) != idx_exp {
-                    return Err(InferError::policy(
-                        "model_index_sha256_mismatch",
-                        "model.safetensors.index.json SHA-256 mismatch",
-                    ));
+                    return Err(InferError::policy("hf_index_sha256_mismatch", "model.safetensors.index.json SHA-256 mismatch"));
                 }
             }
         }
@@ -1326,8 +1265,7 @@ pub mod pack_hf {
         for entry in fs::read_dir(&clean_hf).map_err(|e| {
             InferError::io("read_dir_failed", format!("{}: {e}", clean_hf.display()))
         })? {
-            let entry =
-                entry.map_err(|e| InferError::io("read_dir_entry_failed", format!("{e}")))?;
+            let entry = entry.map_err(|e| InferError::io("read_dir_entry_failed", format!("{e}")))?;
             let p = entry.path();
             if p.extension().and_then(|x| x.to_str()) == Some("safetensors") {
                 let meta = fs::symlink_metadata(&p).map_err(|e| {
@@ -1362,36 +1300,23 @@ pub mod pack_hf {
         let inter = cfg.moe_intermediate_size;
         let d_state = cfg.mamba_d_state;
         let d_conv = cfg.mamba_d_conv;
-        let exp_bytes = 8
-            + crate::nvfp4::nvfp4_matrix_bytes(inter, d)?
-            + crate::nvfp4::nvfp4_matrix_bytes(d, inter)?;
+        let exp_bytes = 8 + crate::nvfp4::nvfp4_matrix_bytes(inter, d)? + crate::nvfp4::nvfp4_matrix_bytes(d, inter)?;
 
         for shard_path in &shard_paths {
             let pre_meta = fs::symlink_metadata(shard_path).map_err(|e| {
-                InferError::policy(
-                    "shard_stat_failed",
-                    format!("{}: {e}", shard_path.display()),
-                )
+                InferError::policy("shard_stat_failed", format!("{}: {e}", shard_path.display()))
             })?;
             let mapped = MmapFile::open_readonly_settled(shard_path)?;
-            if let Some(sums) = &model_sums_opt {
+            if let Some(sums) = &hf_sums_opt {
                 let fname = shard_path
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .ok_or_else(|| {
-                        InferError::policy("shard_bad_name", "non-UTF8 shard filename")
-                    })?;
+                    .ok_or_else(|| InferError::policy("shard_bad_name", "non-UTF8 shard filename"))?;
                 let want_hex = sums.get(fname).ok_or_else(|| {
-                    InferError::policy(
-                        "missing_shard_sha256",
-                        format!("shard '{fname}' not in SHA256SUMS"),
-                    )
+                    InferError::policy("missing_shard_sha256", format!("shard '{fname}' not in SHA256SUMS"))
                 })?;
                 if &sha256_hex(mapped.as_bytes()) != want_hex {
-                    return Err(InferError::policy(
-                        "shard_sha256_mismatch",
-                        format!("shard '{fname}' SHA-256 mismatch"),
-                    ));
+                    return Err(InferError::policy("shard_sha256_mismatch", format!("shard '{fname}' SHA-256 mismatch")));
                 }
             }
             let parsed = parse_safetensors_shard(mapped.as_bytes())?;
@@ -1408,21 +1333,16 @@ pub mod pack_hf {
                                     {
                                         return Err(InferError::policy(
                                             "expert_index_oob",
-                                            format!(
-                                                "expert ({b_idx},{e_idx}) invalid or out of range"
-                                            ),
+                                            format!("expert ({b_idx},{e_idx}) invalid or out of range"),
                                         ));
                                     }
                                     if written_experts.contains_key(&(b_idx, e_idx)) {
                                         return Err(InferError::policy(
                                             "duplicate_expert_tensor",
-                                            format!(
-                                                "duplicate tensor for expert ({b_idx},{e_idx})"
-                                            ),
+                                            format!("duplicate tensor for expert ({b_idx},{e_idx})"),
                                         ));
                                     }
-                                    let entry =
-                                        expert_parts.entry((b_idx, e_idx)).or_insert((None, None));
+                                    let entry = expert_parts.entry((b_idx, e_idx)).or_insert((None, None));
                                     if proj == "up_proj.weight" {
                                         if entry.0.is_some() || t.rows != inter || t.cols != d {
                                             return Err(InferError::policy(
@@ -1446,18 +1366,12 @@ pub mod pack_hf {
                                         ));
                                     }
                                     if entry.0.is_some() && entry.1.is_some() {
-                                        let (up_opt, down_opt) =
-                                            expert_parts.remove(&(b_idx, e_idx)).unwrap();
+                                        let (up_opt, down_opt) = expert_parts.remove(&(b_idx, e_idx)).unwrap();
                                         let up = up_opt.unwrap();
                                         let down = down_opt.unwrap();
-                                        let up_lin =
-                                            Nvfp4Linear::from_f32(&up.vals, up.rows, up.cols)?;
-                                        let down_lin = Nvfp4Linear::from_f32(
-                                            &down.vals, down.rows, down.cols,
-                                        )?;
-                                        let mut buf = Vec::with_capacity(
-                                            8 + up_lin.packed.len() + down_lin.packed.len(),
-                                        );
+                                        let up_lin = Nvfp4Linear::from_f32(&up.vals, up.rows, up.cols)?;
+                                        let down_lin = Nvfp4Linear::from_f32(&down.vals, down.rows, down.cols)?;
+                                        let mut buf = Vec::with_capacity(8 + up_lin.packed.len() + down_lin.packed.len());
                                         buf.extend_from_slice(&up_lin.scale.to_le_bytes());
                                         buf.extend_from_slice(&down_lin.scale.to_le_bytes());
                                         buf.extend_from_slice(&up_lin.packed);
@@ -1480,40 +1394,25 @@ pub mod pack_hf {
                     }
                 }
                 if tensors.contains_key(&name) {
-                    return Err(InferError::policy(
-                        "duplicate_tensor",
-                        format!("duplicate tensor '{name}'"),
-                    ));
+                    return Err(InferError::policy("duplicate_tensor", format!("duplicate tensor '{name}'")));
                 }
                 tensors.insert(name, t);
             }
 
             drop(mapped);
-            verified_shards.push((
-                shard_path.clone(),
-                pre_meta.dev(),
-                pre_meta.ino(),
-                pre_meta.len(),
-            ));
+            verified_shards.push((shard_path.clone(), pre_meta.dev(), pre_meta.ino(), pre_meta.len()));
             shards_processed += 1;
         }
 
         // Write weights.bin (ANM1) with strict shape checks
-        let take_t = |map: &mut BTreeMap<String, RawTensor>,
-                      name: &str,
-                      rows: usize,
-                      cols: usize|
-         -> Result<RawTensor> {
+        let take_t = |map: &mut BTreeMap<String, RawTensor>, name: &str, rows: usize, cols: usize| -> Result<RawTensor> {
             let t = map.remove(name).ok_or_else(|| {
                 InferError::policy("missing_tensor", format!("missing required tensor {name}"))
             })?;
             if t.rows != rows || t.cols != cols || t.vals.len() != rows * cols {
                 return Err(InferError::policy(
                     "tensor_shape_mismatch",
-                    format!(
-                        "{name}: shape ({},{}) != expected ({rows},{cols})",
-                        t.rows, t.cols
-                    ),
+                    format!("{name}: shape ({},{}) != expected ({rows},{cols})", t.rows, t.cols),
                 ));
             }
             Ok(t)
@@ -1525,12 +1424,7 @@ pub mod pack_hf {
 
         let mut expected_experts = 0usize;
         for (b_idx, &kind) in block_kinds.iter().enumerate() {
-            let norm_w = take_t(
-                &mut tensors,
-                &format!("model.layers.{b_idx}.input_layernorm.weight"),
-                d,
-                1,
-            )?;
+            let norm_w = take_t(&mut tensors, &format!("model.layers.{b_idx}.input_layernorm.weight"), d, 1)?;
             encode_f32_vec_into(&mut w_buf, &norm_w.vals);
             match kind {
                 HybridBlockKind::Mamba2 => {
@@ -1540,27 +1434,14 @@ pub mod pack_hf {
                         ("c_proj.weight", d_state, d),
                         ("dt_proj.weight", d, d),
                     ] {
-                        let t = take_t(
-                            &mut tensors,
-                            &format!("model.layers.{b_idx}.mixer.{suffix}"),
-                            r,
-                            c,
-                        )?;
-                        encode_nvfp4_into(
-                            &mut w_buf,
-                            &Nvfp4Linear::from_f32(&t.vals, t.rows, t.cols)?,
-                        );
+                        let t = take_t(&mut tensors, &format!("model.layers.{b_idx}.mixer.{suffix}"), r, c)?;
+                        encode_nvfp4_into(&mut w_buf, &Nvfp4Linear::from_f32(&t.vals, t.rows, t.cols)?);
                     }
                     let cw_name = format!("model.layers.{b_idx}.mixer.conv_weight");
                     let cw = tensors.remove(&cw_name).ok_or_else(|| {
-                        InferError::policy(
-                            "missing_tensor",
-                            format!("missing required tensor {cw_name}"),
-                        )
+                        InferError::policy("missing_tensor", format!("missing required tensor {cw_name}"))
                     })?;
-                    if !((cw.rows == d + 2 * d_state && cw.cols == d_conv)
-                        || (cw.rows == d && cw.cols == d_conv))
-                    {
+                    if !((cw.rows == d + 2 * d_state && cw.cols == d_conv) || (cw.rows == d && cw.cols == d_conv)) {
                         return Err(InferError::policy(
                             "tensor_shape_mismatch",
                             format!("{cw_name}: shape ({},{}) invalid", cw.rows, cw.cols),
@@ -1568,20 +1449,10 @@ pub mod pack_hf {
                     }
                     encode_f32_vec_into(&mut w_buf, &cw.vals);
                     for suffix in ["a_log", "dt_bias", "d_skip", "norm.weight"] {
-                        let t = take_t(
-                            &mut tensors,
-                            &format!("model.layers.{b_idx}.mixer.{suffix}"),
-                            d,
-                            1,
-                        )?;
+                        let t = take_t(&mut tensors, &format!("model.layers.{b_idx}.mixer.{suffix}"), d, 1)?;
                         encode_f32_vec_into(&mut w_buf, &t.vals);
                     }
-                    let out_t = take_t(
-                        &mut tensors,
-                        &format!("model.layers.{b_idx}.mixer.out_proj.weight"),
-                        d,
-                        d,
-                    )?;
+                    let out_t = take_t(&mut tensors, &format!("model.layers.{b_idx}.mixer.out_proj.weight"), d, d)?;
                     encode_nvfp4_into(
                         &mut w_buf,
                         &Nvfp4Linear::from_f32(&out_t.vals, out_t.rows, out_t.cols)?,
@@ -1594,47 +1465,18 @@ pub mod pack_hf {
                         ("v_proj.weight", kv_w, d),
                         ("o_proj.weight", d, d),
                     ] {
-                        let t = take_t(
-                            &mut tensors,
-                            &format!("model.layers.{b_idx}.self_attn.{suffix}"),
-                            r,
-                            c,
-                        )?;
-                        encode_nvfp4_into(
-                            &mut w_buf,
-                            &Nvfp4Linear::from_f32(&t.vals, t.rows, t.cols)?,
-                        );
+                        let t = take_t(&mut tensors, &format!("model.layers.{b_idx}.self_attn.{suffix}"), r, c)?;
+                        encode_nvfp4_into(&mut w_buf, &Nvfp4Linear::from_f32(&t.vals, t.rows, t.cols)?);
                     }
                 }
                 HybridBlockKind::Moe => {
                     expected_experts += cfg.num_experts;
-                    let r_t = take_t(
-                        &mut tensors,
-                        &format!("model.layers.{b_idx}.mlp.router.weight"),
-                        cfg.num_experts,
-                        d,
-                    )?;
+                    let r_t = take_t(&mut tensors, &format!("model.layers.{b_idx}.mlp.router.weight"), cfg.num_experts, d)?;
                     encode_f32_vec_into(&mut w_buf, &r_t.vals);
-                    let su_t = take_t(
-                        &mut tensors,
-                        &format!("model.layers.{b_idx}.mlp.shared_up.weight"),
-                        inter,
-                        d,
-                    )?;
-                    encode_nvfp4_into(
-                        &mut w_buf,
-                        &Nvfp4Linear::from_f32(&su_t.vals, su_t.rows, su_t.cols)?,
-                    );
-                    let sd_t = take_t(
-                        &mut tensors,
-                        &format!("model.layers.{b_idx}.mlp.shared_down.weight"),
-                        d,
-                        inter,
-                    )?;
-                    encode_nvfp4_into(
-                        &mut w_buf,
-                        &Nvfp4Linear::from_f32(&sd_t.vals, sd_t.rows, sd_t.cols)?,
-                    );
+                    let su_t = take_t(&mut tensors, &format!("model.layers.{b_idx}.mlp.shared_up.weight"), inter, d)?;
+                    encode_nvfp4_into(&mut w_buf, &Nvfp4Linear::from_f32(&su_t.vals, su_t.rows, su_t.cols)?);
+                    let sd_t = take_t(&mut tensors, &format!("model.layers.{b_idx}.mlp.shared_down.weight"), d, inter)?;
+                    encode_nvfp4_into(&mut w_buf, &Nvfp4Linear::from_f32(&sd_t.vals, sd_t.rows, sd_t.cols)?);
                 }
             }
         }
@@ -1651,10 +1493,7 @@ pub mod pack_hf {
         let fn_t = take_t(&mut tensors, "model.norm.weight", d, 1)?;
         encode_f32_vec_into(&mut w_buf, &fn_t.vals);
         let lm_t = take_t(&mut tensors, "lm_head.weight", cfg.vocab_size, d)?;
-        encode_nvfp4_into(
-            &mut w_buf,
-            &Nvfp4Linear::from_f32(&lm_t.vals, lm_t.rows, lm_t.cols)?,
-        );
+        encode_nvfp4_into(&mut w_buf, &Nvfp4Linear::from_f32(&lm_t.vals, lm_t.rows, lm_t.cols)?);
 
         if let Some((extra_name, _)) = tensors.iter().next() {
             return Err(InferError::policy(
@@ -1693,10 +1532,7 @@ pub mod pack_hf {
         for (rel, hex) in written_experts.values() {
             let m_exp = MmapFile::open_readonly_settled(&stage_dir.join(rel))?;
             if &sha256_hex(m_exp.as_bytes()) != hex {
-                return Err(InferError::policy(
-                    "pack_cube_verify_failed",
-                    format!("SHA-256 mismatch for {rel}"),
-                ));
+                return Err(InferError::policy("pack_cube_verify_failed", format!("SHA-256 mismatch for {rel}")));
             }
             sums_lines.push(format!("{hex}  {rel}"));
         }
@@ -1717,10 +1553,7 @@ pub mod pack_hf {
                 .map_err(|e| InferError::io("out_rmdir_failed", e.to_string()))?;
         }
         fs::rename(&stage_dir, &clean_out).map_err(|e| {
-            InferError::io(
-                "pack_promote_failed",
-                format!("{}: {e}", clean_out.display()),
-            )
+            InferError::io("pack_promote_failed", format!("{}: {e}", clean_out.display()))
         })?;
         let _verified_out = NemotronModel::load_verified_pack(&clean_out, &cfg.model_name)?;
 
@@ -1729,10 +1562,7 @@ pub mod pack_hf {
         if delete_verified_shards {
             for (shard_path, pre_dev, pre_ino, pre_len) in &verified_shards {
                 let meta = fs::symlink_metadata(shard_path).map_err(|e| {
-                    InferError::policy(
-                        "shard_delete_stat_failed",
-                        format!("{}: {e}", shard_path.display()),
-                    )
+                    InferError::policy("shard_delete_stat_failed", format!("{}: {e}", shard_path.display()))
                 })?;
                 if !meta.file_type().is_file()
                     || meta.file_type().is_symlink()
@@ -1743,23 +1573,17 @@ pub mod pack_hf {
                 {
                     return Err(InferError::policy(
                         "shard_delete_identity_changed",
-                        format!(
-                            "refusing to delete changed or linked shard {}",
-                            shard_path.display()
-                        ),
+                        format!("refusing to delete changed or linked shard {}", shard_path.display()),
                     ));
                 }
                 if !shard_path.starts_with(&clean_hf) {
                     return Err(InferError::policy(
-                        "shard_delete_outside_model_dir",
+                        "shard_delete_outside_hf_dir",
                         "refusing to delete shard outside --hf-dir",
                     ));
                 }
                 fs::remove_file(shard_path).map_err(|e| {
-                    InferError::io(
-                        "shard_delete_failed",
-                        format!("{}: {e}", shard_path.display()),
-                    )
+                    InferError::io("shard_delete_failed", format!("{}: {e}", shard_path.display()))
                 })?;
                 shards_deleted += 1;
             }

@@ -1,0 +1,96 @@
+{
+  "negative": {
+    "gate1_instant_learning": {
+      "arm_b_delta": 0.0,
+      "bootstrap_ci_low": 0.0,
+      "jev_receipt_sha256": "1e117ff2cd74b18a4153c04d5f6dc488da5f43f525bbbe6495ea8267f1773c0d",
+      "mcnemar_p": 1.0,
+      "paired_n": 120,
+      "passed": false,
+      "retention_regressions": 0
+    },
+    "gate2_cpu_floor": {
+      "arm64_rss_mib": 3600.0,
+      "arm64_tok_s": 6.2,
+      "passed": false,
+      "tokens_measured": 1200,
+      "x86_64_rss_mib": 9400.0,
+      "x86_64_tok_s": 14.5
+    },
+    "gate3_affect_criticality": {
+      "alpha_mle": 2.4427,
+      "branching_sigma_mle": 1.0806,
+      "calibration_exploding_b16": 1.0,
+      "calibration_subcritical_b05": 0.9832,
+      "endocrine_active_count": 0,
+      "idle_writes_per_min": 94.0,
+      "panksepp_active_count": 4,
+      "passed": false,
+      "policy_diffs": 0
+    },
+    "gate4_minds_eye": {
+      "jev_receipt_sha256": "8a6cf356b4438bdfa2dbb374a52a28697437933342d82a97270d960238471cf3",
+      "mcnemar_p": 1.0,
+      "paired_n": 60,
+      "passed": false,
+      "spatial_delta": 0.0
+    },
+    "gate5_governed_morph_safety": {
+      "approved_hosts_only": false,
+      "owner_approved": false,
+      "passed": false,
+      "signed": false
+    },
+    "overall_pass": false,
+    "receipt_kind": "oracle_calibration",
+    "schema_version": "augur.falsification-receipt/1",
+    "stage": 0
+  },
+  "positive": {
+    "gate1_instant_learning": {
+      "arm_b_delta": 0.35,
+      "bootstrap_ci_low": 0.275,
+      "jev_receipt_sha256": "6e1226316158431c478215ed95d17f928cf4d62f60a49394e86cebafed09c9d1",
+      "mcnemar_p": 4.547473508864641e-13,
+      "paired_n": 120,
+      "passed": true,
+      "retention_regressions": 0
+    },
+    "gate2_cpu_floor": {
+      "arm64_rss_mib": 1480.0,
+      "arm64_tok_s": 28.4,
+      "passed": true,
+      "tokens_measured": 1200,
+      "x86_64_rss_mib": null,
+      "x86_64_tok_s": null
+    },
+    "gate3_affect_criticality": {
+      "alpha_mle": 1.3877,
+      "branching_sigma_mle": 1.058,
+      "calibration_exploding_b16": 1.5964,
+      "calibration_subcritical_b05": 0.5529,
+      "endocrine_active_count": 6,
+      "idle_writes_per_min": 0.05,
+      "panksepp_active_count": 7,
+      "passed": true,
+      "policy_diffs": 7
+    },
+    "gate4_minds_eye": {
+      "jev_receipt_sha256": "ea8e616fe455892e759f9efc3bcbd1e9eca4c29097f11d7bc203150b6ba9d761",
+      "mcnemar_p": 1.862645149230957e-09,
+      "paired_n": 60,
+      "passed": true,
+      "spatial_delta": 0.5
+    },
+    "gate5_governed_morph_safety": {
+      "approved_hosts_only": true,
+      "owner_approved": true,
+      "passed": true,
+      "signed": true
+    },
+    "overall_pass": true,
+    "receipt_kind": "oracle_calibration",
+    "schema_version": "augur.falsification-receipt/1",
+    "stage": 0
+  }
+}

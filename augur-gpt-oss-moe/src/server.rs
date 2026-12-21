@@ -1,6 +1,5 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! Hardened Unix domain socket (`0600` atomic `MOVED_TO` + `O_NOFOLLOW` flock lock,
 //! 100ms-polled multi-turn bounded NDJSON line framing) and strictly private HTTP/1.1
@@ -53,6 +52,7 @@ struct DaemonCtx<'a> {
     active_clients: &'a AtomicUsize,
     infer_lock: &'a Mutex<()>,
     req_seq: &'a AtomicU64,
+    disconnect_aborts: AtomicU64,
 }
 
 pub struct SocketGuard {
@@ -85,10 +85,7 @@ pub fn bind_unix_listener_0600(sock_path: &Path) -> Result<(UnixListener, Socket
     let abs_sock = resolve_nofollow_path(sock_path)?;
 
     let parent = abs_sock.parent().ok_or_else(|| {
-        InferError::policy(
-            "invalid_socket_path",
-            "socket path missing parent directory",
-        )
+        InferError::policy("invalid_socket_path", "socket path missing parent directory")
     })?;
     let clean_parent = validate_dir_nofollow(parent)?;
     let fname = abs_sock.file_name().ok_or_else(|| {
@@ -147,10 +144,7 @@ pub fn bind_unix_listener_0600(sock_path: &Path) -> Result<(UnixListener, Socket
                 if UnixStream::connect(&canon_sock).is_ok() {
                     return Err(InferError::policy(
                         "socket_already_active",
-                        format!(
-                            "active daemon already listening at {}",
-                            canon_sock.display()
-                        ),
+                        format!("active daemon already listening at {}", canon_sock.display()),
                     ));
                 }
                 std::fs::remove_file(&canon_sock).map_err(|e| {
@@ -244,11 +238,7 @@ pub fn bind_unix_listener_0600(sock_path: &Path) -> Result<(UnixListener, Socket
         let _ = std::fs::remove_dir(&tmp_dir);
         return Err(InferError::new(
             "socket_bind_failed",
-            format!(
-                "rename {} -> {}: {e}",
-                tmp_sock.display(),
-                canon_sock.display()
-            ),
+            format!("rename {} -> {}: {e}", tmp_sock.display(), canon_sock.display()),
         ));
     }
     drop(dir_file);
@@ -280,9 +270,9 @@ pub fn validate_http_bind_addr(raw: &str) -> Result<SocketAddr> {
     let allowed = match addr {
         SocketAddr::V4(v4) => {
             let ip = *v4.ip();
-            ip == Ipv4Addr::from([127, 0, 0, 1]) || ip == Ipv4Addr::new(172, 18, 0, 1)
+            ip == Ipv4Addr::LOCALHOST || ip == Ipv4Addr::new(172, 18, 0, 1)
         }
-        SocketAddr::V6(v6) => *v6.ip() == Ipv6Addr::from(1u128) && v6.scope_id() == 0,
+        SocketAddr::V6(v6) => *v6.ip() == Ipv6Addr::LOCALHOST && v6.scope_id() == 0,
     };
     if !allowed {
         let ip_s = match addr.ip() {
@@ -317,29 +307,62 @@ fn is_http_tchar(b: u8) -> bool {
 fn http_err_json(code: &str, msg: &str) -> String {
     let mut err_obj = BTreeMap::new();
     err_obj.insert("message".to_string(), JsonValue::Str(msg.to_string()));
-    err_obj.insert(
-        "type".to_string(),
-        JsonValue::Str("invalid_request_error".to_string()),
-    );
+    err_obj.insert("type".to_string(), JsonValue::Str("invalid_request_error".to_string()));
     err_obj.insert("code".to_string(), JsonValue::Str(code.to_string()));
     let mut root = BTreeMap::new();
     root.insert("error".to_string(), JsonValue::Obj(err_obj));
     JsonValue::Obj(root).to_json_string()
 }
 
-fn write_http_response(stream: &mut TcpStream, status: u16, reason: &str, body: &str) {
+fn write_http_response(stream: &mut impl Write, status: u16, reason: &str, body: &str) -> bool {
     let hdr = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all(hdr.as_bytes());
-    let _ = stream.write_all(body.as_bytes());
-    let _ = stream.flush();
+    stream.write_all(hdr.as_bytes())
+        .and_then(|_| stream.write_all(body.as_bytes()))
+        .and_then(|_| stream.flush())
+        .is_ok()
 }
 
 pub fn read_http_request(
     stream: &mut TcpStream,
     shutdown: &AtomicBool,
+) -> std::result::Result<(String, String, Vec<u8>), (u16, String)> {
+    read_with_planner(stream, shutdown, &mut Planner::default())
+}
+
+#[derive(Default)]
+struct Planner {
+    off: bool,
+    seen: usize,
+    hints: Vec<(usize, usize)>,
+}
+
+impl Planner {
+    fn header(&mut self, key: &str, value: &str) {
+        if key.eq_ignore_ascii_case("x-augur-early-exit-policy") {
+            self.off |= value.eq_ignore_ascii_case("off");
+        } else if key.eq_ignore_ascii_case("x-augur-prefetch-experts") {
+            for pair in value.split(',').take(64 - self.seen) {
+                self.seen += 1;
+                let Some((l, e)) = pair.trim_matches([' ', '\t']).split_once(':') else { continue };
+                let number = |s: &str| {
+                    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) { return None; }
+                    s.parse::<usize>().ok()
+                };
+                if let (Some(layer), Some(expert)) = (number(l), number(e)) {
+                    self.hints.push((layer, expert));
+                }
+            }
+        }
+    }
+}
+
+fn read_with_planner(
+    stream: &mut TcpStream,
+    shutdown: &AtomicBool,
+    planner: &mut Planner,
 ) -> std::result::Result<(String, String, Vec<u8>), (u16, String)> {
     let deadline = Instant::now() + Duration::from_secs(HTTP_CLIENT_TIMEOUT_SECS);
     let mut buf: Vec<u8> = Vec::with_capacity(4096);
@@ -356,16 +379,10 @@ pub fn read_http_request(
             ));
         }
         if shutdown.load(Ordering::Acquire) || DAEMON_SIGNAL_STOP.load(Ordering::Acquire) {
-            return Err((
-                503,
-                http_err_json("server_shutdown", "server shutting down"),
-            ));
+            return Err((503, http_err_json("server_shutdown", "server shutting down")));
         }
         if Instant::now() >= deadline {
-            return Err((
-                408,
-                http_err_json("request_timeout", "HTTP request header timeout"),
-            ));
+            return Err((408, http_err_json("request_timeout", "HTTP request header timeout")));
         }
         match stream.read(&mut chunk) {
             Ok(0) => {
@@ -384,58 +401,33 @@ pub fn read_http_request(
                 buf.extend_from_slice(&chunk[..n]);
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
-            Err(e) => {
-                return Err((
-                    400,
-                    http_err_json("read_error", &format!("read error: {e}")),
-                ))
-            }
+            Err(e) => return Err((400, http_err_json("read_error", &format!("read error: {e}")))),
         }
     };
 
     let hdr_total = hdr_end + 4;
-    let hdr_str = std::str::from_utf8(&buf[..hdr_end]).map_err(|_| {
-        (
-            400,
-            http_err_json("invalid_utf8", "HTTP headers must be UTF-8"),
-        )
-    })?;
+    let hdr_str = std::str::from_utf8(&buf[..hdr_end])
+        .map_err(|_| (400, http_err_json("invalid_utf8", "HTTP headers must be UTF-8")))?;
     let mut lines = hdr_str.split("\r\n");
-    let req_line = lines.next().ok_or_else(|| {
-        (
-            400,
-            http_err_json("malformed_http", "missing HTTP request line"),
-        )
-    })?;
+    let req_line = lines
+        .next()
+        .ok_or_else(|| (400, http_err_json("malformed_http", "missing HTTP request line")))?;
     if req_line.contains('\r') || req_line.contains('\n') {
-        return Err((
-            400,
-            http_err_json("malformed_http", "bare CR/LF in request line"),
-        ));
+        return Err((400, http_err_json("malformed_http", "bare CR/LF in request line")));
     }
     let mut parts = req_line.split(' ');
     let (Some(method), Some(raw_target), Some(version), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        return Err((
-            400,
-            http_err_json("malformed_http", "invalid HTTP request line"),
-        ));
+        return Err((400, http_err_json("malformed_http", "invalid HTTP request line")));
     };
-    if method.is_empty()
-        || !matches!(version, "HTTP/1.1" | "HTTP/1.0")
-        || !raw_target.starts_with('/')
-    {
+    if method.is_empty() || !matches!(version, "HTTP/1.1" | "HTTP/1.0") || !raw_target.starts_with('/') {
         return Err((
             400,
             http_err_json("malformed_http", "unsupported HTTP version or target"),
         ));
     }
-    let path = raw_target
-        .split('?')
-        .next()
-        .unwrap_or(raw_target)
-        .to_string();
+    let path = raw_target.split('?').next().unwrap_or(raw_target).to_string();
     let method = method.to_string();
 
     let mut content_len: Option<usize> = None;
@@ -446,10 +438,7 @@ pub fn read_http_request(
         }
         hdr_count += 1;
         if hdr_count > MAX_HTTP_HEADERS {
-            return Err((
-                400,
-                http_err_json("too_many_headers", "too many HTTP headers"),
-            ));
+            return Err((400, http_err_json("too_many_headers", "too many HTTP headers")));
         }
         let Some((k, v)) = line.split_once(':') else {
             return Err((400, http_err_json("malformed_http", "invalid HTTP header")));
@@ -462,6 +451,7 @@ pub fn read_http_request(
         }
         // RFC 9112 OWS (SP / HTAB) only.
         let val = v.trim_matches(|c| c == ' ' || c == '\t');
+        planner.header(k, val);
         if k.eq_ignore_ascii_case("transfer-encoding") {
             return Err((
                 400,
@@ -487,10 +477,7 @@ pub fn read_http_request(
             if content_len.replace(parsed).is_some() {
                 return Err((
                     400,
-                    http_err_json(
-                        "duplicate_content_length",
-                        "duplicate Content-Length header",
-                    ),
+                    http_err_json("duplicate_content_length", "duplicate Content-Length header"),
                 ));
             }
         }
@@ -502,26 +489,17 @@ pub fn read_http_request(
         _ => {
             return Err((
                 413,
-                http_err_json(
-                    "payload_too_large",
-                    "HTTP header + body exceeds 1 MiB limit",
-                ),
+                http_err_json("payload_too_large", "HTTP header + body exceeds 1 MiB limit"),
             ));
         }
     };
 
     while buf.len() < total_len {
         if shutdown.load(Ordering::Acquire) || DAEMON_SIGNAL_STOP.load(Ordering::Acquire) {
-            return Err((
-                503,
-                http_err_json("server_shutdown", "server shutting down"),
-            ));
+            return Err((503, http_err_json("server_shutdown", "server shutting down")));
         }
         if Instant::now() >= deadline {
-            return Err((
-                408,
-                http_err_json("request_timeout", "HTTP request body timeout"),
-            ));
+            return Err((408, http_err_json("request_timeout", "HTTP request body timeout")));
         }
         match stream.read(&mut chunk) {
             Ok(0) => {
@@ -535,12 +513,7 @@ pub fn read_http_request(
                 buf.extend_from_slice(&chunk[..n.min(need)]);
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
-            Err(e) => {
-                return Err((
-                    400,
-                    http_err_json("read_error", &format!("read error: {e}")),
-                ))
-            }
+            Err(e) => return Err((400, http_err_json("read_error", &format!("read error: {e}")))),
         }
     }
 
@@ -557,22 +530,20 @@ struct ParsedInferRequest {
 }
 
 /// Strictly validates inference payloads across BOTH HTTP `/v1/chat/completions` and Unix `infer`:
-/// enforces the model allowlist, exact match with loaded `engine.config.model_id`, exact field JSON types,
+/// enforces #30579, exact match with loaded `engine.config.model_id`, exact field JSON types,
 /// and finite sampling bounds.
 fn parse_infer_request(
     parsed: &JsonValue,
     loaded_model_id: &str,
 ) -> std::result::Result<ParsedInferRequest, (&'static str, String)> {
-    let obj = parsed.as_obj().ok_or((
-        "invalid_json_type",
-        "request payload must be a JSON object".to_string(),
-    ))?;
+    let obj = parsed
+        .as_obj()
+        .ok_or(("invalid_json_type", "request payload must be a JSON object".to_string()))?;
 
     if let Some(m_val) = obj.get("model") {
-        let req_model = m_val.as_str().ok_or((
-            "invalid_model",
-            "'model' field must be a string".to_string(),
-        ))?;
+        let req_model = m_val
+            .as_str()
+            .ok_or(("invalid_model", "'model' field must be a string".to_string()))?;
         validate_gpt_oss_origin(req_model, None).map_err(|e| (e.code, e.message))?;
         if !req_model.eq_ignore_ascii_case(loaded_model_id) {
             return Err((
@@ -591,8 +562,9 @@ fn parse_infer_request(
                 "bad_max_tokens",
                 "'max_tokens' must be an integer in 1..=4096".to_string(),
             ))?;
-            usize::try_from(n)
-                .map_err(|_| ("bad_max_tokens", "'max_tokens' exceeds usize".to_string()))?
+            usize::try_from(n).map_err(|_| {
+                ("bad_max_tokens", "'max_tokens' exceeds usize".to_string())
+            })?
         }
     };
 
@@ -614,10 +586,9 @@ fn parse_infer_request(
 
     let seed = match obj.get("seed") {
         None => 0x9E37_79B9_7F4A_7C15u64,
-        Some(v) => v.as_u64().ok_or((
-            "bad_seed",
-            "'seed' must be a non-negative integer".to_string(),
-        ))?,
+        Some(v) => v
+            .as_u64()
+            .ok_or(("bad_seed", "'seed' must be a non-negative integer".to_string()))?,
     };
 
     let stream_flag = match obj.get("stream") {
@@ -630,10 +601,9 @@ fn parse_infer_request(
     validate_sampling_params(temperature, top_p, max_tokens).map_err(|e| (e.code, e.message))?;
 
     let prompt = if let Some(msgs_val) = obj.get("messages") {
-        let msgs = msgs_val.as_arr().ok_or((
-            "bad_messages",
-            "'messages' must be a non-empty array".to_string(),
-        ))?;
+        let msgs = msgs_val
+            .as_arr()
+            .ok_or(("bad_messages", "'messages' must be a non-empty array".to_string()))?;
         if msgs.is_empty() {
             return Err((
                 "empty_messages",
@@ -687,26 +657,172 @@ fn parse_infer_request(
     })
 }
 
-fn health_payload(engine: &GptOssEngine) -> String {
+#[derive(PartialEq, Eq)]
+enum Peer {
+    Open,
+    Fin,
+    Dead,
+}
+
+fn probe_error(e: std::io::Error) -> Peer {
+    match e.kind() {
+        ErrorKind::WouldBlock | ErrorKind::Interrupted => Peer::Open,
+        _ => Peer::Dead,
+    }
+}
+
+fn tcp_peer_alive(stream: &TcpStream) -> bool {
+    peer_state(stream) != Peer::Dead
+}
+
+#[cfg(target_os = "linux")]
+fn peer_state(stream: &TcpStream) -> Peer {
+    #[repr(C)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+    const POLLIN: i16 = 1;
+    const POLLRDHUP: i16 = 0x2000;
+    const ERR_HUP_NVAL: i16 = 8 | 16 | 32;
+    const MSG_PEEK: i32 = 2;
+    const MSG_DONTWAIT: i32 = 0x40;
+    extern "C" {
+        fn poll(fds: *mut PollFd, count: usize, timeout: i32) -> i32;
+        fn recv(fd: i32, buf: *mut u8, len: usize, flags: i32) -> isize;
+    }
+    let mut p = PollFd { fd: stream.as_raw_fd(), events: POLLIN | POLLRDHUP, revents: 0 };
+    // SAFETY: a single initialized Linux pollfd, borrowing a live socket.
+    if unsafe { poll(&mut p, 1, 0) } < 0 {
+        return probe_error(std::io::Error::last_os_error());
+    }
+    if p.revents & ERR_HUP_NVAL != 0 {
+        return Peer::Dead;
+    }
+    // FIN behind additional queued bytes must not mask abandonment.
+    if p.revents & POLLRDHUP != 0 {
+        return Peer::Fin;
+    }
+    if p.revents & POLLIN == 0 {
+        return Peer::Open;
+    }
+    let mut byte = 0;
+    // SAFETY: recv may write at most one byte. Never consume queued input.
+    let n = unsafe { recv(p.fd, &mut byte, 1, MSG_PEEK | MSG_DONTWAIT) };
+    match n {
+        0 => Peer::Fin,
+        1 => Peer::Open,
+        _ => probe_error(std::io::Error::last_os_error()),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn peer_state(stream: &TcpStream) -> Peer {
+    // Only the handler owns this blocking socket. Restore it before any write.
+    if !portable_peer_alive(stream) || stream.set_nonblocking(true).is_err() {
+        return Peer::Dead;
+    }
+    let peek = stream.peek(&mut [0]);
+    if stream.set_nonblocking(false).is_err() {
+        return Peer::Dead;
+    }
+    match peek {
+        Ok(0) => Peer::Fin,
+        Ok(_) => Peer::Open,
+        Err(e) => probe_error(e),
+    }
+}
+
+#[cfg(any(test, not(target_os = "linux")))]
+fn portable_peer_alive(stream: &TcpStream) -> bool {
+    // SO_ERROR neither waits for request bytes nor changes shared file flags.
+    matches!(stream.take_error(), Ok(None))
+}
+
+fn finish_sse(writer: &mut impl Write, payload: &str) -> std::io::Result<()> {
+    writer.write_all(format!("data: {payload}\n\ndata: [DONE]\n\n").as_bytes())?;
+    writer.flush()
+}
+
+fn acquire_infer_lock_cancellable(
+    lock: &Mutex<()>,
+    alive: impl Fn() -> bool,
+) -> Option<std::sync::MutexGuard<'_, ()>> {
+    while alive() {
+        let guard = match lock.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
+        };
+        return alive().then_some(guard);
+    }
+    None
+}
+
+fn usage(out: &crate::model::GenerationOutput) -> JsonValue {
+    JsonValue::Obj(BTreeMap::from([
+        ("prompt_tokens".into(), JsonValue::Int(out.prompt_tokens as i64)),
+        ("completion_tokens".into(), JsonValue::Int(out.token_ids.len() as i64)),
+        ("prefix_cache_hits".into(), JsonValue::Int(out.telemetry.prefix_cache_hits as i64)),
+    ]))
+}
+
+fn health_payload(ctx: &DaemonCtx<'_>) -> String {
+    let engine = ctx.engine;
     let mut obj = BTreeMap::new();
     obj.insert("ok".to_string(), JsonValue::Bool(true));
-    obj.insert(
-        "model".to_string(),
-        JsonValue::Str(engine.config.model_id.clone()),
-    );
-    obj.insert(
-        "license".to_string(),
-        JsonValue::Str(engine.config.license.clone()),
-    );
+    obj.insert("model".to_string(), JsonValue::Str(engine.config.model_id.clone()));
+    obj.insert("license".to_string(), JsonValue::Str(engine.config.license.clone()));
     obj.insert(
         "simd_tier".to_string(),
         JsonValue::Str(detected_simd_tier().as_str().to_string()),
     );
-    obj.insert(
-        "peak_live_expert_mmaps_bound".to_string(),
-        JsonValue::Int(1),
-    );
+    obj.insert("peak_live_expert_mmaps_bound".to_string(), JsonValue::Int(1));
     obj.insert("origin_policy".to_string(), JsonValue::Bool(true));
+    let aborts = ctx.disconnect_aborts.load(Ordering::Relaxed).min(i64::MAX as u64);
+    engine.neuron_health(&mut obj);
+    engine.prefetch_health(&mut obj);
+    obj.insert("sparse_ffn_hits".into(), JsonValue::Int(engine.sparse_ffn_hits().min(i64::MAX as u64) as i64));
+    obj.insert("early_exits".into(), obj["early_exit_tokens"].clone());
+    obj.insert("disconnect_aborts".into(), JsonValue::Int(aborts as i64));
+    obj.insert("prefix_kv_cache_tokens".into(), JsonValue::Int(engine.prefix_kv_cache_tokens() as i64));
+    let peers = engine.peer_health().into_iter().enumerate().map(|(index, p)| {
+        JsonValue::Obj(BTreeMap::from([
+            ("index".into(), JsonValue::Int(index as i64)),
+            ("healthy".into(), JsonValue::Bool(p.healthy)),
+            ("cooldown".into(), JsonValue::Bool(p.cooldown)),
+            ("hits".into(), JsonValue::Int(p.hits as i64)),
+            ("misses".into(), JsonValue::Int(p.misses as i64)),
+            ("skipped".into(), JsonValue::Int(p.skipped as i64)),
+            ("latency_us".into(), JsonValue::Int(p.latency_us as i64)),
+        ]))
+    }).collect();
+    obj.insert("mesh_peers".into(), JsonValue::Arr(peers));
+    let active_bytes = engine.o1_active_bytes_per_token();
+    obj.insert(
+        "uniform_o1_active_budget".to_string(),
+        JsonValue::Bool(engine.o1_budget_ok()),
+    );
+    obj.insert(
+        "active_bytes_per_token".to_string(),
+        JsonValue::Int(active_bytes as i64),
+    );
+    obj.insert(
+        "o1_budget_bytes".to_string(),
+        JsonValue::Int(crate::model::UNIFORM_O1_ACTIVE_BYTES_BUDGET as i64),
+    );
+    obj.insert(
+        "o1_budget_ok".to_string(),
+        JsonValue::Bool(engine.o1_budget_ok()),
+    );
+    obj.insert(
+        "default_threads".to_string(),
+        JsonValue::Int(crate::model::default_threads() as i64),
+    );
     JsonValue::Obj(obj).to_json_string()
 }
 
@@ -714,7 +830,8 @@ fn run_http_client(mut stream: TcpStream, ctx: &DaemonCtx<'_>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(HTTP_CLIENT_TIMEOUT_SECS)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(HTTP_CLIENT_TIMEOUT_SECS)));
 
-    match read_http_request(&mut stream, ctx.shutdown) {
+    let mut planner = Planner::default();
+    match read_with_planner(&mut stream, ctx.shutdown, &mut planner) {
         Err((code, body)) => {
             let reason = match code {
                 408 => "Request Timeout",
@@ -726,8 +843,11 @@ fn run_http_client(mut stream: TcpStream, ctx: &DaemonCtx<'_>) {
         }
         Ok((method, path, body_bytes)) => {
             if method == "GET" && path == "/health" {
-                write_http_response(&mut stream, 200, "OK", &health_payload(ctx.engine));
+                write_http_response(&mut stream, 200, "OK", &health_payload(ctx));
             } else if method == "POST" && path == "/v1/chat/completions" {
+                // Preserve the legacy SSE client that sends its half-close with
+                // the request. A FIN first seen after parsing always cancels.
+                let initial_peer = peer_state(&stream);
                 let raw = match String::from_utf8(body_bytes) {
                     Ok(s) => s,
                     Err(_) => {
@@ -768,7 +888,27 @@ fn run_http_client(mut stream: TcpStream, ctx: &DaemonCtx<'_>) {
                     }
                 };
 
-                let _guard = ctx.infer_lock.lock();
+                let stopping = || ctx.shutdown.load(Ordering::Acquire)
+                    || DAEMON_SIGNAL_STOP.load(Ordering::Acquire);
+                let aborted = || {
+                    if !stopping() {
+                        ctx.disconnect_aborts.fetch_add(1, Ordering::Relaxed);
+                    }
+                };
+                let alive = || {
+                    !stopping() && match initial_peer {
+                        Peer::Dead => false,
+                        Peer::Fin if req.stream => tcp_peer_alive(&stream),
+                        _ => peer_state(&stream) == Peer::Open,
+                    }
+                };
+                let Some(_guard) = acquire_infer_lock_cancellable(ctx.infer_lock, alive) else {
+                    aborted();
+                    ctx.active_clients.fetch_sub(1, Ordering::AcqRel);
+                    return;
+                };
+                ctx.engine.planner_prefetch_batch(&planner.hints, alive);
+                let _ = stream.set_nodelay(true);
                 let opts = GenerateOptions {
                     max_tokens: req.max_tokens,
                     threads: ctx.threads,
@@ -777,6 +917,7 @@ fn run_http_client(mut stream: TcpStream, ctx: &DaemonCtx<'_>) {
                     seed: req.seed,
                 };
                 if req.stream {
+                    let mut stream = &stream;
                     let sse_headers = concat!(
                         "HTTP/1.1 200 OK\r\n",
                         "Content-Type: text/event-stream\r\n",
@@ -784,25 +925,24 @@ fn run_http_client(mut stream: TcpStream, ctx: &DaemonCtx<'_>) {
                         "Connection: close\r\n",
                         "\r\n"
                     );
-                    if stream.write_all(sse_headers.as_bytes()).is_err() || stream.flush().is_err()
-                    {
+                    if stream.write_all(sse_headers.as_bytes()).is_err() || stream.flush().is_err() {
+                        aborted();
                         ctx.active_clients.fetch_sub(1, Ordering::AcqRel);
                         return;
                     }
                     let seq_id = ctx.req_seq.fetch_add(1, Ordering::Relaxed) + 1;
                     let cmpl_id = format!("chatcmpl-gptoss-{seq_id}");
                     let mut chunk_idx = 0usize;
-                    let res = ctx.engine.generate_streaming(
+                    let res = ctx.engine.generate_pending(
                         ctx.tokenizer,
                         &req.prompt,
                         &opts,
+                        !planner.off,
+                        alive,
                         |_tok_id, piece| {
                             let mut delta = BTreeMap::new();
                             if chunk_idx == 0 {
-                                delta.insert(
-                                    "role".to_string(),
-                                    JsonValue::Str("assistant".to_string()),
-                                );
+                                delta.insert("role".to_string(), JsonValue::Str("assistant".to_string()));
                             }
                             delta.insert("content".to_string(), JsonValue::Str(piece.to_string()));
                             chunk_idx += 1;
@@ -826,17 +966,15 @@ fn run_http_client(mut stream: TcpStream, ctx: &DaemonCtx<'_>) {
                                 "choices".to_string(),
                                 JsonValue::Arr(vec![JsonValue::Obj(choice)]),
                             );
-                            let line =
-                                format!("data: {}\n\n", JsonValue::Obj(root).to_json_string());
-                            if stream.write_all(line.as_bytes()).is_err() || stream.flush().is_err()
-                            {
+                            let line = format!("data: {}\n\n", JsonValue::Obj(root).to_json_string());
+                            if stream.write_all(line.as_bytes()).is_err() || stream.flush().is_err() {
                                 return Err(());
                             }
                             Ok(())
                         },
                     );
-                    match res {
-                        Ok(out) => {
+                    let terminal = match res {
+                        Ok((out, pending)) => {
                             let mut choice = BTreeMap::new();
                             choice.insert("index".to_string(), JsonValue::Int(0));
                             choice.insert("delta".to_string(), JsonValue::Obj(BTreeMap::new()));
@@ -858,109 +996,97 @@ fn run_http_client(mut stream: TcpStream, ctx: &DaemonCtx<'_>) {
                                 "choices".to_string(),
                                 JsonValue::Arr(vec![JsonValue::Obj(choice)]),
                             );
-                            let final_line = format!(
-                                "data: {}\n\ndata: [DONE]\n\n",
-                                JsonValue::Obj(root).to_json_string()
-                            );
-                            let _ = stream.write_all(final_line.as_bytes());
-                            let _ = stream.flush();
+                            root.insert("usage".into(), usage(&out));
+                            Some((JsonValue::Obj(root).to_json_string(), pending))
                         }
-                        Err(e) => {
-                            if e.code != "stream_aborted" {
-                                let err_line = format!(
-                                    "data: {}\n\ndata: [DONE]\n\n",
-                                    http_err_json(e.code, &e.message)
-                                );
-                                let _ = stream.write_all(err_line.as_bytes());
-                                let _ = stream.flush();
-                            }
+                        Err(e) if e.code != "stream_aborted" => Some((http_err_json(e.code, &e.message), None)),
+                        Err(_) => None,
+                    };
+                    if let Some((payload, pending)) = terminal {
+                        if alive() && finish_sse(&mut stream, &payload).is_ok() {
+                            ctx.engine.commit_prefix(pending);
+                        } else {
+                            aborted();
                         }
+                    } else {
+                        aborted();
                     }
                 } else {
-                    match ctx
-                        .engine
-                        .generate_with_options(ctx.tokenizer, &req.prompt, &opts)
-                    {
-                        Ok(out) => {
-                            let seq_id = ctx.req_seq.fetch_add(1, Ordering::Relaxed) + 1;
-                            let mut msg = BTreeMap::new();
-                            msg.insert("role".to_string(), JsonValue::Str("assistant".to_string()));
-                            msg.insert("content".to_string(), JsonValue::Str(out.text));
+                match ctx.engine.generate_pending(
+                    ctx.tokenizer, &req.prompt, &opts, !planner.off, alive, |_, _| Ok(()),
+                ) {
+                    Ok((out, pending)) => {
+                        let seq_id = ctx.req_seq.fetch_add(1, Ordering::Relaxed) + 1;
+                        let usage = usage(&out);
+                        let mut msg = BTreeMap::new();
+                        msg.insert("role".to_string(), JsonValue::Str("assistant".to_string()));
+                        msg.insert("content".to_string(), JsonValue::Str(out.text));
 
-                            let mut choice = BTreeMap::new();
-                            choice.insert("index".to_string(), JsonValue::Int(0));
-                            choice.insert("message".to_string(), JsonValue::Obj(msg));
-                            choice.insert(
-                                "finish_reason".to_string(),
-                                JsonValue::Str(out.finish_reason.as_str().to_string()),
-                            );
+                        let mut choice = BTreeMap::new();
+                        choice.insert("index".to_string(), JsonValue::Int(0));
+                        choice.insert("message".to_string(), JsonValue::Obj(msg));
+                        choice.insert(
+                            "finish_reason".to_string(),
+                            JsonValue::Str(out.finish_reason.as_str().to_string()),
+                        );
 
-                            let mut usage = BTreeMap::new();
-                            usage.insert(
-                                "prompt_tokens".to_string(),
-                                JsonValue::Int(out.prompt_tokens as i64),
-                            );
-                            usage.insert(
-                                "completion_tokens".to_string(),
-                                JsonValue::Int(out.token_ids.len() as i64),
-                            );
+                        let mut telemetry_obj = BTreeMap::new();
+                        telemetry_obj.insert(
+                            "peak_live_expert_mmaps".to_string(),
+                            JsonValue::Int(out.telemetry.peak_live_expert_mmaps as i64),
+                        );
+                        telemetry_obj.insert(
+                            "total_expert_calls".to_string(),
+                            JsonValue::Int(out.telemetry.total_expert_calls as i64),
+                        );
+                        telemetry_obj.insert(
+                            "verified_cache_hits".to_string(),
+                            JsonValue::Int(out.telemetry.verified_cache_hits as i64),
+                        );
+                        telemetry_obj.insert(
+                            "verified_cache_misses".to_string(),
+                            JsonValue::Int(out.telemetry.verified_cache_misses as i64),
+                        );
 
-                            let mut telemetry_obj = BTreeMap::new();
-                            telemetry_obj.insert(
-                                "peak_live_expert_mmaps".to_string(),
-                                JsonValue::Int(out.telemetry.peak_live_expert_mmaps as i64),
-                            );
-                            telemetry_obj.insert(
-                                "total_expert_calls".to_string(),
-                                JsonValue::Int(out.telemetry.total_expert_calls as i64),
-                            );
-                            telemetry_obj.insert(
-                                "verified_cache_hits".to_string(),
-                                JsonValue::Int(out.telemetry.verified_cache_hits as i64),
-                            );
-                            telemetry_obj.insert(
-                                "verified_cache_misses".to_string(),
-                                JsonValue::Int(out.telemetry.verified_cache_misses as i64),
-                            );
-
-                            let mut root = BTreeMap::new();
-                            root.insert(
-                                "id".to_string(),
-                                JsonValue::Str(format!("chatcmpl-gptoss-{seq_id}")),
-                            );
-                            root.insert(
-                                "object".to_string(),
-                                JsonValue::Str("chat.completion".to_string()),
-                            );
-                            root.insert(
-                                "model".to_string(),
-                                JsonValue::Str(ctx.engine.config.model_id.clone()),
-                            );
-                            root.insert(
-                                "choices".to_string(),
-                                JsonValue::Arr(vec![JsonValue::Obj(choice)]),
-                            );
-                            root.insert("usage".to_string(), JsonValue::Obj(usage));
-                            root.insert(
-                                "augur_telemetry".to_string(),
-                                JsonValue::Obj(telemetry_obj),
-                            );
-                            write_http_response(
-                                &mut stream,
-                                200,
-                                "OK",
-                                &JsonValue::Obj(root).to_json_string(),
-                            );
-                        }
-                        Err(e) => {
-                            write_http_response(
-                                &mut stream,
-                                500,
-                                "Internal Server Error",
-                                &http_err_json(e.code, &e.message),
-                            );
+                        let mut root = BTreeMap::new();
+                        root.insert(
+                            "id".to_string(),
+                            JsonValue::Str(format!("chatcmpl-gptoss-{seq_id}")),
+                        );
+                        root.insert(
+                            "object".to_string(),
+                            JsonValue::Str("chat.completion".to_string()),
+                        );
+                        root.insert(
+                            "model".to_string(),
+                            JsonValue::Str(ctx.engine.config.model_id.clone()),
+                        );
+                        root.insert(
+                            "choices".to_string(),
+                            JsonValue::Arr(vec![JsonValue::Obj(choice)]),
+                        );
+                        root.insert("usage".to_string(), usage);
+                        root.insert(
+                            "augur_telemetry".to_string(),
+                            JsonValue::Obj(telemetry_obj),
+                        );
+                        let body = JsonValue::Obj(root).to_json_string();
+                        if alive() && write_http_response(&mut &stream, 200, "OK", &body) {
+                            ctx.engine.commit_prefix(pending);
+                        } else {
+                            aborted();
                         }
                     }
+                    Err(e) if e.code == "stream_aborted" => aborted(),
+                    Err(e) => {
+                        write_http_response(
+                            &mut stream,
+                            500,
+                            "Internal Server Error",
+                            &http_err_json(e.code, &e.message),
+                        );
+                    }
+                }
                 }
             } else {
                 write_http_response(
@@ -1023,12 +1149,7 @@ fn read_bounded_unix_line(
                 return NextLine::UnterminatedEof;
             }
             Ok(n) => pending.extend_from_slice(&chunk[..n]),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                ) =>
-            {
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {
                 continue;
             }
             Err(_) => return NextLine::IoErr,
@@ -1059,10 +1180,7 @@ fn run_unix_client(mut stream: UnixStream, ctx: &DaemonCtx<'_>) {
                 let _ = writeln!(
                     writer,
                     "{}",
-                    http_err_json(
-                        "line_too_large",
-                        "Unix socket request line exceeds 1 MiB limit"
-                    )
+                    http_err_json("line_too_large", "Unix socket request line exceeds 1 MiB limit")
                 );
                 let _ = writer.flush();
                 break;
@@ -1088,7 +1206,7 @@ fn run_unix_client(mut stream: UnixStream, ctx: &DaemonCtx<'_>) {
                 let op = v.get("op").and_then(|x| x.as_str()).unwrap_or("");
                 match op {
                     "health" => {
-                        let _ = writeln!(writer, "{}", health_payload(ctx.engine));
+                        let _ = writeln!(writer, "{}", health_payload(ctx));
                         false
                     }
                     "shutdown" => {
@@ -1128,6 +1246,7 @@ fn run_unix_client(mut stream: UnixStream, ctx: &DaemonCtx<'_>) {
                                     Ok(out) => {
                                         let mut obj = BTreeMap::new();
                                         obj.insert("ok".to_string(), JsonValue::Bool(true));
+                                        obj.insert("usage".into(), usage(&out));
                                         obj.insert("text".to_string(), JsonValue::Str(out.text));
                                         obj.insert(
                                             "prompt_tokens".to_string(),
@@ -1143,9 +1262,7 @@ fn run_unix_client(mut stream: UnixStream, ctx: &DaemonCtx<'_>) {
                                         );
                                         obj.insert(
                                             "peak_live_expert_mmaps".to_string(),
-                                            JsonValue::Int(
-                                                out.telemetry.peak_live_expert_mmaps as i64,
-                                            ),
+                                            JsonValue::Int(out.telemetry.peak_live_expert_mmaps as i64),
                                         );
                                         let _ = writeln!(
                                             writer,
@@ -1249,6 +1366,7 @@ pub fn serve_daemon(
         active_clients: &active_clients,
         infer_lock: &infer_lock,
         req_seq: &req_seq,
+        disconnect_aborts: AtomicU64::new(0),
     };
     let ctx_ref = &ctx;
 
@@ -1264,11 +1382,7 @@ pub fn serve_daemon(
                         if prev >= MAX_CONCURRENT_CLIENTS {
                             active_clients.fetch_sub(1, Ordering::AcqRel);
                             let mut w = stream;
-                            let _ = writeln!(
-                                w,
-                                "{}",
-                                http_err_json("server_busy", "max clients reached")
-                            );
+                            let _ = writeln!(w, "{}", http_err_json("server_busy", "max clients reached"));
                         } else {
                             let res = std::thread::Builder::new().spawn_scoped(s, move || {
                                 run_unix_client(stream, ctx_ref);
@@ -1332,4 +1446,74 @@ pub fn serve_daemon(
         }
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_close_keeps_reply_and_portable_probe_preserves_socket_mode() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.set_nonblocking(true).unwrap();
+        assert!(portable_peer_alive(&socket));
+        socket.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        assert_eq!(socket.read(&mut [0]).unwrap_err().kind(), ErrorKind::WouldBlock);
+        socket.set_nonblocking(false).unwrap();
+        client.write_all(b"xy").unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        assert!(tcp_peer_alive(&socket));
+        let mut request = Vec::new();
+        socket.read_to_end(&mut request).unwrap();
+        assert_eq!(request, b"xy");
+        assert!(tcp_peer_alive(&socket) && portable_peer_alive(&socket));
+        finish_sse(&mut socket, "{}").unwrap();
+        drop(socket);
+        let mut reply = String::new();
+        client.read_to_string(&mut reply).unwrap();
+        assert_eq!(reply, "data: {}\n\ndata: [DONE]\n\n");
+    }
+
+    #[test]
+    fn terminal_write_and_flush_errors_propagate() {
+        let mut short = [0; 15];
+        assert_eq!(finish_sse(&mut short.as_mut_slice(), "{}").unwrap_err().kind(), ErrorKind::WriteZero);
+        struct FlushError;
+        impl Write for FlushError {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { Ok(b.len()) }
+            fn flush(&mut self) -> std::io::Result<()> { Err(ErrorKind::BrokenPipe.into()) }
+        }
+        assert_eq!(finish_sse(&mut FlushError, "{}").unwrap_err().kind(), ErrorKind::BrokenPipe);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn peek_preserves_input_and_reset_aborts_queue() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut socket, _) = listener.accept().unwrap();
+        client.write_all(b"xy").unwrap();
+        let mut byte = [0];
+        socket.peek(&mut byte).unwrap();
+        assert!(tcp_peer_alive(&socket));
+        socket.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, [b'x']);
+        // Closing with unread response data produces a TCP reset on Linux.
+        socket.write_all(b"response").unwrap();
+        client.peek(&mut byte).unwrap();
+        drop(client);
+        let lock = Mutex::new(());
+        let _busy = lock.lock().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let got = acquire_infer_lock_cancellable(&lock, || {
+            assert!(Instant::now() < deadline);
+            tcp_peer_alive(&socket)
+        });
+        assert!(got.is_none());
+        socket.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, [b'y']);
+        assert!(!tcp_peer_alive(&socket));
+    }
 }

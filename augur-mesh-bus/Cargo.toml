@@ -1,0 +1,30 @@
+# Copyright 2026 Augmentation AI
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "augur_mesh_bus"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Isolated pure-Rust KV-prefix content store and RFC 8032 Ed25519 peer mesh bus."
+
+[lib]
+name = "augur_mesh_bus"
+path = "src/lib.rs"
+
+[[bin]]
+name = "augur-mesh-bus"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"

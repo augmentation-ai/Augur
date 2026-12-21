@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://augmentationai.com/schemas/augur/soul-export.schema.json",
+  "title": "AugurSoulExportManifest",
+  "description": "Portable encrypted Ed25519-signed Soul Export & Governed Morph authorization manifest (ADR 0007). Requires liquid_blocks_sha256, skills_ratchet_sha256, owner_approval_sig_hex when approved, and supports optional/null vpqn_ip on air-gapped or offline-media hosts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "export_id",
+    "augur_stage",
+    "source_host",
+    "approved_hosts",
+    "cipher",
+    "augvault_key_ref",
+    "payload_sha256",
+    "components",
+    "falsification_receipt_sha256",
+    "owner_approval",
+    "ed25519_sig_hex"
+  ],
+  "properties": {
+    "schema_version": { "const": "augur.soul-export/1" },
+    "export_id": { "type": "string", "minLength": 1 },
+    "augur_stage": { "type": "integer", "minimum": 0, "maximum": 5 },
+    "source_host": { "type": "string", "minLength": 1 },
+    "approved_hosts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["node_id", "arch", "transport"],
+        "properties": {
+          "node_id": { "type": "string", "minLength": 1 },
+          "arch": { "type": "string", "enum": ["x86_64", "arm64"] },
+          "transport": { "type": "string", "enum": ["vpqn", "airgapped", "offline_media"] },
+          "vpqn_ip": { "type": ["string", "null"], "minLength": 1 }
+        },
+        "if": {
+          "properties": { "transport": { "const": "vpqn" } }
+        },
+        "then": {
+          "required": ["vpqn_ip"],
+          "properties": {
+            "vpqn_ip": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "cipher": { "const": "chacha20-poly1305" },
+    "augvault_key_ref": { "type": "string", "minLength": 1 },
+    "payload_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "components": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "augmem_store_sha256",
+        "liquid_blocks_count",
+        "liquid_blocks_sha256",
+        "skills_ratchet_sha256",
+        "minds_eye_sha256",
+        "affect_state_sha256"
+      ],
+      "properties": {
+        "augmem_store_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "liquid_blocks_count": { "type": "integer", "minimum": 0 },
+        "liquid_blocks_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "skills_ratchet_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "minds_eye_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "affect_state_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "falsification_receipt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "owner_approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["approved_by", "decision_ref", "approved"],
+      "properties": {
+        "approved_by": { "const": "release_approver" },
+        "decision_ref": { "type": "string", "minLength": 1 },
+        "approved": { "type": "boolean" },
+        "owner_approval_sig_hex": { "type": ["string", "null"], "pattern": "^[0-9a-f]{128}$" }
+      },
+      "if": {
+        "properties": { "approved": { "const": true } }
+      },
+      "then": {
+        "required": ["owner_approval_sig_hex"],
+        "properties": {
+          "owner_approval_sig_hex": { "type": "string", "pattern": "^[0-9a-f]{128}$" }
+        }
+      }
+    },
+    "ed25519_sig_hex": { "type": "string", "pattern": "^[0-9a-f]{128}$" }
+  }
+}

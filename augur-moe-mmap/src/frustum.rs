@@ -1,13 +1,12 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! MoE Expert Frustum Streamer: pins small shared spine/attention/router tensors in RAM,
 //! routes top-k experts per layer, streams active expert spans via POSIX mmap + MADV_WILLNEED,
 //! and enforces strict Android Pixel 7 (2.5 GiB) / S25 Ultra (4.5 GiB) / server RAM ceilings
 //! via LRU eviction with page-aligned MADV_DONTNEED.
 
-use crate::gguf::{eval_tensor_matvec, GgmlType, GgufModelFile, TensorRole};
+use crate::gguf::{eval_tensor_matvec, GgufModelFile, GgmlType, TensorRole};
 use crate::lora_kv::LoraOverlaySet;
 use crate::posix_mmap::MadviseTelemetry;
 use crate::{check_finite_f32, DeviceRamProfile, MoeMmapError, Result, RECALL_K};
@@ -100,13 +99,9 @@ impl MoeExpertFrustumStreamer {
         for t in &model.tensors {
             match t.role {
                 TensorRole::PinnedSpine => {
-                    let next_pinned =
-                        pinned_spine_bytes.checked_add(t.byte_size).ok_or_else(|| {
-                            MoeMmapError::budget(
-                                "pinned_bytes_overflow",
-                                "Pinned spine bytes overflow",
-                            )
-                        })?;
+                    let next_pinned = pinned_spine_bytes.checked_add(t.byte_size).ok_or_else(|| {
+                        MoeMmapError::budget("pinned_bytes_overflow", "Pinned spine bytes overflow")
+                    })?;
                     if next_pinned > max_pinned {
                         return Err(MoeMmapError::budget(
                             "pinned_spine_exceeds_budget",
@@ -143,10 +138,9 @@ impl MoeExpertFrustumStreamer {
                             slices: Vec::new(),
                         }
                     });
-                    entry.total_bytes =
-                        entry.total_bytes.checked_add(t.byte_size).ok_or_else(|| {
-                            MoeMmapError::budget("expert_bytes_overflow", "Expert bytes overflow")
-                        })?;
+                    entry.total_bytes = entry.total_bytes.checked_add(t.byte_size).ok_or_else(|| {
+                        MoeMmapError::budget("expert_bytes_overflow", "Expert bytes overflow")
+                    })?;
                     entry.slices.push(ExpertSliceSpec {
                         tensor_name: t.name.clone(),
                         abs_offset: t.abs_offset,
@@ -156,10 +150,7 @@ impl MoeExpertFrustumStreamer {
                         cols,
                     });
                 }
-                TensorRole::PackedExperts {
-                    layer,
-                    expert_count,
-                } => {
+                TensorRole::PackedExperts { layer, expert_count } => {
                     if !t.byte_size.is_multiple_of(expert_count) {
                         return Err(MoeMmapError::format(
                             "packed_expert_stride_unaligned",
@@ -171,33 +162,22 @@ impl MoeExpertFrustumStreamer {
                     let rows = t.dims.get(1).copied().unwrap_or(1) as usize;
                     for eid in 0..expert_count {
                         let byte_off = eid.checked_mul(stride).ok_or_else(|| {
-                            MoeMmapError::format(
-                                "packed_expert_off_overflow",
-                                "Packed expert stride multiply overflow",
-                            )
+                            MoeMmapError::format("packed_expert_off_overflow", "Packed expert stride multiply overflow")
                         })?;
                         let sub_off = t.abs_offset.checked_add(byte_off).ok_or_else(|| {
-                            MoeMmapError::format(
-                                "packed_expert_off_overflow",
-                                "Packed expert offset overflow",
-                            )
+                            MoeMmapError::format("packed_expert_off_overflow", "Packed expert offset overflow")
                         })?;
-                        let entry =
-                            expert_catalog
-                                .entry((layer, eid))
-                                .or_insert_with(|| ExpertSlotGroup {
-                                    layer,
-                                    expert_id: eid,
-                                    total_bytes: 0,
-                                    slices: Vec::new(),
-                                });
-                        entry.total_bytes =
-                            entry.total_bytes.checked_add(stride).ok_or_else(|| {
-                                MoeMmapError::budget(
-                                    "expert_bytes_overflow",
-                                    "Expert bytes overflow",
-                                )
-                            })?;
+                        let entry = expert_catalog.entry((layer, eid)).or_insert_with(|| {
+                            ExpertSlotGroup {
+                                layer,
+                                expert_id: eid,
+                                total_bytes: 0,
+                                slices: Vec::new(),
+                            }
+                        });
+                        entry.total_bytes = entry.total_bytes.checked_add(stride).ok_or_else(|| {
+                            MoeMmapError::budget("expert_bytes_overflow", "Expert bytes overflow")
+                        })?;
                         entry.slices.push(ExpertSliceSpec {
                             tensor_name: format!("{}[expert={eid}]", t.name),
                             abs_offset: sub_off,
@@ -269,9 +249,7 @@ impl MoeExpertFrustumStreamer {
     }
 
     pub fn expert_bytes(&self, layer: usize, expert_id: usize) -> Option<usize> {
-        self.expert_catalog
-            .get(&(layer, expert_id))
-            .map(|g| g.total_bytes)
+        self.expert_catalog.get(&(layer, expert_id)).map(|g| g.total_bytes)
     }
 
     pub fn evict_expert(&mut self, layer: usize, expert_id: usize) -> Result<usize> {
@@ -283,9 +261,7 @@ impl MoeExpertFrustumStreamer {
         let mut freed = 0usize;
         if let Some(grp) = self.expert_catalog.get(&key) {
             for sl in &grp.slices {
-                self.model
-                    .mmap
-                    .advise_dontneed(sl.abs_offset, sl.byte_size)?;
+                self.model.mmap.advise_dontneed(sl.abs_offset, sl.byte_size)?;
             }
             freed = grp.total_bytes;
             self.resident_expert_bytes = self.resident_expert_bytes.saturating_sub(freed);
@@ -303,18 +279,10 @@ impl MoeExpertFrustumStreamer {
         Ok(freed)
     }
 
-    pub fn route_top_k(
-        &self,
-        layer: usize,
-        hidden: &[f32],
-        top_k: usize,
-    ) -> Result<Vec<ExpertRoute>> {
+    pub fn route_top_k(&self, layer: usize, hidden: &[f32], top_k: usize) -> Result<Vec<ExpertRoute>> {
         check_finite_f32(hidden, "moe.hidden")?;
         if hidden.is_empty() {
-            return Err(MoeMmapError::format(
-                "empty_hidden",
-                "Hidden vector cannot be empty",
-            ));
+            return Err(MoeMmapError::format("empty_hidden", "Hidden vector cannot be empty"));
         }
         if top_k == 0 || top_k > RECALL_K {
             return Err(MoeMmapError::format(
@@ -341,8 +309,7 @@ impl MoeExpertFrustumStreamer {
             let rows = gate.dims.get(1).copied().unwrap_or(1) as usize;
             if cols == hidden.len() && rows >= avail_eids.len() {
                 let gate_bytes = self.model.mmap.slice(gate.abs_offset, gate.byte_size)?;
-                let all_scores =
-                    eval_tensor_matvec(gate.ggml_type, gate_bytes, rows, cols, hidden)?;
+                let all_scores = eval_tensor_matvec(gate.ggml_type, gate_bytes, rows, cols, hidden)?;
                 avail_eids
                     .iter()
                     .map(|&eid| (eid, *all_scores.get(eid).unwrap_or(&0.0)))
@@ -357,12 +324,7 @@ impl MoeExpertFrustumStreamer {
         Ok(compute_top_k_routes(raw_logits, layer, top_k))
     }
 
-    fn admit_expert(
-        &mut self,
-        layer: usize,
-        expert_id: usize,
-        protected: &[(usize, usize)],
-    ) -> Result<Vec<(usize, usize)>> {
+    fn admit_expert(&mut self, layer: usize, expert_id: usize, protected: &[(usize, usize)]) -> Result<Vec<(usize, usize)>> {
         let key = (layer, expert_id);
         let mut evicted = Vec::new();
         if self.resident_set.contains(&key) {
@@ -374,10 +336,7 @@ impl MoeExpertFrustumStreamer {
 
         self.cache_misses += 1;
         let grp = self.expert_catalog.get(&key).ok_or_else(|| {
-            MoeMmapError::format(
-                "missing_expert",
-                format!("Unknown expert ({layer},{expert_id})"),
-            )
+            MoeMmapError::format("missing_expert", format!("Unknown expert ({layer},{expert_id})"))
         })?;
         let need_bytes = grp.total_bytes;
         let budget = self.profile.max_expert_bytes();
@@ -393,9 +352,7 @@ impl MoeExpertFrustumStreamer {
         while self
             .resident_expert_bytes
             .checked_add(need_bytes)
-            .ok_or_else(|| {
-                MoeMmapError::budget("expert_bytes_overflow", "Resident expert bytes overflow")
-            })?
+            .ok_or_else(|| MoeMmapError::budget("expert_bytes_overflow", "Resident expert bytes overflow"))?
             > budget
         {
             let pos = self.lru_queue.iter().position(|k| !protected.contains(k));
@@ -409,13 +366,9 @@ impl MoeExpertFrustumStreamer {
             self.resident_set.remove(&old_key);
             if let Some(old_grp) = self.expert_catalog.get(&old_key) {
                 for sl in &old_grp.slices {
-                    self.model
-                        .mmap
-                        .advise_dontneed(sl.abs_offset, sl.byte_size)?;
+                    self.model.mmap.advise_dontneed(sl.abs_offset, sl.byte_size)?;
                 }
-                self.resident_expert_bytes = self
-                    .resident_expert_bytes
-                    .saturating_sub(old_grp.total_bytes);
+                self.resident_expert_bytes = self.resident_expert_bytes.saturating_sub(old_grp.total_bytes);
             }
             self.evictions += 1;
             evicted.push(old_key);
@@ -423,18 +376,14 @@ impl MoeExpertFrustumStreamer {
 
         // Advise MADV_WILLNEED for each slice of the newly admitted expert.
         for sl in &grp.slices {
-            self.model
-                .mmap
-                .advise_willneed(sl.abs_offset, sl.byte_size)?;
+            self.model.mmap.advise_willneed(sl.abs_offset, sl.byte_size)?;
         }
         self.resident_set.insert(key);
         self.lru_queue.push_back(key);
         self.resident_expert_bytes = self
             .resident_expert_bytes
             .checked_add(need_bytes)
-            .ok_or_else(|| {
-                MoeMmapError::budget("expert_bytes_overflow", "Resident expert sum overflow")
-            })?;
+            .ok_or_else(|| MoeMmapError::budget("expert_bytes_overflow", "Resident expert sum overflow"))?;
         Ok(evicted)
     }
 
@@ -476,9 +425,10 @@ impl MoeExpertFrustumStreamer {
             .slices
             .iter()
             .find(|s| s.tensor_name.contains("ffn_down") && !Self::is_scale_slice(&s.tensor_name));
-        let gate_up_sl = grp.slices.iter().find(|s| {
-            s.tensor_name.contains("ffn_gate_up") && !Self::is_scale_slice(&s.tensor_name)
-        });
+        let gate_up_sl = grp
+            .slices
+            .iter()
+            .find(|s| s.tensor_name.contains("ffn_gate_up") && !Self::is_scale_slice(&s.tensor_name));
         if let (Some(gu), Some(dn)) = (gate_up_sl, down_sl) {
             if gu.cols == in_len && gu.rows >= 2 && gu.rows.is_multiple_of(2) {
                 let d_ff = gu.rows / 2;
@@ -497,12 +447,7 @@ impl MoeExpertFrustumStreamer {
             .iter()
             .find(|s| s.tensor_name.contains("ffn_up") && !Self::is_scale_slice(&s.tensor_name));
         if let (Some(gt), Some(up), Some(dn)) = (gate_sl, up_sl, down_sl) {
-            if gt.cols == in_len
-                && up.cols == in_len
-                && gt.rows == up.rows
-                && dn.cols == gt.rows
-                && dn.rows == out_dim
-            {
+            if gt.cols == in_len && up.cols == in_len && gt.rows == up.rows && dn.cols == gt.rows && dn.rows == out_dim {
                 return Ok(());
             }
         }
@@ -522,38 +467,39 @@ impl MoeExpertFrustumStreamer {
         ))
     }
 
-    fn eval_expert_group(
-        &self,
-        grp: &ExpertSlotGroup,
-        hidden: &[f32],
-        out_dim: usize,
-    ) -> Result<Vec<f32>> {
+    fn eval_expert_group(&self, grp: &ExpertSlotGroup, hidden: &[f32], out_dim: usize) -> Result<Vec<f32>> {
         // Pre-validate every scale slice inside the group (fail closed on unsupported shapes).
         for sl in &grp.slices {
             if Self::is_scale_slice(&sl.tensor_name) {
                 let _ = self.read_expert_scale(Some(sl))?;
             }
         }
-        let gu_scale = self.read_expert_scale(grp.slices.iter().find(|s| {
-            s.tensor_name.contains("ffn_gate_up") && Self::is_scale_slice(&s.tensor_name)
-        }))?;
+        let gu_scale = self.read_expert_scale(
+            grp.slices
+                .iter()
+                .find(|s| s.tensor_name.contains("ffn_gate_up") && Self::is_scale_slice(&s.tensor_name)),
+        )?;
         let gt_scale = self.read_expert_scale(grp.slices.iter().find(|s| {
             s.tensor_name.contains("ffn_gate")
                 && !s.tensor_name.contains("ffn_gate_up")
                 && Self::is_scale_slice(&s.tensor_name)
         }))?;
-        let up_scale =
-            self.read_expert_scale(grp.slices.iter().find(|s| {
-                s.tensor_name.contains("ffn_up") && Self::is_scale_slice(&s.tensor_name)
-            }))?;
-        let dn_scale = self.read_expert_scale(grp.slices.iter().find(|s| {
-            s.tensor_name.contains("ffn_down") && Self::is_scale_slice(&s.tensor_name)
-        }))?;
+        let up_scale = self.read_expert_scale(
+            grp.slices
+                .iter()
+                .find(|s| s.tensor_name.contains("ffn_up") && Self::is_scale_slice(&s.tensor_name)),
+        )?;
+        let dn_scale = self.read_expert_scale(
+            grp.slices
+                .iter()
+                .find(|s| s.tensor_name.contains("ffn_down") && Self::is_scale_slice(&s.tensor_name)),
+        )?;
 
         // 1) Fused two-stage non-square MoE FFN: `ffn_gate_up` (cols=H, rows=2*D) -> SwiGLU -> `ffn_down` (cols=D, rows=H)
-        let gate_up_sl = grp.slices.iter().find(|s| {
-            s.tensor_name.contains("ffn_gate_up") && !Self::is_scale_slice(&s.tensor_name)
-        });
+        let gate_up_sl = grp
+            .slices
+            .iter()
+            .find(|s| s.tensor_name.contains("ffn_gate_up") && !Self::is_scale_slice(&s.tensor_name));
         let down_sl = grp
             .slices
             .iter()
@@ -564,8 +510,7 @@ impl MoeExpertFrustumStreamer {
                 let d_ff = gu.rows / 2;
                 if dn.cols == d_ff && dn.rows == out_dim {
                     let gu_raw = self.model.mmap.slice(gu.abs_offset, gu.byte_size)?;
-                    let gu_vec =
-                        eval_tensor_matvec(gu.ggml_type, gu_raw, gu.rows, gu.cols, hidden)?;
+                    let gu_vec = eval_tensor_matvec(gu.ggml_type, gu_raw, gu.rows, gu.cols, hidden)?;
                     let mut mid = Vec::with_capacity(d_ff);
                     for i in 0..d_ff {
                         let g = gu_vec[i] * gu_scale;
@@ -622,10 +567,7 @@ impl MoeExpertFrustumStreamer {
 
         // 3) Direct matching square/packed projection slice (`cols == H && rows == out_dim`)
         for sl in &grp.slices {
-            if !Self::is_scale_slice(&sl.tensor_name)
-                && sl.cols == hidden.len()
-                && sl.rows == out_dim
-            {
+            if !Self::is_scale_slice(&sl.tensor_name) && sl.cols == hidden.len() && sl.rows == out_dim {
                 let raw = self.model.mmap.slice(sl.abs_offset, sl.byte_size)?;
                 let mut out = eval_tensor_matvec(sl.ggml_type, raw, sl.rows, sl.cols, hidden)?;
                 for v in &mut out {
@@ -639,9 +581,7 @@ impl MoeExpertFrustumStreamer {
             "expert_shape_unsupported",
             format!(
                 "No compatible projection shape for expert ({},{}) with hidden_len={}",
-                grp.layer,
-                grp.expert_id,
-                hidden.len()
+                grp.layer, grp.expert_id, hidden.len()
             ),
         ))
     }
@@ -659,15 +599,12 @@ impl MoeExpertFrustumStreamer {
         // Pre-validate every selected expert's shapes and scale tensors BEFORE mutating
         // residency, so invalid shapes never strand cache bytes.
         for rt in &selected {
-            let grp = self
-                .expert_catalog
-                .get(&(rt.layer, rt.expert_id))
-                .ok_or_else(|| {
-                    MoeMmapError::format(
-                        "missing_expert",
-                        format!("Unknown expert ({},{})", rt.layer, rt.expert_id),
-                    )
-                })?;
+            let grp = self.expert_catalog.get(&(rt.layer, rt.expert_id)).ok_or_else(|| {
+                MoeMmapError::format(
+                    "missing_expert",
+                    format!("Unknown expert ({},{})", rt.layer, rt.expert_id),
+                )
+            })?;
             self.resolve_expert_eval_mode(grp, hidden.len(), out_dim)?;
         }
 
@@ -710,12 +647,7 @@ impl MoeExpertFrustumStreamer {
             };
 
             if let Some(ov) = overlay {
-                match ov.apply_matching_deltas(
-                    rt.layer,
-                    Some(rt.expert_id),
-                    hidden,
-                    &mut expert_vec,
-                ) {
+                match ov.apply_matching_deltas(rt.layer, Some(rt.expert_id), hidden, &mut expert_vec) {
                     Ok(cnt) => lora_deltas_applied += cnt,
                     Err(e) => {
                         for (al, ae) in newly_admitted {
@@ -753,15 +685,11 @@ impl MoeExpertFrustumStreamer {
                         let next_proj = if already {
                             Some(proj_bytes)
                         } else {
-                            proj_bytes
-                                .checked_add(grp.total_bytes)
-                                .filter(|&v| v <= budget)
+                            proj_bytes.checked_add(grp.total_bytes).filter(|&v| v <= budget)
                         };
                         if let Some(np) = next_proj {
                             for sl in &grp.slices {
-                                self.model
-                                    .mmap
-                                    .advise_willneed(sl.abs_offset, sl.byte_size)?;
+                                self.model.mmap.advise_willneed(sl.abs_offset, sl.byte_size)?;
                             }
                             proj_bytes = np;
                             prefetched_next_experts.push((nrt.layer, nrt.expert_id));
@@ -784,11 +712,7 @@ impl MoeExpertFrustumStreamer {
     }
 }
 
-pub fn deterministic_fallback_router(
-    avail: &[usize],
-    layer: usize,
-    hidden: &[f32],
-) -> Vec<(usize, f32)> {
+pub fn deterministic_fallback_router(avail: &[usize], layer: usize, hidden: &[f32]) -> Vec<(usize, f32)> {
     avail
         .iter()
         .map(|&eid| {

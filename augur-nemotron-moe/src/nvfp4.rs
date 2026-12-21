@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 //! Native NVFP4 (4-bit E2M1 + 16-elem block FP8 E4M3 scales + FP32 global scale)
 //! with checked_mul byte-length enforcement, runtime-detected x86_64 AVX-512F / AVX2+FMA+F16C /
 //! scalar f64-accumulated parity <= 1e-5, and bit-exact multi-threaded row-chunked matvec.
@@ -19,7 +19,8 @@ pub const NVFP4_PACKED_DATA_BYTES: usize = 8;
 pub const NVFP4_BLOCK_BYTES: usize = 9; // 8 packed E2M1 nibble bytes + 1 FP8 E4M3 scale byte
 
 pub const E2M1_LUT: [f32; 16] = [
-    0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0,
+    0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0,
+    -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,11 +86,7 @@ pub fn fp8_e4m3_to_f32_checked(byte: u8) -> Result<f32> {
 
 #[inline]
 pub fn fp8_e4m3_to_f32(byte: u8) -> f32 {
-    let sign = if (byte & 0x80) != 0 {
-        -1.0_f32
-    } else {
-        1.0_f32
-    };
+    let sign = if (byte & 0x80) != 0 { -1.0_f32 } else { 1.0_f32 };
     let exp = (byte >> 3) & 0x0F;
     let mant = byte & 0x07;
     if exp == 15 && mant == 7 {
@@ -452,16 +449,8 @@ pub unsafe fn nvfp4_dot_avx512_vnni(row_bytes: &[u8], x: &[f32], tensor_scale: f
             let n1 = (b >> 4) & 0x0F;
             let e0 = j * 2;
             let e1 = e0 + 1;
-            let x0 = if (n0 & 0x07) != 0 {
-                x_slice[e0] as f64
-            } else {
-                0.0
-            };
-            let x1 = if (n1 & 0x07) != 0 {
-                x_slice[e1] as f64
-            } else {
-                0.0
-            };
+            let x0 = if (n0 & 0x07) != 0 { x_slice[e0] as f64 } else { 0.0 };
+            let x1 = if (n1 & 0x07) != 0 { x_slice[e1] as f64 } else { 0.0 };
             let q0 = (x0.abs() * inv_step).round() as u32;
             let q1 = (x1.abs() * inv_step).round() as u32;
             u0_arr[e0] = (q0 & 0x7F) as u8;
@@ -697,7 +686,7 @@ struct Matrix<'a> {
 impl<'a> Matrix<'a> {
     fn prepare(packed: &'a [u8], stride: usize, x: &[f32], tensor_scale: f32) -> Self {
         #[cfg(test)]
-        PREPARATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        PREPARATIONS.set(PREPARATIONS.get() + 1);
         // All 16 representable products per activation. Avoid weight-dependent
         // fixed-point rounding and retain the reference FP64 summation order.
         let products = x
@@ -850,7 +839,11 @@ impl Batch<'_> {
 }
 
 #[cfg(test)]
-static PREPARATIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    // Preparation runs synchronously on the caller. Other tests may also
+    // submit inference to the shared worker pool while this caller counts.
+    static PREPARATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Deterministic multi-threaded NVFP4 matvec (`--threads 1 == --threads N` bit-exact).
 pub fn nvfp4_matvec(
@@ -927,11 +920,15 @@ fn pooled_exact_products() {
         .map(|row| nvfp4_dot_scalar_f64(row, &x, 0.07))
         .collect();
     let run = |bytes: &[u8], n| nvfp4_matvec(bytes, rows, cols, &x, 0.07, n);
-    let start = PREPARATIONS.load(Relaxed);
-    for n in [4, 1, 2, 4] {
-        assert_eq!(run(&packed, n).unwrap(), gold);
-    }
-    assert_eq!(PREPARATIONS.load(Relaxed) - start, 4);
+    let start = PREPARATIONS.get();
+    std::thread::scope(|scope| {
+        // Force a second caller into the measured interval even in serial runs.
+        scope.spawn(|| assert_eq!(run(&packed, 1).unwrap(), gold));
+        for n in [4, 1, 2, 4] {
+            assert_eq!(run(&packed, n).unwrap(), gold);
+        }
+    });
+    assert_eq!(PREPARATIONS.get() - start, 4);
     assert_eq!(SPAWNS.load(Relaxed), 3);
     for row in [0, 40, 132] {
         let mut bad = packed.clone();

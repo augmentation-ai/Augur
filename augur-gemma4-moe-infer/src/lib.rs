@@ -1,10 +1,9 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! Pure-Rust zero-dependency Gemma-4 MoE inference engine (`google/gemma-4-26B-A4B-it`)
 //! loading shared dense weights/liquid spine and mmap-streaming ONLY top-k active expert
-//! packs from `augur-pack-builder` `moe-3d` bundles (`O(top_k)` RAM per token).
+//! packs from `augur-cpu-ripper` `moe-3d` bundles (`O(top_k)` RAM per token).
 
 pub mod liquid;
 pub mod mmap;

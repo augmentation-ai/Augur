@@ -1,6 +1,5 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! NightlyLiquidLoraConsolidator: deterministic FSRS + Bjork storage strength,
 //! surprise*need selection (<= 50), additive Track A LoRA candidate synthesis with
@@ -15,9 +14,7 @@ use crate::security::{
     read_jsonl_0600, require_write_allowed, sanitize_clean_text, sha256_bytes, sha256_hex,
     to_canonical_json, utc_now_iso, with_sovereign_lock, JsonVal,
 };
-use crate::{
-    Result, SleepRsiError, DEFAULT_NAMESPACE_CAP, GENESIS_HASH, RECALL_K, SCHEMA_SLEEP_RSI,
-};
+use crate::{DEFAULT_NAMESPACE_CAP, GENESIS_HASH, RECALL_K, Result, SCHEMA_SLEEP_RSI, SleepRsiError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -60,7 +57,7 @@ fn round6(v: f64) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
-// Local FSRS Read-Time Retrievability + Bjork Storage Strength + Coherence
+// Proteus FSRS Read-Time Retrievability + Bjork Storage Strength + Coherence
 // ---------------------------------------------------------------------------
 pub fn fsrs_retrievability(elapsed_s: f64, stability_days: f64) -> Result<f64> {
     let el = check_finite_nonneg(elapsed_s, "elapsed_s")?;
@@ -146,8 +143,7 @@ pub fn srs_need_score(
             unreviewed_neutral: true,
         });
     }
-    let st =
-        check_finite_nonneg(stability_days.expect("checked"), "episode.stability_days")?.max(0.01);
+    let st = check_finite_nonneg(stability_days.expect("checked"), "episode.stability_days")?.max(0.01);
     let last_ts = last_review_ts.expect("checked");
     let elapsed_s = ((now_ts.saturating_sub(last_ts)).max(0)) as f64;
     let r = fsrs_retrievability(elapsed_s, st)?;
@@ -247,25 +243,8 @@ fn text_to_key_vec(text: &str, dim: usize) -> Vec<f64> {
     let tokens: Vec<String> = text
         .split_whitespace()
         .map(|w| {
-            w.trim_matches(|c: char| {
-                matches!(
-                    c,
-                    '.' | ','
-                        | '!'
-                        | '?'
-                        | ';'
-                        | ':'
-                        | '"'
-                        | '\''
-                        | '('
-                        | ')'
-                        | '['
-                        | ']'
-                        | '{'
-                        | '}'
-                )
-            })
-            .to_ascii_lowercase()
+            w.trim_matches(|c: char| matches!(c, '.' | ',' | '!' | '?' | ';' | ':' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}'))
+                .to_ascii_lowercase()
         })
         .filter(|w| !w.is_empty())
         .collect();
@@ -357,15 +336,10 @@ pub struct FactoredLoraBlock {
 
 impl FactoredLoraBlock {
     pub fn forward(&self, x: &[f64]) -> Result<Vec<f64>> {
-        if self.b_mat.len() != self.rank || self.b_mat.is_empty() || x.len() != self.b_mat[0].len()
-        {
+        if self.b_mat.len() != self.rank || self.b_mat.is_empty() || x.len() != self.b_mat[0].len() {
             return Err(SleepRsiError::validation(
                 "lora_forward_dim",
-                format!(
-                    "Track A LoRA input dim mismatch: x={}, rank={}",
-                    x.len(),
-                    self.rank
-                ),
+                format!("Track A LoRA input dim mismatch: x={}, rank={}", x.len(), self.rank),
             ));
         }
         let mut r_vec = vec![0.0_f64; self.rank];
@@ -407,10 +381,7 @@ impl FactoredLoraBlock {
         );
         let meta = json_obj(vec![
             ("episode_count", JsonVal::Int(self.episode_count as i64)),
-            (
-                "parent_block_sha256",
-                JsonVal::Str(self.parent_block_sha256.clone()),
-            ),
+            ("parent_block_sha256", JsonVal::Str(self.parent_block_sha256.clone())),
             ("schema_version", JsonVal::Str(SCHEMA_SLEEP_RSI.to_string())),
             ("writes_facts", JsonVal::Bool(false)),
         ]);
@@ -462,25 +433,14 @@ impl LoraManifest {
             ("created_utc", JsonVal::Str(self.created_utc.clone())),
             (
                 "episode_ids",
-                JsonVal::Arr(
-                    self.episode_ids
-                        .iter()
-                        .map(|s| JsonVal::Str(s.clone()))
-                        .collect(),
-                ),
+                JsonVal::Arr(self.episode_ids.iter().map(|s| JsonVal::Str(s.clone())).collect()),
             ),
             ("lora_payload", self.block.to_json()),
             ("namespace", JsonVal::Str(self.namespace.clone())),
-            (
-                "parent_block_sha256",
-                JsonVal::Str(self.parent_block_sha256.clone()),
-            ),
+            ("parent_block_sha256", JsonVal::Str(self.parent_block_sha256.clone())),
             ("rank", JsonVal::Int(self.rank as i64)),
             ("representation", JsonVal::Str("factored_lora".to_string())),
-            (
-                "runtime_payload_sha256",
-                JsonVal::Str(self.runtime_payload_sha256.clone()),
-            ),
+            ("runtime_payload_sha256", JsonVal::Str(self.runtime_payload_sha256.clone())),
             ("schema_version", JsonVal::Str(self.schema_version.clone())),
             ("session_id", JsonVal::Str(self.session_id.clone())),
             ("vec_dim", JsonVal::Int(self.vec_dim as i64)),
@@ -494,14 +454,8 @@ impl LoraManifest {
             JsonVal::Obj(m) => m,
             _ => BTreeMap::new(),
         };
-        map.insert(
-            "block_sha256".to_string(),
-            JsonVal::Str(self.block_sha256.clone()),
-        );
-        map.insert(
-            "signer_key_id".to_string(),
-            JsonVal::Str(self.signer_key_id.clone()),
-        );
+        map.insert("block_sha256".to_string(), JsonVal::Str(self.block_sha256.clone()));
+        map.insert("signer_key_id".to_string(), JsonVal::Str(self.signer_key_id.clone()));
         JsonVal::Obj(map)
     }
 
@@ -534,10 +488,7 @@ impl LoraManifest {
             return Err("signer_key_id_mismatch".to_string());
         }
         let key = derive_signer_key(signer_seed);
-        let expected_hmac = hmac_sha256_hex(
-            &key,
-            to_canonical_json(&self.signed_envelope_json()).as_bytes(),
-        );
+        let expected_hmac = hmac_sha256_hex(&key, to_canonical_json(&self.signed_envelope_json()).as_bytes());
         if !constant_time_eq(&expected_hmac, &self.hmac_sha256_hex) {
             return Err("hmac_signature_invalid".to_string());
         }
@@ -643,10 +594,7 @@ impl NightlyLiquidLoraConsolidator {
         }
         let clean_alpha = check_finite_nonneg(alpha, "alpha")?;
         if clean_alpha <= 0.0 {
-            return Err(SleepRsiError::validation(
-                "invalid_alpha",
-                "alpha must be > 0.0",
-            ));
+            return Err(SleepRsiError::validation("invalid_alpha", "alpha must be > 0.0"));
         }
         if !(4..=512).contains(&vec_dim) {
             return Err(SleepRsiError::validation(
@@ -656,18 +604,12 @@ impl NightlyLiquidLoraConsolidator {
         }
         let clean_load = check_finite_nonneg(max_loadavg, "max_loadavg")?;
         if clean_load <= 0.0 {
-            return Err(SleepRsiError::validation(
-                "invalid_max_loadavg",
-                "max_loadavg must be > 0.0",
-            ));
+            return Err(SleepRsiError::validation("invalid_max_loadavg", "max_loadavg must be > 0.0"));
         }
         let clean_norm = check_finite_nonneg(max_lora_delta_norm, "max_lora_delta_norm")?;
         let clean_ns = check_safe_ns(namespace, "namespace")?;
         if namespace_cap == 0 {
-            return Err(SleepRsiError::validation(
-                "invalid_cap",
-                "namespace_cap must be >= 1",
-            ));
+            return Err(SleepRsiError::validation("invalid_cap", "namespace_cap must be >= 1"));
         }
         Ok(Self {
             state_dir: clean_dir,
@@ -719,6 +661,9 @@ impl NightlyLiquidLoraConsolidator {
             ));
         }
 
+        if episodes.len() > crate::MAX_BATCH {
+            return Err(SleepRsiError::validation("batch_limit", "Too many episodes"));
+        }
         let mut combined: Vec<SelectedEpisode> = Vec::new();
         let red_path = self.state_dir.join(RED_REGRESSION_FILENAME);
         if include_red_regressions && fs::symlink_metadata(&red_path).is_ok() {
@@ -757,35 +702,24 @@ impl NightlyLiquidLoraConsolidator {
             }
         }
 
+        let mut ids: BTreeSet<_> = combined.iter().map(|ep| ep.event_id.clone()).collect();
         for (idx, ep) in episodes.iter().enumerate() {
             // Anti-self-consumption: never feed derived outputs or fact writers back into consolidation.
             if ep.is_derived || ep.origin_kind == "derived_candidate" || ep.writes_facts {
                 continue;
             }
             let eid = check_safe_id(&ep.event_id, &format!("episodes[{idx}].event_id"))?;
+            if !ids.insert(eid.clone()) {
+                return Err(SleepRsiError::validation("duplicate_id", "Duplicate episode identifier"));
+            }
             let clean_text = sanitize_clean_text(&ep.text, &format!("episodes[{idx}].text"), 240)?;
-            let surprise =
-                check_finite_nonneg(ep.surprise, &format!("episodes[{idx}].surprise"))?.min(1.0);
-            let srs = srs_need_score(
-                ep.need,
-                ep.reps,
-                ep.stability_days,
-                ep.last_review_ts,
-                now_ts,
-            )?;
-            let boost = check_finite_nonneg(
-                ep.priority_boost,
-                &format!("episodes[{idx}].priority_boost"),
-            )?
-            .min(0.5);
+            let surprise = check_finite_nonneg(ep.surprise, &format!("episodes[{idx}].surprise"))?.min(1.0);
+            let srs = srs_need_score(ep.need, ep.reps, ep.stability_days, ep.last_review_ts, now_ts)?;
+            let boost = check_finite_nonneg(ep.priority_boost, &format!("episodes[{idx}].priority_boost"))?.min(0.5);
             let eff_need = srs.effective_need + boost;
             let priority = round8(surprise * eff_need);
             let fvec = match &ep.feature_vector {
-                Some(v) => Some(normalize_vec(
-                    v,
-                    self.vec_dim,
-                    &format!("episodes[{idx}].feature_vector"),
-                )?),
+                Some(v) => Some(normalize_vec(v, self.vec_dim, &format!("episodes[{idx}].feature_vector"))?),
                 None => None,
             };
             combined.push(SelectedEpisode {
@@ -795,7 +729,7 @@ impl NightlyLiquidLoraConsolidator {
                 need: eff_need,
                 priority,
                 momentum_used: false,
-                group_id: ep.group_id.clone(),
+                group_id: check_safe_id(&ep.group_id, "group_id")?,
                 feature_vector: fvec,
             });
         }
@@ -930,12 +864,7 @@ impl NightlyLiquidLoraConsolidator {
         let norm_ok = max_norm > 0.0 && max_norm <= self.max_lora_delta_norm;
         let passed = integrity_ok && hash_ok && norm_ok;
         Ok(ShadowEvalOutcome {
-            status: if passed {
-                "shadow_passed"
-            } else {
-                "shadow_failed"
-            }
-            .to_string(),
+            status: if passed { "shadow_passed" } else { "shadow_failed" }.to_string(),
             shadow_passed: passed,
             deferred_due_to_load: false,
             loadavg1: round6(cur_load),
@@ -944,11 +873,7 @@ impl NightlyLiquidLoraConsolidator {
             runtime_hash_verified: hash_ok,
             probes_checked: limit,
             max_delta_norm: round6(max_norm),
-            min_delta_norm: round6(if min_norm.is_infinite() {
-                0.0
-            } else {
-                min_norm
-            }),
+            min_delta_norm: round6(if min_norm.is_infinite() { 0.0 } else { min_norm }),
         })
     }
 
@@ -1038,9 +963,7 @@ impl NightlyLiquidLoraConsolidator {
                     let cp = json_obj(vec![
                         (
                             "completed_steps",
-                            JsonVal::Arr(
-                                completed.iter().map(|s| JsonVal::Str(s.clone())).collect(),
-                            ),
+                            JsonVal::Arr(completed.iter().map(|s| JsonVal::Str(s.clone())).collect()),
                         ),
                         ("parent_block_sha256", JsonVal::Str(parent_sha.clone())),
                         ("resume_step", JsonVal::Str(next_step.to_string())),
@@ -1051,10 +974,15 @@ impl NightlyLiquidLoraConsolidator {
                     ]);
                     // Measure true end-to-end wall-clock wake acknowledgement latency including lock wait and checkpoint persistence.
                     if go {
-                        with_sovereign_lock(&self.state_dir, false, |dir| {
+                        // A wake must never queue behind another writer. Resume from
+                        // the last durable state if this optional checkpoint is busy.
+                        match with_sovereign_lock(&self.state_dir, false, |dir| {
                             atomic_write_json_0600_nosync(&dir.join(LORA_CHECKPOINT_FILENAME), &cp)
-                        })?;
-                        *checkpoint_saved = true;
+                        }) {
+                            Ok(()) => *checkpoint_saved = true,
+                            Err(e) if e.kind == crate::ErrorKind::LockBusy => {}
+                            Err(e) => return Err(e),
+                        }
                     }
                     *preempt_latency_ms = round6(t0.elapsed().as_secs_f64() * 1000.0);
                     return Ok(true);
@@ -1110,14 +1038,10 @@ impl NightlyLiquidLoraConsolidator {
                 }
                 "sign_manifest" => {
                     let blk = block.as_ref().ok_or_else(|| {
-                        SleepRsiError::validation(
-                            "missing_block",
-                            "LoRA block missing before sign_manifest",
-                        )
+                        SleepRsiError::validation("missing_block", "LoRA block missing before sign_manifest")
                     })?;
                     let runtime_sha = blk.runtime_payload_sha256();
-                    let groups: BTreeSet<&str> =
-                        selected.iter().map(|e| e.group_id.as_str()).collect();
+                    let groups: BTreeSet<&str> = selected.iter().map(|e| e.group_id.as_str()).collect();
                     let coh = compute_bounded_coherence(
                         selected.len(),
                         0.5,
@@ -1147,27 +1071,19 @@ impl NightlyLiquidLoraConsolidator {
                     };
                     m.block_sha256 = sha256_hex(to_canonical_json(&m.core_json()).as_bytes());
                     let key = derive_signer_key(&self.signer_seed);
-                    m.hmac_sha256_hex = hmac_sha256_hex(
-                        &key,
-                        to_canonical_json(&m.signed_envelope_json()).as_bytes(),
-                    );
+                    m.hmac_sha256_hex =
+                        hmac_sha256_hex(&key, to_canonical_json(&m.signed_envelope_json()).as_bytes());
                     manifest = Some(m);
                 }
                 "shadow_eval" => {
                     let m = manifest.as_ref().ok_or_else(|| {
-                        SleepRsiError::validation(
-                            "missing_manifest",
-                            "Manifest missing before shadow_eval",
-                        )
+                        SleepRsiError::validation("missing_manifest", "Manifest missing before shadow_eval")
                     })?;
                     shadow_eval = self.evaluate_shadow(m, None, loadavg_override)?;
                 }
                 "stage_candidate" if !skip_completed && go && !shadow_eval.deferred_due_to_load => {
                     let m = manifest.as_ref().ok_or_else(|| {
-                        SleepRsiError::validation(
-                            "missing_manifest",
-                            "Manifest missing before stage",
-                        )
+                        SleepRsiError::validation("missing_manifest", "Manifest missing before stage")
                     })?;
                     with_sovereign_lock(&self.state_dir, false, |dir| {
                         enforce_ns_cap(
@@ -1181,19 +1097,10 @@ impl NightlyLiquidLoraConsolidator {
                             JsonVal::Obj(obj) => obj,
                             _ => BTreeMap::new(),
                         };
-                        map.insert(
-                            "hmac_sha256_hex".to_string(),
-                            JsonVal::Str(m.hmac_sha256_hex.clone()),
-                        );
+                        map.insert("hmac_sha256_hex".to_string(), JsonVal::Str(m.hmac_sha256_hex.clone()));
                         map.insert("promoted".to_string(), JsonVal::Bool(false));
-                        map.insert(
-                            "shadow_passed".to_string(),
-                            JsonVal::Bool(shadow_eval.shadow_passed),
-                        );
-                        map.insert(
-                            "status".to_string(),
-                            JsonVal::Str(shadow_eval.status.clone()),
-                        );
+                        map.insert("shadow_passed".to_string(), JsonVal::Bool(shadow_eval.shadow_passed));
+                        map.insert("status".to_string(), JsonVal::Str(shadow_eval.status.clone()));
                         append_jsonl_0600(&dir.join(LORA_LEDGER_FILENAME), &JsonVal::Obj(map))
                     })?;
                 }
@@ -1224,12 +1131,7 @@ impl NightlyLiquidLoraConsolidator {
             let done_cp = json_obj(vec![
                 (
                     "completed_steps",
-                    JsonVal::Arr(
-                        completed_steps
-                            .iter()
-                            .map(|s| JsonVal::Str(s.clone()))
-                            .collect(),
-                    ),
+                    JsonVal::Arr(completed_steps.iter().map(|s| JsonVal::Str(s.clone())).collect()),
                 ),
                 ("parent_block_sha256", JsonVal::Str(parent_sha.clone())),
                 ("resume_step", JsonVal::Null),

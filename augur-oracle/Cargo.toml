@@ -1,0 +1,24 @@
+# Copyright 2026 Augmentation AI
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "augur-oracle"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+chacha20poly1305 = "0.10.1"
+ed25519-dalek = "2.2.0"
+sha2 = "0.10.9"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+getrandom = "0.2"
+unicode-normalization-alignments = "0.1.12"
+zeroize = "1"
+rustix = { version = "1", features = ["fs", "process"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
