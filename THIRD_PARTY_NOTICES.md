@@ -1,9 +1,9 @@
-# Model compatibility and attribution
+# Third-Party Notices
 
-This source release includes Rust implementations for working with separately obtained model files. It distributes no model checkpoints, tokenizers or weight shards. Each model provider sets the terms for its own artifacts. Check the exact revision and any additional conditions before use or redistribution.
+This file contains attribution notices for third-party open-source components or model artifacts referenced by Augur workflows. Augur's own source code and artifacts are licensed under the Apache License, Version 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 
-* Google DeepMind publishes [Gemma 4, including 26B-A4B](https://huggingface.co/google/gemma-4-26B-A4B-it) under Apache-2.0.
-* OpenAI publishes [gpt-oss, including 20B](https://huggingface.co/openai/gpt-oss-20b) weights under Apache-2.0. See also the [upstream usage guidance](https://help.openai.com/en/articles/11870455-openai-open-weight-models-gpt-oss).
-* NVIDIA publishes [Nemotron 3 Nano 30B A3B NVFP4](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4) under the NVIDIA Nemotron Open Model License identified on its model card. Other variants may have different terms. Consult their respective cards and license files.
+## Referenced Model Licenses
 
-The Apache License, Version 2.0 is included in LICENSE. The names above identify compatible model families and imply no endorsement.
+1. **OpenAI GPT-OSS 120B / 20B** (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`): Apache License, Version 2.0 (`https://www.apache.org/licenses/LICENSE-2.0`).
+2. **Google Gemma 4** (`google/gemma-4-E4B-it`, `google/gemma-4-26B-A4B-it`): Apache License, Version 2.0 / upstream model card terms.
+3. **NVIDIA Nemotron** (`nvidia/NVIDIA-Nemotron`): upstream NVIDIA Open Model License Agreement.

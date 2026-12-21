@@ -1,6 +1,5 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! Native zero-copy inference engine consolidating:
 //! - POSIX `mmap` / `madvise` with Android Bionic-safe `SC_PAGE_SIZE` (`39` on Android, `>= 4096` guard)
@@ -12,9 +11,7 @@
 //!   exact `packed_sha256` & `scales_sha256` verification, row truncation to `cols`, and `W_q = W_base + W_tmac_res + TrackA_LoRA`
 //! - Lossless greedy multi-token speculative verification
 
-use crate::security::{
-    assert_isolated_store_path, strict_json_parse, JsonValue, Sha256, O_NOFOLLOW_FLAG,
-};
+use crate::security::{assert_isolated_store_path, strict_json_parse, JsonValue, Sha256, O_NOFOLLOW_FLAG};
 use crate::{MonolithError, Result};
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::c_void;
@@ -39,14 +36,7 @@ const SC_PAGE_SIZE: i32 = 39;
 const SC_PAGE_SIZE: i32 = 30;
 
 extern "C" {
-    fn mmap(
-        addr: *mut c_void,
-        len: usize,
-        prot: i32,
-        flags: i32,
-        fd: i32,
-        offset: i64,
-    ) -> *mut c_void;
+    fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> i32;
     fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
     fn sysconf(name: i32) -> i64;
@@ -81,9 +71,7 @@ impl VerifiedMmap {
             .read(true)
             .custom_flags(O_NOFOLLOW_FLAG)
             .open(path)
-            .map_err(|e| {
-                MonolithError::new("mmap_open_failed", format!("{}: {e}", path.display()))
-            })?;
+            .map_err(|e| MonolithError::new("mmap_open_failed", format!("{}: {e}", path.display())))?;
         let meta = file
             .metadata()
             .map_err(|e| MonolithError::new("mmap_stat_failed", format!("{e}")))?;
@@ -93,16 +81,7 @@ impl VerifiedMmap {
             ));
         }
         let len = meta.len() as usize;
-        let mapped = unsafe {
-            mmap(
-                ptr::null_mut(),
-                len,
-                PROT_READ,
-                MAP_SHARED,
-                file.as_raw_fd(),
-                0,
-            )
-        };
+        let mapped = unsafe { mmap(ptr::null_mut(), len, PROT_READ, MAP_SHARED, file.as_raw_fd(), 0) };
         if mapped == MAP_FAILED || mapped.is_null() {
             return Err(MonolithError::new("mmap_failed", "POSIX mmap failed"));
         }
@@ -128,18 +107,9 @@ impl VerifiedMmap {
         let aligned_start = offset & !(page - 1);
         let aligned_len = end.saturating_sub(aligned_start);
         if aligned_len > 0 {
-            let rc = unsafe {
-                madvise(
-                    self.ptr.add(aligned_start) as *mut c_void,
-                    aligned_len,
-                    MADV_WILLNEED,
-                )
-            };
+            let rc = unsafe { madvise(self.ptr.add(aligned_start) as *mut c_void, aligned_len, MADV_WILLNEED) };
             if rc != 0 {
-                return Err(MonolithError::new(
-                    "madvise_willneed_failed",
-                    "MADV_WILLNEED failed",
-                ));
+                return Err(MonolithError::new("madvise_willneed_failed", "MADV_WILLNEED failed"));
             }
         }
         Ok(())
@@ -155,18 +125,9 @@ impl VerifiedMmap {
         let aligned_start = offset & !(page - 1);
         let aligned_len = end.saturating_sub(aligned_start);
         if aligned_len > 0 {
-            let rc = unsafe {
-                madvise(
-                    self.ptr.add(aligned_start) as *mut c_void,
-                    aligned_len,
-                    MADV_DONTNEED,
-                )
-            };
+            let rc = unsafe { madvise(self.ptr.add(aligned_start) as *mut c_void, aligned_len, MADV_DONTNEED) };
             if rc != 0 {
-                return Err(MonolithError::new(
-                    "madvise_dontneed_failed",
-                    "MADV_DONTNEED failed",
-                ));
+                return Err(MonolithError::new("madvise_dontneed_failed", "MADV_DONTNEED failed"));
             }
         }
         Ok(())
@@ -240,10 +201,7 @@ impl Q4SpineBudget {
         if next > self.max_resident_bytes {
             return Err(MonolithError::new(
                 "q4_spine_budget_exceeded",
-                format!(
-                    "requested {} exceeds ceiling {}",
-                    next, self.max_resident_bytes
-                ),
+                format!("requested {} exceeds ceiling {}", next, self.max_resident_bytes),
             ));
         }
         self.active_spine_bytes = next;
@@ -280,15 +238,12 @@ pub struct BaseGroupBlockSpec {
 }
 
 fn json_usize(obj: &JsonValue, key: &str) -> Result<usize> {
-    let raw = obj.get(key).and_then(|v| v.as_i64()).ok_or_else(|| {
-        MonolithError::new("manifest_missing_int", format!("missing integer {key}"))
-    })?;
-    usize::try_from(raw).map_err(|_| {
-        MonolithError::new(
-            "manifest_negative_int",
-            format!("negative integer {key}: {raw}"),
-        )
-    })
+    let raw = obj
+        .get(key)
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| MonolithError::new("manifest_missing_int", format!("missing integer {key}")))?;
+    usize::try_from(raw)
+        .map_err(|_| MonolithError::new("manifest_negative_int", format!("negative integer {key}: {raw}")))
 }
 
 fn json_str(obj: &JsonValue, key: &str) -> Result<String> {
@@ -336,12 +291,7 @@ pub fn parse_base_groups_manifest_row(line: &str) -> Result<BaseGroupBlockSpec> 
         let m_bb = json_usize(mval, "base_bits")?;
         let n_groups = json_usize(mval, "n_groups")?;
         let expected_ng = cols.div_ceil(m_gs).max(1);
-        if rows == 0
-            || cols == 0
-            || (m_gs != 64 && m_gs != 128)
-            || (m_bb != 0 && m_bb != 2 && m_bb != 4)
-            || n_groups != expected_ng
-        {
+        if rows == 0 || cols == 0 || (m_gs != 64 && m_gs != 128) || (m_bb != 0 && m_bb != 2 && m_bb != 4) || n_groups != expected_ng {
             return Err(MonolithError::new(
                 "manifest_matrix_dim_mismatch",
                 format!("invalid matrix dims for {proj_name}"),
@@ -354,30 +304,30 @@ pub fn parse_base_groups_manifest_row(line: &str) -> Result<BaseGroupBlockSpec> 
         let packed_sha256 = json_str(mval, "packed_sha256")?;
         let scales_sha256 = json_str(mval, "scales_sha256")?;
         const MAX_TENSOR_ELEMENTS: usize = 1usize << 29;
-        let total_elems = rows
-            .checked_mul(cols)
-            .ok_or_else(|| MonolithError::new("manifest_dim_overflow", "rows*cols overflow"))?;
+        let total_elems = rows.checked_mul(cols).ok_or_else(|| {
+            MonolithError::new("manifest_dim_overflow", "rows*cols overflow")
+        })?;
         if total_elems > MAX_TENSOR_ELEMENTS {
             return Err(MonolithError::new(
                 "manifest_dim_too_large",
                 "rows*cols exceeds bounded tensor cap",
             ));
         }
-        let n_groups_total = rows
-            .checked_mul(n_groups)
-            .ok_or_else(|| MonolithError::new("manifest_dim_overflow", "rows*n_groups overflow"))?;
-        let expected_scales = n_groups_total
-            .checked_mul(4)
-            .ok_or_else(|| MonolithError::new("manifest_dim_overflow", "scales_bytes overflow"))?;
+        let n_groups_total = rows.checked_mul(n_groups).ok_or_else(|| {
+            MonolithError::new("manifest_dim_overflow", "rows*n_groups overflow")
+        })?;
+        let expected_scales = n_groups_total.checked_mul(4).ok_or_else(|| {
+            MonolithError::new("manifest_dim_overflow", "scales_bytes overflow")
+        })?;
         if scales_bytes != expected_scales {
             return Err(MonolithError::new(
                 "manifest_scales_len_mismatch",
                 format!("{proj_name}: scales_bytes={scales_bytes} != expected {expected_scales}"),
             ));
         }
-        let cols_padded = n_groups
-            .checked_mul(m_gs)
-            .ok_or_else(|| MonolithError::new("manifest_dim_overflow", "cols_padded overflow"))?;
+        let cols_padded = n_groups.checked_mul(m_gs).ok_or_else(|| {
+            MonolithError::new("manifest_dim_overflow", "cols_padded overflow")
+        })?;
         let expected_packed = match m_bb {
             4 => rows.checked_mul(cols_padded / 2).ok_or_else(|| {
                 MonolithError::new("manifest_dim_overflow", "packed_bytes 4-bit overflow")
@@ -425,19 +375,14 @@ pub fn parse_base_groups_manifest_row(line: &str) -> Result<BaseGroupBlockSpec> 
 /// Verify SHA-256 slices in `liquid_base_groups.bin` fail-closed and dequantize `W_base`
 /// truncated per row to `spec.cols` (`rows * cols` row-major f32).
 pub fn dequantize_base_groups_matrix(bin: &[u8], spec: &BaseGroupMatrixSpec) -> Result<Vec<f32>> {
-    let p_end = spec
-        .packed_offset
-        .checked_add(spec.packed_bytes)
-        .ok_or_else(|| MonolithError::new("base_groups_overflow", "packed span overflow"))?;
-    let s_end = spec
-        .scales_offset
-        .checked_add(spec.scales_bytes)
-        .ok_or_else(|| MonolithError::new("base_groups_overflow", "scales span overflow"))?;
+    let p_end = spec.packed_offset.checked_add(spec.packed_bytes).ok_or_else(|| {
+        MonolithError::new("base_groups_overflow", "packed span overflow")
+    })?;
+    let s_end = spec.scales_offset.checked_add(spec.scales_bytes).ok_or_else(|| {
+        MonolithError::new("base_groups_overflow", "scales span overflow")
+    })?;
     if p_end > bin.len() || s_end > bin.len() {
-        return Err(MonolithError::new(
-            "base_groups_oob",
-            "manifest offsets exceed bin length",
-        ));
+        return Err(MonolithError::new("base_groups_oob", "manifest offsets exceed bin length"));
     }
     let packed = &bin[spec.packed_offset..p_end];
     let scales_raw = &bin[spec.scales_offset..s_end];
@@ -446,39 +391,28 @@ pub fn dequantize_base_groups_matrix(bin: &[u8], spec: &BaseGroupMatrixSpec) -> 
     if got_p_sha != spec.packed_sha256 {
         return Err(MonolithError::new(
             "base_groups_packed_sha256_mismatch",
-            format!(
-                "{}: expected {}, got {got_p_sha}",
-                spec.name, spec.packed_sha256
-            ),
+            format!("{}: expected {}, got {got_p_sha}", spec.name, spec.packed_sha256),
         ));
     }
     let got_s_sha = Sha256::digest_hex(scales_raw);
     if got_s_sha != spec.scales_sha256 {
         return Err(MonolithError::new(
             "base_groups_scales_sha256_mismatch",
-            format!(
-                "{}: expected {}, got {got_s_sha}",
-                spec.name, spec.scales_sha256
-            ),
+            format!("{}: expected {}, got {got_s_sha}", spec.name, spec.scales_sha256),
         ));
     }
 
-    let scale_elems = spec
-        .rows
-        .checked_mul(spec.n_groups)
-        .ok_or_else(|| MonolithError::new("base_groups_overflow", "rows*n_groups overflow"))?;
-    let out_elems = spec
-        .rows
-        .checked_mul(spec.cols)
-        .ok_or_else(|| MonolithError::new("base_groups_overflow", "rows*cols overflow"))?;
+    let scale_elems = spec.rows.checked_mul(spec.n_groups).ok_or_else(|| {
+        MonolithError::new("base_groups_overflow", "rows*n_groups overflow")
+    })?;
+    let out_elems = spec.rows.checked_mul(spec.cols).ok_or_else(|| {
+        MonolithError::new("base_groups_overflow", "rows*cols overflow")
+    })?;
     let mut scales = Vec::with_capacity(scale_elems);
     for ch in scales_raw.as_chunks::<4>().0 {
-        let f = f32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]);
+        let f = f32::from_le_bytes(*ch);
         if !f.is_finite() {
-            return Err(MonolithError::new(
-                "base_groups_nan_scale",
-                "non-finite f32 scale",
-            ));
+            return Err(MonolithError::new("base_groups_nan_scale", "non-finite f32 scale"));
         }
         scales.push(f);
     }
@@ -488,10 +422,9 @@ pub fn dequantize_base_groups_matrix(bin: &[u8], spec: &BaseGroupMatrixSpec) -> 
         return Ok(out);
     }
 
-    let cols_padded = spec
-        .n_groups
-        .checked_mul(spec.group_size)
-        .ok_or_else(|| MonolithError::new("base_groups_overflow", "cols_padded overflow"))?;
+    let cols_padded = spec.n_groups.checked_mul(spec.group_size).ok_or_else(|| {
+        MonolithError::new("base_groups_overflow", "cols_padded overflow")
+    })?;
     if spec.base_bits == 4 {
         let row_packed_len = cols_padded / 2;
         for r in 0..spec.rows {
@@ -501,11 +434,7 @@ pub fn dequantize_base_groups_matrix(bin: &[u8], spec: &BaseGroupMatrixSpec) -> 
                 let g = c / spec.group_size;
                 let s = rs[g];
                 let b = rp[c / 2];
-                let code = if (c & 1) == 0 {
-                    b & 0x0f
-                } else {
-                    (b >> 4) & 0x0f
-                };
+                let code = if (c & 1) == 0 { b & 0x0f } else { (b >> 4) & 0x0f };
                 out[r * spec.cols + c] = (code as f32 - 7.0) * s;
             }
         }
@@ -520,11 +449,7 @@ pub fn dequantize_base_groups_matrix(bin: &[u8], spec: &BaseGroupMatrixSpec) -> 
                 let b = rp[c / 4];
                 let k = c % 4;
                 let code = (b >> (2 * k)) & 0x03;
-                out[r * spec.cols + c] = if s > 0.0 {
-                    (code as f32 - 1.5) * s
-                } else {
-                    0.0
-                };
+                out[r * spec.cols + c] = if s > 0.0 { (code as f32 - 1.5) * s } else { 0.0 };
             }
         }
     }
@@ -541,10 +466,7 @@ pub fn compose_w_q_residual(
     let mut out = w_base.to_vec();
     if let Some(tmac) = w_tmac_res {
         if tmac.len() != n {
-            return Err(MonolithError::new(
-                "compose_dim_mismatch",
-                "w_tmac_res len mismatch",
-            ));
+            return Err(MonolithError::new("compose_dim_mismatch", "w_tmac_res len mismatch"));
         }
         for (dst, &v) in out.iter_mut().zip(tmac.iter()) {
             *dst += v;
@@ -552,10 +474,7 @@ pub fn compose_w_q_residual(
     }
     if let Some(lora) = track_a_lora {
         if lora.len() != n {
-            return Err(MonolithError::new(
-                "compose_dim_mismatch",
-                "track_a_lora len mismatch",
-            ));
+            return Err(MonolithError::new("compose_dim_mismatch", "track_a_lora len mismatch"));
         }
         for (dst, &v) in out.iter_mut().zip(lora.iter()) {
             *dst += v;
@@ -573,17 +492,11 @@ pub fn eval_tmac_lut_matvec(
     cols: usize,
 ) -> Result<Vec<f32>> {
     if cols == 0 || !cols.is_multiple_of(4) || x.len() != cols || row_scales.len() != rows {
-        return Err(MonolithError::new(
-            "tmac_invalid_dims",
-            "tmac dim or scale mismatch",
-        ));
+        return Err(MonolithError::new("tmac_invalid_dims", "tmac dim or scale mismatch"));
     }
     let groups = cols / 4;
     if packed.len() != rows * groups {
-        return Err(MonolithError::new(
-            "tmac_packed_mismatch",
-            "tmac byte buffer length mismatch",
-        ));
+        return Err(MonolithError::new("tmac_packed_mismatch", "tmac byte buffer length mismatch"));
     }
     let mut lut = vec![0.0f32; groups * 256];
     for g in 0..groups {
@@ -596,8 +509,7 @@ pub fn eval_tmac_lut_matvec(
             for (c1, v1) in t1.iter().enumerate() {
                 for (c2, v2) in t2.iter().enumerate() {
                     for (c3, v3) in t3.iter().enumerate() {
-                        lut[base + (c0 | (c1 << 2) | (c2 << 4) | (c3 << 6))] =
-                            *v0 + *v1 + *v2 + *v3;
+                        lut[base + (c0 | (c1 << 2) | (c2 << 4) | (c3 << 6))] = *v0 + *v1 + *v2 + *v3;
                     }
                 }
             }
@@ -608,15 +520,8 @@ pub fn eval_tmac_lut_matvec(
         let s = row_scales[r];
         let mut sum = 0.0f32;
         for (g, &b) in packed[r * groups..(r + 1) * groups].iter().enumerate() {
-            if (b & 0x03) == 3
-                || ((b >> 2) & 0x03) == 3
-                || ((b >> 4) & 0x03) == 3
-                || ((b >> 6) & 0x03) == 3
-            {
-                return Err(MonolithError::new(
-                    "tmac_invalid_trit_code",
-                    "reserved trit code 3 disallowed",
-                ));
+            if (b & 0x03) == 3 || ((b >> 2) & 0x03) == 3 || ((b >> 4) & 0x03) == 3 || ((b >> 6) & 0x03) == 3 {
+                return Err(MonolithError::new("tmac_invalid_trit_code", "reserved trit code 3 disallowed"));
             }
             sum += lut[g * 256 + b as usize];
         }
@@ -626,7 +531,7 @@ pub fn eval_tmac_lut_matvec(
 }
 
 /// Track A int8 factored micro-LoRA residual `((x @ A^T) * scale_a) @ (B^T * scale_b)`.
-#[expect(clippy::too_many_arguments, reason = "preserve public call signature")]
+#[expect(clippy::too_many_arguments, reason = "preserve public kernel interface")]
 pub fn eval_lora_int8_residual(
     a_i8: &[i8],
     b_i8: &[i8],
@@ -638,10 +543,7 @@ pub fn eval_lora_int8_residual(
     rank: usize,
 ) -> Result<Vec<f32>> {
     if rank == 0 || x.len() != cols || a_i8.len() != rank * cols || b_i8.len() != rows * rank {
-        return Err(MonolithError::new(
-            "lora_invalid_dims",
-            "LoRA dimension mismatch",
-        ));
+        return Err(MonolithError::new("lora_invalid_dims", "LoRA dimension mismatch"));
     }
     let mut hidden = vec![0.0f32; rank];
     for k in 0..rank {

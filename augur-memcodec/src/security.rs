@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 //! Fail-closed filesystem, symlink, isolated-store, flock, and readonly-gate guards.
 
 use std::fmt;
@@ -78,10 +78,10 @@ impl std::error::Error for MemCodecError {}
 pub type Result<T> = std::result::Result<T, MemCodecError>;
 
 pub fn enforce_readonly_gate() -> Result<()> {
-    if let Some(raw) = std::env::var_os("AUGUR_READ_ONLY") {
+    if let Some(raw) = std::env::var_os("AUG_READONLY_GATE") {
         if !raw.is_empty() && raw != "0" {
             return Err(MemCodecError::readonly(format!(
-                "write refused: AUGUR_READ_ONLY={raw:?}"
+                "write refused: AUG_READONLY_GATE={raw:?}"
             )));
         }
     }
@@ -89,6 +89,28 @@ pub fn enforce_readonly_gate() -> Result<()> {
 }
 
 fn check_protected_components(path: &Path) -> Result<()> {
+    const PROTECTED_SEGMENT_SHA256: &[&str] = &[
+        "59896a3d5e2de546e513a2714bafeaf58b4d8deaa8c9ecf0a86cc0db63ef9ed2",
+        "20c356ce2998c3afcb135ef6d8de07ca01c1b4cf6a05936a063798203e529d34",
+        "82aaebbfb2aa4c8915822b263f8709407a5b78956a082a4275f9503ecf2fb3d0",
+        "f2d101f63c94fe3ad9316657b35fd3b6f16fed4704f961a6359db064d9bb7c6c",
+        "035956cb9f7f07a1ade8d8e76882bd6e2b2c65b83d64000c96db7ee93a35c78b",
+    ];
+    let raw_lower = path.to_string_lossy().to_ascii_lowercase().replace('\\', "/");
+    if let Ok(extra) = std::env::var("AUGUR_EXTRA_FORBIDDEN_STORE_FRAGMENTS") {
+        for pat in extra
+            .split(',')
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+        {
+            if raw_lower.contains(&pat) {
+                return Err(MemCodecError::policy(
+                    "isolated_store_refusal",
+                    format!("refused configured protected store path: {}", path.display()),
+                ));
+            }
+        }
+    }
     let comps: Vec<String> = path
         .components()
         .filter_map(|c| match c {
@@ -96,17 +118,25 @@ fn check_protected_components(path: &Path) -> Result<()> {
             _ => None,
         })
         .collect();
-    for (i, comp) in comps.iter().enumerate() {
-        if comp.ends_with("-board")
-            || comp.strip_prefix("aug-") == Some("bus")
-            || comp == "board.jsonl"
-        {
+    for comp in &comps {
+        if comp.strip_prefix("aug-") == Some("bus") || comp == "board.jsonl" {
             return Err(MemCodecError::policy(
                 "isolated_store_refusal",
                 format!("refused protected live/bus store path: {}", path.display()),
             ));
         }
-        if comp == "memory-v3" && comps.get(i + 1).is_some_and(|n| n == "store") {
+        let dig = crate::sha256::sha256_hex(comp.as_bytes());
+        if PROTECTED_SEGMENT_SHA256.contains(&dig.as_str()) {
+            return Err(MemCodecError::policy(
+                "isolated_store_refusal",
+                format!("refused protected live/bus store path: {}", path.display()),
+            ));
+        }
+    }
+    for pair in comps.windows(2) {
+        let joined = format!("{}/{}", pair[0], pair[1]);
+        let dig = crate::sha256::sha256_hex(joined.as_bytes());
+        if PROTECTED_SEGMENT_SHA256.contains(&dig.as_str()) {
             return Err(MemCodecError::policy(
                 "isolated_store_refusal",
                 format!("refused protected live/bus store path: {}", path.display()),
@@ -139,8 +169,8 @@ fn resolve_abs_path(path: &Path) -> Result<PathBuf> {
     if path.is_absolute() {
         return Ok(path.to_path_buf());
     }
-    let cwd =
-        std::env::current_dir().map_err(|e| MemCodecError::io("cwd_failed", e.to_string()))?;
+    let cwd = std::env::current_dir()
+        .map_err(|e| MemCodecError::io("cwd_failed", e.to_string()))?;
     if let Some(pwd_os) = std::env::var_os("PWD") {
         let pwd = PathBuf::from(pwd_os);
         if pwd.is_absolute() {
@@ -161,10 +191,7 @@ pub fn check_isolated_store_path(path: &Path) -> Result<()> {
         return Err(MemCodecError::policy("invalid_path", "empty path"));
     }
     if raw.bytes().any(|b| b < 32 || b == 127) {
-        return Err(MemCodecError::policy(
-            "invalid_path",
-            "control byte in path",
-        ));
+        return Err(MemCodecError::policy("invalid_path", "control byte in path"));
     }
     for comp in path.components() {
         if matches!(comp, Component::ParentDir) {
@@ -371,10 +398,7 @@ pub fn acquire_flock_exclusive(lock_path: &Path) -> Result<FlockGuard> {
     if !meta.is_file() || meta.nlink() != 1 {
         return Err(MemCodecError::policy(
             "invalid_lock_file",
-            format!(
-                "lock file must be regular with nlink==1: {}",
-                lock_path.display()
-            ),
+            format!("lock file must be regular with nlink==1: {}", lock_path.display()),
         ));
     }
     // SAFETY: file.as_raw_fd() is a valid open descriptor for the lifetime of `file`.

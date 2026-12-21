@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 use super::{json::strict_json_parse as parse, Json, Result};
 use augur_memcodec::{
     kv_store::{KvPageSpec, KvPageStore},
@@ -20,7 +20,7 @@ const PLANES: [&str; 5] = [
     "episodes.jsonl",
     "turns.jsonl",
     "distill_corpus.jsonl",
-    "event_corpus.jsonl",
+    "unified_bus_distill.jsonl",
 ];
 const WIDTH: usize = 8;
 const PIN_LIMIT: usize = 4;

@@ -1,11 +1,11 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 use super::*;
 use std::io::{BufRead, BufReader};
 
 pub const CHAT: &str = "/v1/chat/completions";
-pub const PROBE: Duration = Duration::from_millis(35);
+pub const PROBE: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub struct Head {
@@ -13,6 +13,7 @@ pub struct Head {
     pub size: Option<usize>,
     pub chunked: bool,
     pub mime: String,
+    pub image_ack: Option<String>,
 }
 impl Head {
     pub fn status(&self) -> Result<u16> {
@@ -84,6 +85,15 @@ pub fn head(input: &mut impl BufRead) -> Result<Head> {
             }
             "content-encoding" if !v.trim().eq_ignore_ascii_case("identity") => {
                 return Err("encoding".into())
+            }
+            "x-augur-image" => {
+                let ack = v.trim();
+                if !ack.is_empty()
+                    && ack.len() <= 64
+                    && ack.bytes().all(|b| (0x21..=0x7e).contains(&b))
+                {
+                    h.image_ack = Some(ack.to_owned());
+                }
             }
             _ => (),
         }
@@ -194,7 +204,13 @@ impl Read for Timed {
         self.0.read(buf)
     }
 }
-pub fn probe(slot: usize, addr: SocketAddr, deadline: Instant) -> Result<String> {
+pub struct ProbeInfo {
+    pub model: String,
+    pub active_bytes_per_token: Option<u64>,
+    pub tok_s_milli: Option<u64>,
+}
+
+pub fn probe(slot: usize, addr: SocketAddr, deadline: Instant) -> Result<ProbeInfo> {
     let mut s = connect(addr)?;
     s.set_write_timeout(Some(PROBE))?;
     write!(
@@ -208,7 +224,30 @@ pub fn probe(slot: usize, addr: SocketAddr, deadline: Instant) -> Result<String>
     }
     let mut body = Vec::new();
     transfer(&mut input, &h, &mut body, 16384)?;
-    identity(slot, &parse(&body)?)
+    let parsed = parse(&body)?;
+    let model = identity(slot, &parsed)?;
+    let active_bytes_per_token = parsed
+        .field("active_bytes_per_token")
+        .and_then(|v| match v {
+            Json::Number(s) => s.parse::<u64>().ok().filter(|&n| n > 0),
+            _ => None,
+        });
+    let tok_s_milli = parsed
+        .field("tok_s")
+        .or_else(|| parsed.field("tok_per_sec"))
+        .and_then(|v| match v {
+            Json::Number(s) => s
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite() && *n >= 0.0)
+                .map(|n| (n * 1000.0) as u64),
+            _ => None,
+        });
+    Ok(ProbeInfo {
+        model,
+        active_bytes_per_token,
+        tok_s_milli,
+    })
 }
 pub fn post(mut s: &TcpStream, addr: SocketAddr, body: &str) -> Result<()> {
     write!(s,"POST {CHAT} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len())?;

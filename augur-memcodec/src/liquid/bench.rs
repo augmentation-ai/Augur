@@ -1,15 +1,16 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 use super::*;
 use std::net::Ipv4Addr;
 
 pub fn selftest() -> Result<()> {
     let cache = Cache::fixture()?;
     let c = cache.stitch("sample")?;
-    if plan("hi", 2) != [0, 1, 2]
+    if plan("hi", 2) != [0, 1, 2, 3]
         || plan("code", 4)[0] != 1
         || plan("hi", 32768)[0] != 2
+        || plan_with_reason("hi", 2, true).0[0] != 1
         || c.count != 2
         || c.keys.len() != c.values.len()
         || c.keys[16..] == c.values[16..]
@@ -22,7 +23,7 @@ pub fn selftest() -> Result<()> {
     Ok(())
 }
 pub fn listen() -> Result<TcpListener> {
-    Ok(TcpListener::bind((Ipv4Addr::from([127, 0, 0, 1]), 0))?)
+    Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?)
 }
 fn accept(listener: &TcpListener) -> Result<TcpStream> {
     let s = listener.accept()?.0;

@@ -1,12 +1,13 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! Runtime-dispatched x86_64 AVX-512F, AVX2+FMA+F16C, and portable scalar dot-product kernels
 //! using `f64` accumulation across ALL tiers so model-width (2880+) dot products agree within `<= 1e-5`.
 
 pub use crate::mxfp4::{decode_mxfp4_row, e8m0_to_f32};
-use crate::mxfp4::{mxfp4_row_bytes, E2M1_MAGS, E2M1_TABLE, MXFP4_BLOCK_BYTES, MXFP4_BLOCK_ELEMS};
+use crate::mxfp4::{
+    mxfp4_row_bytes, E2M1_MAGS, E2M1_TABLE, MXFP4_BLOCK_BYTES, MXFP4_BLOCK_ELEMS,
+};
 use crate::{InferError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -796,11 +797,7 @@ impl PreparedMxfp4X {
                 ol[j] = x[base + j * 2 + 1] as f64;
                 eh[j] = x[base + (j + 8) * 2] as f64;
                 oh[j] = x[base + (j + 8) * 2 + 1] as f64;
-                m = m
-                    .max(el[j].abs())
-                    .max(ol[j].abs())
-                    .max(eh[j].abs())
-                    .max(oh[j].abs());
+                m = m.max(el[j].abs()).max(ol[j].abs()).max(eh[j].abs()).max(oh[j].abs());
             }
             even_lo.push(el);
             even_hi.push(eh);
@@ -876,26 +873,10 @@ pub unsafe fn dot_mxfp4_row_prepared_avx512f(
             )));
 
             let mut acc_pd = _mm512_setzero_pd();
-            acc_pd = _mm512_fmadd_pd(
-                w0_lo,
-                _mm512_loadu_pd(prep.even_lo[blk_idx].as_ptr()),
-                acc_pd,
-            );
-            acc_pd = _mm512_fmadd_pd(
-                w0_hi,
-                _mm512_loadu_pd(prep.even_hi[blk_idx].as_ptr()),
-                acc_pd,
-            );
-            acc_pd = _mm512_fmadd_pd(
-                w1_lo,
-                _mm512_loadu_pd(prep.odd_lo[blk_idx].as_ptr()),
-                acc_pd,
-            );
-            acc_pd = _mm512_fmadd_pd(
-                w1_hi,
-                _mm512_loadu_pd(prep.odd_hi[blk_idx].as_ptr()),
-                acc_pd,
-            );
+            acc_pd = _mm512_fmadd_pd(w0_lo, _mm512_loadu_pd(prep.even_lo[blk_idx].as_ptr()), acc_pd);
+            acc_pd = _mm512_fmadd_pd(w0_hi, _mm512_loadu_pd(prep.even_hi[blk_idx].as_ptr()), acc_pd);
+            acc_pd = _mm512_fmadd_pd(w1_lo, _mm512_loadu_pd(prep.odd_lo[blk_idx].as_ptr()), acc_pd);
+            acc_pd = _mm512_fmadd_pd(w1_hi, _mm512_loadu_pd(prep.odd_hi[blk_idx].as_ptr()), acc_pd);
             total += _mm512_reduce_add_pd(acc_pd) * scale;
         }
     }
@@ -1091,4 +1072,461 @@ unsafe fn dot_f16_bytes_avx2_f16c(row: &[u8], x: &[f32]) -> f32 {
         sum += (f16_to_f32(bits) as f64) * (xv as f64);
     }
     sum as f32
+}
+
+pub const LIQUID_Q8_BLOCK: usize = 32;
+pub const SHORTLIST_VOCAB_BUDGET: usize = 4096;
+pub const VOCAB_CLUSTER_SIZE: usize = 64;
+
+struct PoolTask {
+    epoch: u64,
+    fn_ptr: usize,
+    fn_vtable: usize,
+    total: usize,
+    n_workers: usize,
+    remaining: usize,
+    panicked: bool,
+}
+
+struct PoolShared {
+    lock: std::sync::Mutex<PoolTask>,
+    wake_workers: std::sync::Condvar,
+    wake_caller: std::sync::Condvar,
+    shutdown: std::sync::atomic::AtomicBool,
+}
+
+struct DecrementOnExit<'a> {
+    shared: &'a PoolShared,
+    panicked: bool,
+}
+
+impl Drop for DecrementOnExit<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.shared.lock.lock() {
+            if self.panicked {
+                guard.panicked = true;
+            }
+            guard.remaining = guard.remaining.saturating_sub(1);
+            if guard.remaining == 0 {
+                self.shared.wake_caller.notify_one();
+            }
+        }
+    }
+}
+
+/// Persistent worker pool capped at 8 physical cores, reusing OS threads across matvec calls
+/// to eliminate per-matvec thread spawn overhead and Zen 4 SMT contention.
+pub struct WorkerPoolQ8 {
+    workers: usize,
+    shared: std::sync::Arc<PoolShared>,
+    dispatch_lock: std::sync::Mutex<()>,
+    handles: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl WorkerPoolQ8 {
+    pub fn new(threads: usize) -> Self {
+        let workers = threads.clamp(1, 8);
+        let shared = std::sync::Arc::new(PoolShared {
+            lock: std::sync::Mutex::new(PoolTask {
+                epoch: 0,
+                fn_ptr: 0,
+                fn_vtable: 0,
+                total: 0,
+                n_workers: 0,
+                remaining: 0,
+                panicked: false,
+            }),
+            wake_workers: std::sync::Condvar::new(),
+            wake_caller: std::sync::Condvar::new(),
+            shutdown: std::sync::atomic::AtomicBool::new(false),
+        });
+        let mut handles = Vec::with_capacity(workers);
+        for wid in 0..workers {
+            let sh = shared.clone();
+            handles.push(std::thread::spawn(move || {
+                let mut seen_epoch = 0u64;
+                loop {
+                    let (fn_ptr, fn_vtable, total, n_workers) = {
+                        let mut guard = sh.lock.lock().unwrap();
+                        while guard.epoch == seen_epoch
+                            && !sh.shutdown.load(std::sync::atomic::Ordering::Acquire)
+                        {
+                            guard = sh.wake_workers.wait(guard).unwrap();
+                        }
+                        if sh.shutdown.load(std::sync::atomic::Ordering::Acquire) {
+                            return;
+                        }
+                        seen_epoch = guard.epoch;
+                        (guard.fn_ptr, guard.fn_vtable, guard.total, guard.n_workers)
+                    };
+                    let mut done_guard = DecrementOnExit {
+                        shared: &sh,
+                        panicked: false,
+                    };
+                    if wid < n_workers && total > 0 {
+                        let chunk = total.div_ceil(n_workers);
+                        let start = wid * chunk;
+                        if start < total {
+                            let end = (start + chunk).min(total);
+                            // SAFETY: caller blocks on `remaining == 0` before `f` goes out of scope.
+                            let f_ref: &(dyn Fn(usize, usize) + Sync) =
+                                unsafe { std::mem::transmute((fn_ptr, fn_vtable)) };
+                            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                f_ref(start, end);
+                            }))
+                            .is_err()
+                            {
+                                done_guard.panicked = true;
+                            }
+                        }
+                    }
+                    drop(done_guard);
+                }
+            }));
+        }
+        Self {
+            workers,
+            shared,
+            dispatch_lock: std::sync::Mutex::new(()),
+            handles,
+        }
+    }
+
+    pub fn worker_count(&self) -> usize {
+        self.workers
+    }
+
+    pub fn parallel_for<F>(&self, total: usize, threads: usize, f: F)
+    where
+        F: Fn(usize, usize) + Sync,
+    {
+        let n_workers = threads.clamp(1, self.workers).min(total.max(1));
+        if n_workers <= 1 || total < 32 {
+            f(0, total);
+            return;
+        }
+        let _dispatch_guard = self
+            .dispatch_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dyn_ref: &(dyn Fn(usize, usize) + Sync) = &f;
+        // SAFETY: extracting raw fat-pointer parts for the synchronous duration of this call.
+        let (fn_ptr, fn_vtable): (usize, usize) = unsafe { std::mem::transmute(dyn_ref) };
+        let did_panic = {
+            let mut guard = self.shared.lock.lock().unwrap();
+            guard.epoch += 1;
+            guard.fn_ptr = fn_ptr;
+            guard.fn_vtable = fn_vtable;
+            guard.total = total;
+            guard.n_workers = n_workers;
+            guard.remaining = self.workers;
+            guard.panicked = false;
+            self.shared.wake_workers.notify_all();
+            while guard.remaining > 0 {
+                guard = self.shared.wake_caller.wait(guard).unwrap();
+            }
+            guard.panicked
+        };
+        if did_panic {
+            panic!("WorkerPoolQ8 worker panicked");
+        }
+    }
+}
+
+impl Drop for WorkerPoolQ8 {
+    fn drop(&mut self) {
+        self.shared
+            .shutdown
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.shared.wake_workers.notify_all();
+        for h in self.handles.drain(..) {
+            let _ = h.join();
+        }
+    }
+}
+
+/// Uniform Q8_0 O(1) VNNI slice matrix (32-element `i8` blocks + `f32` block scales + precomputed `w_sum`
+/// for single-cycle AVX-512 VNNI `_mm512_dpbusd_epi32` hot decode with zero raw F32/BF16 reads).
+#[derive(Debug, Clone)]
+pub struct Q8VnniMatrix {
+    pub rows: usize,
+    pub cols: usize,
+    pub blocks_per_row: usize,
+    pub quants: Vec<i8>,
+    pub scales: Vec<f32>,
+    pub row_block_sums: Vec<i32>,
+}
+
+impl Q8VnniMatrix {
+    pub fn from_f32_bytes(bytes: &[u8], rows: usize, cols: usize) -> Result<Self> {
+        let expected = rows
+            .checked_mul(cols)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| InferError::policy("liquid_q8_overflow", "matrix size overflow"))?;
+        if bytes.len() < expected {
+            return Err(InferError::policy(
+                "liquid_q8_short",
+                format!("f32 bytes {} < expected {expected}", bytes.len()),
+            ));
+        }
+        let blocks_per_row = cols.div_ceil(LIQUID_Q8_BLOCK);
+        let total_blocks = rows * blocks_per_row;
+        let mut quants = vec![0i8; total_blocks * LIQUID_Q8_BLOCK];
+        let mut scales = vec![0.0f32; total_blocks];
+        let mut row_block_sums = vec![0i32; total_blocks];
+
+        for r in 0..rows {
+            let row_byte_off = r * cols * 4;
+            for b in 0..blocks_per_row {
+                let c_start = b * LIQUID_Q8_BLOCK;
+                let c_end = (c_start + LIQUID_Q8_BLOCK).min(cols);
+                let mut amax = 0.0f32;
+                let mut vals = [0.0f32; LIQUID_Q8_BLOCK];
+                for (i, c) in (c_start..c_end).enumerate() {
+                    let off = row_byte_off + c * 4;
+                    let v = f32::from_le_bytes([
+                        bytes[off],
+                        bytes[off + 1],
+                        bytes[off + 2],
+                        bytes[off + 3],
+                    ]);
+                    vals[i] = v;
+                    amax = amax.max(v.abs());
+                }
+                let blk_idx = r * blocks_per_row + b;
+                let scale = if amax > 0.0 { amax / 127.0 } else { 0.0 };
+                scales[blk_idx] = scale;
+                let inv = if scale > 0.0 { 1.0 / scale } else { 0.0 };
+                let q_dst = &mut quants[blk_idx * LIQUID_Q8_BLOCK..(blk_idx + 1) * LIQUID_Q8_BLOCK];
+                let mut bsum = 0i32;
+                for i in 0..LIQUID_Q8_BLOCK {
+                    let q = (vals[i] * inv).round().clamp(-127.0, 127.0) as i8;
+                    q_dst[i] = q;
+                    bsum += q as i32;
+                }
+                row_block_sums[blk_idx] = bsum;
+            }
+        }
+
+        Ok(Self {
+            rows,
+            cols,
+            blocks_per_row,
+            quants,
+            scales,
+            row_block_sums,
+        })
+    }
+
+    pub fn byte_size(&self) -> usize {
+        self.quants.len() + self.scales.len() * 4 + self.row_block_sums.len() * 4
+    }
+
+    pub fn row_byte_stride(&self) -> usize {
+        self.blocks_per_row * (LIQUID_Q8_BLOCK + 8)
+    }
+
+    #[inline]
+    pub fn dot_row_quantized(&self, row: usize, x_u8: &[u8], x_scales: &[f32]) -> f32 {
+        let blk_base = row * self.blocks_per_row;
+        let mut total = 0.0f64;
+        #[cfg(target_arch = "x86_64")]
+        {
+            if std::arch::is_x86_feature_detected!("avx512vnni")
+                && std::arch::is_x86_feature_detected!("avx512f")
+            {
+                for (b, &x_scale) in x_scales.iter().enumerate().take(self.blocks_per_row) {
+                    let blk_idx = blk_base + b;
+                    let w_scale = self.scales[blk_idx];
+                    if w_scale == 0.0 || x_scale == 0.0 {
+                        continue;
+                    }
+                    let q_off = blk_idx * LIQUID_Q8_BLOCK;
+                    let x_off = b * LIQUID_Q8_BLOCK;
+                    // SAFETY: `avx512vnni` + `avx512f` checked above, and slices are 32 bytes.
+                    let dp = unsafe {
+                        dot_q8_block_avx512vnni(
+                            &x_u8[x_off..x_off + LIQUID_Q8_BLOCK],
+                            &self.quants[q_off..q_off + LIQUID_Q8_BLOCK],
+                        )
+                    };
+                    let corrected = dp - 128 * self.row_block_sums[blk_idx];
+                    total += (corrected as f64) * (w_scale as f64) * (x_scale as f64);
+                }
+                return total as f32;
+            }
+        }
+        for (b, &x_scale) in x_scales.iter().enumerate().take(self.blocks_per_row) {
+            let blk_idx = blk_base + b;
+            let w_scale = self.scales[blk_idx];
+            if w_scale == 0.0 || x_scale == 0.0 {
+                continue;
+            }
+            let q_off = blk_idx * LIQUID_Q8_BLOCK;
+            let x_off = b * LIQUID_Q8_BLOCK;
+            let mut dp = 0i32;
+            for i in 0..LIQUID_Q8_BLOCK {
+                dp += (x_u8[x_off + i] as i32) * (self.quants[q_off + i] as i32);
+            }
+            let corrected = dp - 128 * self.row_block_sums[blk_idx];
+            total += (corrected as f64) * (w_scale as f64) * (x_scale as f64);
+        }
+        total as f32
+    }
+
+    pub fn matvec(&self, x: &[f32], pool: &WorkerPoolQ8, threads: usize) -> Vec<f32> {
+        let (x_u8, x_scales) = quantize_activation_q8_u8(x, self.blocks_per_row);
+        let mut out = vec![0.0f32; self.rows];
+        let out_ptr = out.as_mut_ptr() as usize;
+        pool.parallel_for(self.rows, threads, |start, end| {
+            for r in start..end {
+                let v = self.dot_row_quantized(r, &x_u8, &x_scales);
+                // SAFETY: each worker writes strictly disjoint `r in start..end` within `out`.
+                unsafe {
+                    *((out_ptr as *mut f32).add(r)) = v;
+                }
+            }
+        });
+        out
+    }
+}
+
+pub fn quantize_activation_q8_u8(x: &[f32], blocks_per_row: usize) -> (Vec<u8>, Vec<f32>) {
+    let mut x_u8 = vec![128u8; blocks_per_row * LIQUID_Q8_BLOCK];
+    let mut x_scales = vec![0.0f32; blocks_per_row];
+    for b in 0..blocks_per_row {
+        let c_start = b * LIQUID_Q8_BLOCK;
+        let c_end = (c_start + LIQUID_Q8_BLOCK).min(x.len());
+        let mut amax = 0.0f32;
+        for &v in &x[c_start..c_end] {
+            amax = amax.max(v.abs());
+        }
+        let scale = if amax > 0.0 { amax / 127.0 } else { 0.0 };
+        x_scales[b] = scale;
+        let inv = if scale > 0.0 { 1.0 / scale } else { 0.0 };
+        for (i, &v) in x[c_start..c_end].iter().enumerate() {
+            let qi = (v * inv).round().clamp(-127.0, 127.0) as i32;
+            x_u8[b * LIQUID_Q8_BLOCK + i] = (qi + 128) as u8;
+        }
+    }
+    (x_u8, x_scales)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512vnni,avx512f")]
+unsafe fn dot_q8_block_avx512vnni(x_u8: &[u8], w_i8: &[i8]) -> i32 {
+    use std::arch::x86_64::*;
+    // Load 32 bytes into lower 256 bits of a 512-bit register (upper 256 zeroed) and dpbusd.
+    let xv256 = unsafe { _mm256_loadu_si256(x_u8.as_ptr() as *const __m256i) };
+    let wv256 = unsafe { _mm256_loadu_si256(w_i8.as_ptr() as *const __m256i) };
+    let xv = _mm512_castsi256_si512(xv256);
+    let wv = _mm512_castsi256_si512(wv256);
+    let acc = _mm512_dpbusd_epi32(_mm512_setzero_si512(), xv, wv);
+    let low = _mm512_castsi512_si256(acc);
+    let mut lanes = [0i32; 8];
+    unsafe { _mm256_storeu_si256(lanes.as_mut_ptr() as *mut __m256i, low) };
+    lanes.iter().sum()
+}
+
+/// Sparse/shortlist Q8 VNNI Vocab Cubes for `lm_head` enforcing constant O(1) active bytes/token
+/// regardless of total `vocab_size`.
+#[derive(Debug, Clone)]
+pub struct ShortlistVocabQ8 {
+    pub matrix: Q8VnniMatrix,
+    pub centroids: Q8VnniMatrix,
+}
+
+impl ShortlistVocabQ8 {
+    pub fn from_f32_bytes(bytes: &[u8], vocab_size: usize, hidden_size: usize) -> Result<Self> {
+        let matrix = Q8VnniMatrix::from_f32_bytes(bytes, vocab_size, hidden_size)?;
+        let num_clusters = vocab_size.div_ceil(VOCAB_CLUSTER_SIZE);
+        let mut centroid_f32 = vec![0u8; num_clusters * hidden_size * 4];
+        for cube in 0..num_clusters {
+            let r_start = cube * VOCAB_CLUSTER_SIZE;
+            let r_end = (r_start + VOCAB_CLUSTER_SIZE).min(vocab_size);
+            let count = (r_end - r_start) as f32;
+            for c in 0..hidden_size {
+                let mut sum = 0.0f32;
+                for r in r_start..r_end {
+                    let off = (r * hidden_size + c) * 4;
+                    sum += f32::from_le_bytes([
+                        bytes[off],
+                        bytes[off + 1],
+                        bytes[off + 2],
+                        bytes[off + 3],
+                    ]);
+                }
+                let mean = sum / count;
+                let dst = (cube * hidden_size + c) * 4;
+                centroid_f32[dst..dst + 4].copy_from_slice(&mean.to_le_bytes());
+            }
+        }
+        let centroids = Q8VnniMatrix::from_f32_bytes(&centroid_f32, num_clusters, hidden_size)?;
+        Ok(Self { matrix, centroids })
+    }
+
+    pub fn shortlist_logits(
+        &self,
+        x: &[f32],
+        eos_ids: &[u32],
+        pool: &WorkerPoolQ8,
+        threads: usize,
+    ) -> (Vec<f32>, usize) {
+        let vocab_size = self.matrix.rows;
+        if vocab_size <= SHORTLIST_VOCAB_BUDGET {
+            let logits = self.matrix.matvec(x, pool, threads);
+            return (logits, self.matrix.byte_size());
+        }
+        let (x_u8, x_scales) = quantize_activation_q8_u8(x, self.matrix.blocks_per_row);
+        let num_clusters = self.centroids.rows;
+        let mut rows_to_eval = Vec::with_capacity(SHORTLIST_VOCAB_BUDGET);
+        for &eid in eos_ids {
+            let row = eid as usize;
+            if row < vocab_size
+                && rows_to_eval.len() < SHORTLIST_VOCAB_BUDGET
+                && !rows_to_eval.contains(&row)
+            {
+                rows_to_eval.push(row);
+            }
+        }
+        let mut cluster_scores: Vec<(usize, f32)> = (0..num_clusters)
+            .map(|c| (c, self.centroids.dot_row_quantized(c, &x_u8, &x_scales)))
+            .collect();
+        let max_clusters = (SHORTLIST_VOCAB_BUDGET / VOCAB_CLUSTER_SIZE).max(1);
+        cluster_scores.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for &(c, _) in cluster_scores.iter().take(max_clusters) {
+            let r_start = c * VOCAB_CLUSTER_SIZE;
+            let r_end = (r_start + VOCAB_CLUSTER_SIZE).min(vocab_size);
+            for r in r_start..r_end {
+                if rows_to_eval.len() >= SHORTLIST_VOCAB_BUDGET {
+                    break;
+                }
+                if !rows_to_eval.contains(&r) {
+                    rows_to_eval.push(r);
+                }
+            }
+            if rows_to_eval.len() >= SHORTLIST_VOCAB_BUDGET {
+                break;
+            }
+        }
+        let mut logits = vec![-1.0e30_f32; vocab_size];
+        let mut eval_vals = vec![0.0f32; rows_to_eval.len()];
+        let eval_ptr = eval_vals.as_mut_ptr() as usize;
+        let rows_ref = &rows_to_eval;
+        pool.parallel_for(rows_to_eval.len(), threads, |start, end| {
+            for (idx, &row) in rows_ref.iter().enumerate().take(end).skip(start) {
+                let v = self.matrix.dot_row_quantized(row, &x_u8, &x_scales);
+                // SAFETY: each worker writes disjoint `idx in start..end` within `eval_vals`.
+                unsafe {
+                    *((eval_ptr as *mut f32).add(idx)) = v;
+                }
+            }
+        });
+        for (idx, &r) in rows_to_eval.iter().enumerate() {
+            logits[r] = eval_vals[idx];
+        }
+        let active_bytes =
+            self.centroids.byte_size() + rows_to_eval.len() * self.matrix.row_byte_stride();
+        (logits, active_bytes)
+    }
 }

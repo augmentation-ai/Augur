@@ -1,6 +1,6 @@
 # Copyright 2026 Augmentation AI
 # SPDX-License-Identifier: Apache-2.0
-# Modified for the public distribution.
+
 [package]
 name = "augur"
 version = "0.1.0"
@@ -22,6 +22,7 @@ mobile-tmac = []
 cuda = []
 
 [dependencies]
+augur_mesh_bus = { path = "../augur-mesh-bus" }
 augur_moe_mmap = { path = "../augur-moe-mmap" }
 augur_sleep_rsi = { path = "../augur-sleep-rsi" }
 

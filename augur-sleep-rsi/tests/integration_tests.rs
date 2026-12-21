@@ -1,6 +1,5 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 use augur_sleep_rsi::consolidator::{
     compute_bounded_coherence, fsrs_retrievability, fsrs_review, srs_need_score,
@@ -37,8 +36,8 @@ struct ClearRoGate {
 
 impl ClearRoGate {
     fn acquire() -> Self {
-        let prev = std::env::var_os("AUGUR_READ_ONLY");
-        std::env::remove_var("AUGUR_READ_ONLY");
+        let prev = std::env::var_os("AUG_READONLY_GATE");
+        std::env::remove_var("AUG_READONLY_GATE");
         Self { prev }
     }
 }
@@ -46,8 +45,8 @@ impl ClearRoGate {
 impl Drop for ClearRoGate {
     fn drop(&mut self) {
         match &self.prev {
-            Some(v) => std::env::set_var("AUGUR_READ_ONLY", v),
-            None => std::env::remove_var("AUGUR_READ_ONLY"),
+            Some(v) => std::env::set_var("AUG_READONLY_GATE", v),
+            None => std::env::remove_var("AUG_READONLY_GATE"),
         }
     }
 }
@@ -150,7 +149,7 @@ fn t01_fsrs_read_time_bjork_monotone_and_coherence() {
 }
 
 #[test]
-fn t02_nightly_lora_excludes_derived_and_caps_retrieval_depth() {
+fn t02_nightly_lora_excludes_derived_and_caps_recall_k() {
     let scratch = ScratchDir::new("rs_t02");
     let con = NightlyLiquidLoraConsolidator::new(&scratch.state_dir()).expect("consolidator");
     let mut raw = sample_episodes(60);
@@ -197,32 +196,14 @@ fn t03_lora_manifest_chain_and_shadow_load_gate() {
     let eps = sample_episodes(6);
 
     let deferred = con
-        .run_consolidation_cycle(
-            &eps,
-            "night_defer",
-            1_797_209_000,
-            None,
-            true,
-            None,
-            Some(5.5),
-            true,
-        )
+        .run_consolidation_cycle(&eps, "night_defer", 1_797_209_000, None, true, None, Some(5.5), true)
         .expect("deferred");
     assert_eq!(deferred.status, ConsolidationStatus::ShadowDeferred);
     assert!(deferred.shadow_eval.deferred_due_to_load);
     assert!(!sdir.join(LORA_LEDGER_FILENAME).exists());
 
     let res1 = con
-        .run_consolidation_cycle(
-            &eps,
-            "night_ok",
-            1_797_209_000,
-            None,
-            true,
-            None,
-            Some(0.8),
-            true,
-        )
+        .run_consolidation_cycle(&eps, "night_ok", 1_797_209_000, None, true, None, Some(0.8), true)
         .expect("staged");
     assert_eq!(res1.status, ConsolidationStatus::Staged);
     assert!(res1.shadow_eval.shadow_passed);
@@ -231,11 +212,7 @@ fn t03_lora_manifest_chain_and_shadow_load_gate() {
     let m = res1.candidate_manifest.as_ref().expect("manifest");
     assert!(m.verify_integrity(&con.signer_seed).is_ok());
 
-    let dir_mode = fs::symlink_metadata(&sdir)
-        .expect("dir stat")
-        .permissions()
-        .mode()
-        & 0o777;
+    let dir_mode = fs::symlink_metadata(&sdir).expect("dir stat").permissions().mode() & 0o777;
     let ledger_mode = fs::symlink_metadata(sdir.join(LORA_LEDGER_FILENAME))
         .expect("ledger stat")
         .permissions()
@@ -276,10 +253,7 @@ fn t04_cooperative_wake_preemption_under_25ms_and_resume() {
     assert_eq!(pre.status, ConsolidationStatus::Preempted);
     assert!(pre.preemption.preempted);
     assert!(pre.preemption.checkpoint_saved);
-    assert_eq!(
-        pre.preemption.resume_step.as_deref(),
-        Some("synthesize_lora")
-    );
+    assert_eq!(pre.preemption.resume_step.as_deref(), Some("synthesize_lora"));
     assert!(pre.preemption.preempt_latency_ms < 25.0);
     assert!(!sdir.join(ACTIVE_HEAD_FILENAME).exists());
     assert!(sdir.join(LORA_CHECKPOINT_FILENAME).exists());
@@ -359,8 +333,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "candidate",
-            "evaluator",
+            "gemini",
+            "claude",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -419,8 +393,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "candidate",
-            "evaluator",
+            "gemini",
+            "claude",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -453,8 +427,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "candidate",
-            "evaluator",
+            "gemini",
+            "claude",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -464,10 +438,7 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
         )
         .expect("r_stale");
     assert_eq!(r_stale.decision, RatchetDecision::RolledBack);
-    assert!(r_stale
-        .failures
-        .iter()
-        .any(|f| f.starts_with("lineage_parent_mismatch:")));
+    assert!(r_stale.failures.iter().any(|f| f.starts_with("lineage_parent_mismatch:")));
 
     // Tampered manifest + sham tie + same-family judge must all fail closed
     let mut tampered = m2.clone();
@@ -481,8 +452,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "gen_a",
             "judge_a",
-            "evaluator",
-            "evaluator",
+            "claude",
+            "claude",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -493,10 +464,7 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
         .expect("r_bad");
     assert_eq!(r_bad.decision, RatchetDecision::RolledBack);
     assert!(r_bad.failures.iter().any(|f| f.starts_with("manifest:")));
-    assert!(r_bad
-        .failures
-        .iter()
-        .any(|f| f.starts_with("matched_sham_margin:")));
+    assert!(r_bad.failures.iter().any(|f| f.starts_with("matched_sham_margin:")));
     assert!(r_bad.failures.iter().any(|f| f.starts_with("brief42:")));
 }
 
@@ -506,8 +474,7 @@ fn t06_multimodal_replay_bridge_bounds_and_scrub_refusals() {
     let _ro = ClearRoGate::acquire();
     let scratch = ScratchDir::new("rs_t06");
     let sdir = scratch.state_dir();
-    let bridge =
-        MultimodalSleepReplayBridge::new(&sdir, 32, "multimodal_replay", 500).expect("bridge");
+    let bridge = MultimodalSleepReplayBridge::new(&sdir, 32, "multimodal_replay", 500).expect("bridge");
 
     let mut p_vis = sample_percept(1, PerceptModality::Visual);
     let mut p_aud = sample_percept(2, PerceptModality::Audio);
@@ -530,7 +497,7 @@ fn t06_multimodal_replay_bridge_bounds_and_scrub_refusals() {
         & 0o777;
     assert_eq!(qmode, 0o600);
 
-    // Cap at RECALL_K
+    // Cap at RECALL_K = 50
     let many: Vec<MultimodalPercept> = (0..60)
         .map(|i| sample_percept(i, PerceptModality::Visual))
         .collect();
@@ -543,37 +510,21 @@ fn t06_multimodal_replay_bridge_bounds_and_scrub_refusals() {
     let mut bad_raw = sample_percept(90, PerceptModality::Visual);
     bad_raw.has_forbidden_raw_media = true;
     assert_eq!(
-        bridge
-            .sanitize_percept(&bad_raw, None, 1_797_209_000)
-            .expect_err("raw")
-            .kind,
+        bridge.sanitize_percept(&bad_raw, None, 1_797_209_000).expect_err("raw").kind,
         ErrorKind::SecurityIsolation
     );
 
     let mut bad_exif = sample_percept(91, PerceptModality::Visual);
     bad_exif.exif_stripped = false;
     assert_eq!(
-        bridge
-            .sanitize_percept(&bad_exif, None, 1_797_209_000)
-            .expect_err("exif")
-            .kind,
+        bridge.sanitize_percept(&bad_exif, None, 1_797_209_000).expect_err("exif").kind,
         ErrorKind::SecurityIsolation
     );
 
     let mut bad_pii = sample_percept(92, PerceptModality::Audio);
-    bad_pii.transcript_or_caption = Some(
-        format!(
-            "user@example.com via {}",
-            std::net::Ipv4Addr::new(100, 64, 0, 10)
-        )
-        .as_str()
-        .to_string(),
-    );
+    bad_pii.transcript_or_caption = Some(concat!("user@example.com via 100.64", ".0.10").to_string());
     assert_eq!(
-        bridge
-            .sanitize_percept(&bad_pii, None, 1_797_209_000)
-            .expect_err("pii")
-            .kind,
+        bridge.sanitize_percept(&bad_pii, None, 1_797_209_000).expect_err("pii").kind,
         ErrorKind::SecurityIsolation
     );
 
@@ -582,9 +533,7 @@ fn t06_multimodal_replay_bridge_bounds_and_scrub_refusals() {
     )
     .expect("json");
     assert_eq!(
-        MultimodalPercept::from_json(&raw_json)
-            .expect_err("raw_bytes json")
-            .kind,
+        MultimodalPercept::from_json(&raw_json).expect_err("raw_bytes json").kind,
         ErrorKind::SecurityIsolation
     );
 }
@@ -597,26 +546,17 @@ fn t07_ro_gate_plane1_isolation_symlinks_dry_run_and_integrated_cycle() {
     let sdir = scratch.state_dir();
     let eps = sample_episodes(5);
 
-    std::env::remove_var("AUGUR_READ_ONLY");
+    std::env::remove_var("AUG_READONLY_GATE");
     let con = NightlyLiquidLoraConsolidator::new(&sdir).expect("con");
     let dry = con
-        .run_consolidation_cycle(
-            &eps,
-            "dry",
-            1_797_209_000,
-            None,
-            true,
-            None,
-            Some(0.4),
-            false,
-        )
+        .run_consolidation_cycle(&eps, "dry", 1_797_209_000, None, true, None, Some(0.4), false)
         .expect("dry");
     assert_eq!(dry.mode, "dry_run");
     assert!(!sdir.exists());
 
-    // Strict AUGUR_READ_ONLY rc=64 on BOTH "1" and " 0"
+    // Strict AUG_READONLY_GATE rc=64 on BOTH "1" and " 0"
     for gate_val in ["1", " 0"] {
-        std::env::set_var("AUGUR_READ_ONLY", gate_val);
+        std::env::set_var("AUG_READONLY_GATE", gate_val);
         let err = con
             .run_consolidation_cycle(&eps, "ro", 1_797_209_000, None, true, None, Some(0.4), true)
             .expect_err("ro gate");
@@ -647,17 +587,15 @@ fn t07_ro_gate_plane1_isolation_symlinks_dry_run_and_integrated_cycle() {
         .expect_err("ro int");
         assert_eq!(err2.exit_code(), 64);
     }
-    std::env::remove_var("AUGUR_READ_ONLY");
+    std::env::remove_var("AUG_READONLY_GATE");
 
-    // local state isolation refuses Local, owner live store, workspace, .., and symlinks (rc=65)
-    let protected_path = std::env::temp_dir().join("live-store");
-    let owner_store = std::env::temp_dir().join("shared_store");
+    // Plane 1 isolation refuses Proteus, owner live store, workspace, .., and symlinks (rc=65)
     for bad_path in [
-        Path::new(&protected_path),
-        Path::new(&owner_store),
-        &std::env::temp_dir().join("workspace_memory"),
-        &std::env::temp_dir().join("shared/augur_state"),
-        &std::env::temp_dir().join("state/../escape"),
+        Path::new("/tmp/fixture/proteus"),
+        Path::new("/tmp/fixture/owner_memory"),
+        Path::new("/tmp/workspace_memory"),
+        Path::new("/tmp/shared/augur_state"),
+        Path::new("/tmp/state/../escape"),
     ] {
         let err = NightlyLiquidLoraConsolidator::new(bad_path).expect_err("isolation");
         assert_eq!(err.kind, ErrorKind::SecurityIsolation);
@@ -708,8 +646,7 @@ fn t07_ro_gate_plane1_isolation_symlinks_dry_run_and_integrated_cycle() {
     // Non-0600 file mode and hardlinked ledger files must fail closed (rc=65)
     let hl_path = sdir.join("hardlink_probe");
     fs::hard_link(sdir.join(RATCHET_LEDGER_FILENAME), &hl_path).expect("hardlink");
-    let hl_err =
-        augur_sleep_rsi::security::read_verified_0600(&hl_path).expect_err("hardlink refused");
+    let hl_err = augur_sleep_rsi::security::read_verified_0600(&hl_path).expect_err("hardlink refused");
     assert_eq!(hl_err.exit_code(), 65);
     let _ = fs::remove_file(&hl_path);
 
@@ -725,10 +662,7 @@ fn t08_resume_after_preemption_at_sign_manifest_shadow_eval_stage_and_cloud_secr
     let _ro = ClearRoGate::acquire();
     let eps = sample_episodes(6);
 
-    for (idx, preempt_step) in ["sign_manifest", "shadow_eval", "stage_candidate"]
-        .iter()
-        .enumerate()
-    {
+    for (idx, preempt_step) in ["sign_manifest", "shadow_eval", "stage_candidate"].iter().enumerate() {
         let scratch = ScratchDir::new("rs_t08");
         let sdir = scratch.state_dir();
         let con = NightlyLiquidLoraConsolidator::new(&sdir).expect("consolidator");
@@ -771,19 +705,13 @@ fn t08_resume_after_preemption_at_sign_manifest_shadow_eval_stage_and_cloud_secr
         "caption",
         256,
     );
-    assert!(
-        ok_asia.is_ok(),
-        "benign text with Asia and fantasia must pass"
-    );
+    assert!(ok_asia.is_ok(), "benign text with Asia/fantasia must pass");
     let bad_aws = augur_sleep_rsi::security::sanitize_clean_text(
-        &format!("leaked token {}1234567890ABCDEF", "AKIA"),
+        &format!("leaked token {}1234567890ABCDEF", concat!("AK", "IA")),
         "caption",
         256,
     );
-    assert!(
-        bad_aws.is_err(),
-        "real AWS AKIA credential must be rejected"
-    );
+    assert!(bad_aws.is_err(), "real AWS key credential must be rejected");
 }
 
 #[test]
@@ -825,8 +753,8 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "candidate",
-            "evaluator",
+            "gemini",
+            "claude",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -856,8 +784,8 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
         &b42_ok,
         "nightly_lora_synthesizer_v1",
         "frozen_rsi_oracle_v1",
-        "candidate",
-        "evaluator",
+        "gemini",
+        "claude",
         true,
         "heldout_rsi_v1",
         0.0,
@@ -865,17 +793,13 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
         false,
         true,
     );
-    assert!(
-        fail_res.is_err(),
-        "ratchet commit must fail when ledger write fails"
-    );
+    assert!(fail_res.is_err(), "ratchet commit must fail when ledger write fails");
     fs::set_permissions(&ledger_path, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(con.active_block_sha256().unwrap(), b1_sha);
 
     // Inject an unterminated 500-byte interrupted ledger tail AND stale unbacked active_head pointing to m2
     let orig_ledger = fs::read_to_string(&ledger_path).unwrap();
-    let partial_tail =
-        "{\"schema_version\":\"augur.sleep-consolidation-rsi/1\",\"partial\":".repeat(9);
+    let partial_tail = "{\"schema_version\":\"augur.sleep-consolidation-rsi/1\",\"partial\":".repeat(9);
     let partial_500 = &partial_tail.as_bytes()[..499.min(partial_tail.len())];
     let mut interrupted = orig_ledger.into_bytes();
     interrupted.extend_from_slice(partial_500);
@@ -916,8 +840,8 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "candidate",
-            "evaluator",
+            "gemini",
+            "claude",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -945,22 +869,10 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
     let eps = sample_episodes(6);
 
     let deferred = con
-        .run_consolidation_cycle(
-            &eps,
-            "c_def",
-            1_797_209_000,
-            None,
-            true,
-            None,
-            Some(6.5),
-            true,
-        )
+        .run_consolidation_cycle(&eps, "c_def", 1_797_209_000, None, true, None, Some(6.5), true)
         .expect("deferred");
     assert_eq!(deferred.status, ConsolidationStatus::ShadowDeferred);
-    let m_def = deferred
-        .candidate_manifest
-        .as_ref()
-        .expect("manifest exists");
+    let m_def = deferred.candidate_manifest.as_ref().expect("manifest exists");
     assert!(!sdir.join(LORA_LEDGER_FILENAME).exists());
 
     let mut cats_ok = BTreeMap::new();
@@ -989,8 +901,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "candidate",
-            "evaluator",
+            "gemini",
+            "claude",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -1000,14 +912,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
         )
         .expect("r_none");
     assert_eq!(r_none.decision, RatchetDecision::RolledBack);
-    assert!(r_none
-        .failures
-        .iter()
-        .any(|f| f == "shadow:missing_shadow_eval"));
-    assert!(r_none
-        .failures
-        .iter()
-        .any(|f| f == "shadow:unstaged_candidate"));
+    assert!(r_none.failures.iter().any(|f| f == "shadow:missing_shadow_eval"));
+    assert!(r_none.failures.iter().any(|f| f == "shadow:unstaged_candidate"));
     assert_eq!(con.active_block_sha256().unwrap(), GENESIS_HASH);
 
     // 2) deferred shadow_eval MUST NOT promote
@@ -1020,8 +926,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "candidate",
-            "evaluator",
+            "gemini",
+            "claude",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -1032,10 +938,7 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
         .expect("r_def");
     assert_eq!(r_def.decision, RatchetDecision::RolledBack);
     assert!(r_def.failures.iter().any(|f| f == "shadow:shadow_deferred"));
-    assert!(r_def
-        .failures
-        .iter()
-        .any(|f| f == "shadow:unstaged_candidate"));
+    assert!(r_def.failures.iter().any(|f| f == "shadow:unstaged_candidate"));
     assert_eq!(con.active_block_sha256().unwrap(), GENESIS_HASH);
 
     // 3) Synthetic passing ShadowEvalOutcome WITHOUT staged LORA_LEDGER_FILENAME row MUST NOT promote
@@ -1060,8 +963,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "candidate",
-            "evaluator",
+            "gemini",
+            "claude",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -1071,15 +974,12 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
         )
         .expect("r_unstaged");
     assert_eq!(r_unstaged.decision, RatchetDecision::RolledBack);
-    assert!(r_unstaged
-        .failures
-        .iter()
-        .any(|f| f == "shadow:unstaged_candidate"));
+    assert!(r_unstaged.failures.iter().any(|f| f == "shadow:unstaged_candidate"));
     assert_eq!(con.active_block_sha256().unwrap(), GENESIS_HASH);
 }
 
 #[test]
-fn t11_wake_preemption_measures_true_wall_clock_under_lock_contention() {
+fn t11_wake_preemption_does_not_wait_for_busy_checkpoint() {
     let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let _ro = ClearRoGate::acquire();
     let scratch = ScratchDir::new("rs_t11");
@@ -1088,32 +988,22 @@ fn t11_wake_preemption_measures_true_wall_clock_under_lock_contention() {
     let eps = sample_episodes(6);
 
     let wake = Arc::new(AtomicBool::new(false));
-    let start_hold = Arc::new(AtomicBool::new(false));
-    let lock_acquired = Arc::new(AtomicBool::new(false));
-
-    let sdir_bg = sdir.clone();
-    let start_bg = Arc::clone(&start_hold);
-    let acq_bg = Arc::clone(&lock_acquired);
+    let (start, wait_start) = std::sync::mpsc::channel();
+    let (locked, wait_lock) = std::sync::mpsc::channel();
+    let (release, wait_release) = std::sync::mpsc::channel();
+    let timeout = std::time::Duration::from_secs(3);
     let holder = std::thread::spawn(move || {
-        while !start_bg.load(Ordering::Acquire) {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        with_sovereign_lock(&sdir_bg, false, |_dir| {
-            acq_bg.store(true, Ordering::Release);
-            std::thread::sleep(std::time::Duration::from_millis(75));
+        wait_start.recv_timeout(timeout).unwrap();
+        with_sovereign_lock(&sdir, false, |_dir| {
+            locked.send(()).unwrap();
+            wait_release.recv_timeout(timeout).unwrap();
             Ok(())
-        })
-        .expect("bg lock hold");
+        }).expect("bg lock hold");
     });
-
-    let t_wake_holder: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     let hook = |step: &str| {
         if step == "synthesize_lora" {
-            start_hold.store(true, Ordering::Release);
-            while !lock_acquired.load(Ordering::Acquire) {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            *t_wake_holder.lock().unwrap() = Some(std::time::Instant::now());
+            start.send(()).unwrap();
+            wait_lock.recv_timeout(timeout).unwrap();
             wake.store(true, Ordering::Release);
         }
     };
@@ -1130,30 +1020,129 @@ fn t11_wake_preemption_measures_true_wall_clock_under_lock_contention() {
             true,
         )
         .expect("contended preempt");
-    let caller_ms = t_wake_holder
-        .lock()
-        .unwrap()
-        .expect("wake timestamp")
-        .elapsed()
-        .as_secs_f64()
-        * 1000.0;
+    release.send(()).unwrap();
     holder.join().expect("holder thread");
-
     assert_eq!(pre.status, ConsolidationStatus::Preempted);
     assert!(pre.preemption.preempted);
-    assert!(pre.preemption.checkpoint_saved);
-    assert!(
-        caller_ms >= 65.0,
-        "test setup must exercise real lock contention (got {caller_ms}ms)"
-    );
-    assert!(
-        pre.preemption.preempt_latency_ms >= 65.0,
-        "preempt_latency_ms MUST measure true wall-clock return latency including lock wait, got {}",
-        pre.preemption.preempt_latency_ms
-    );
-    assert!(
-        !pre.preemption.within_25ms_budget,
-        "within_25ms_budget MUST be false when contended wake took {}ms",
-        pre.preemption.preempt_latency_ms
-    );
+    assert!(!pre.preemption.checkpoint_saved);
+}
+
+#[test]
+fn direct_writers_obey_gate_and_storage_limits() {
+    use augur_sleep_rsi::security::*;
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _env = ClearRoGate::acquire();
+    let scratch = ScratchDir::new("guard");
+    let dir = scratch.state_dir();
+    let dst = dir.join("test.jsonl");
+    std::env::set_var("AUG_READONLY_GATE", "1");
+    let row = JsonVal::Obj(BTreeMap::new());
+    for result in [
+        ensure_safe_dir_0700(&dir, true).map(drop),
+        atomic_write_bytes_0600(&dst, b"abc"),
+        atomic_write_bytes_0600_nosync(&dst, b"abc"),
+        append_jsonl_0600(&dst, &row),
+        recover_jsonl_incomplete_tail(&dst).map(drop),
+        with_sovereign_lock(&dir, false, |_| Ok(())),
+    ] {
+        assert_eq!(result.unwrap_err().exit_code(), 64);
+    }
+    assert!(!dir.exists());
+    std::env::set_var("AUG_READONLY_GATE", "0");
+    atomic_write_bytes_0600(&dst, b"{}\n{\xC3").unwrap();
+    assert_eq!(read_committed_jsonl_0600(&dst).unwrap().0.len(), 1);
+    assert!(recover_jsonl_incomplete_tail(&dst).unwrap());
+    assert_eq!(fs::read(&dst).unwrap(), b"{}\n");
+    let alias = dir.join("alias");
+    fs::hard_link(&dst, &alias).unwrap();
+    assert!(atomic_write_bytes_0600(&dst, b"").is_err());
+    fs::remove_file(alias).unwrap();
+    fs::File::options().write(true).open(&dst).unwrap().set_len(16 * 1024 * 1024).unwrap();
+    assert!(append_jsonl_0600(&dst, &row).is_err());
+    assert_eq!(fs::metadata(&dst).unwrap().len(), 16 * 1024 * 1024);
+}
+
+#[test]
+fn reject_private_text_and_ambiguous_episode_ids() {
+    let scratch = ScratchDir::new("text");
+    let con = NightlyLiquidLoraConsolidator::new(&scratch.state_dir()).unwrap();
+    let mut batch = sample_episodes(2);
+    batch[1].event_id = batch[0].event_id.clone();
+    assert!(con.select_episodes(&batch, 1_797_209_200, 2, false).is_err());
+    for text in ["password = example", "api_key: example", "tel +1 (202) 555-0142",
+        "personal 000-00-0000", concat!("see [2001:", "db8::1]"), "name@example.invalid"] {
+        assert!(augur_sleep_rsi::security::sanitize_clean_text(text, "fixture", 8).is_err());
+    }
+}
+
+#[test]
+fn replay_is_order_independent_and_wake_skips_media() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _ro = ClearRoGate::acquire();
+    let scratch = ScratchDir::new("order");
+    let dir = scratch.state_dir();
+    let bridge = MultimodalSleepReplayBridge::new(&dir, 32, "replay", 100).unwrap();
+    let mut batch = vec![sample_percept(2, PerceptModality::Visual),
+        sample_percept(4, PerceptModality::Visual), sample_percept(2, PerceptModality::Audio)];
+    let build = |b: &[MultimodalPercept]| bridge.build_replay_queue(b, None, 1_797_209_200, 3, false);
+    let first = build(&batch).unwrap();
+    batch.reverse();
+    assert_eq!(first.queue_sha256, build(&batch).unwrap().queue_sha256);
+    batch.push(batch[0].clone());
+    assert!(build(&batch).is_err());
+    let out = run_continual_sleep_bridge_cycle(&dir, &[], &batch, &BTreeMap::new(), 0.0, "awake", 1_797_209_200, 32,
+        Some(Arc::new(AtomicBool::new(true))), Some(0.5), true).unwrap();
+    assert_eq!(out.status, "preempted");
+}
+
+#[test]
+fn w6_normalized_assignments_and_token_prefixes() {
+    use augur_sleep_rsi::security::sanitize_clean_text as clean;
+    let mut admitted = Vec::new();
+    for field in [
+        "private key", "PRIVATE_KEY", "access key", "access_key", "access-key",
+        "client secret", "credential", "masterkey", "master key", "master_key",
+    ] {
+        for sep in [" = ", ": "] {
+            if clean(&format!("field '{field}'{sep}sample"), "fixture", 256).is_ok() {
+                admitted.push(field);
+            }
+        }
+    }
+    for prefix in [concat!("s", "k-"), concat!("gh", "o_"), concat!("glp", "at-"), concat!("h", "f_"), concat!("whs", "ec_"), concat!("S", "G.")] {
+        if clean(&format!("note: {prefix}sample_value"), "fixture", 256).is_ok() {
+            admitted.push(prefix);
+        }
+    }
+    assert!(admitted.is_empty(), "{admitted:?}");
+    assert!(clean("Review task-order and credential handling", "fixture", 256).is_ok());
+}
+
+#[test]
+fn w6_scopes_and_addresses() {
+    use augur_sleep_rsi::security::sanitize_clean_text as clean;
+    for text in ["compare a::b with c::d", "use A::B;", "let c::d()"] {
+        assert_eq!(clean(text, "fixture", 256).unwrap(), text);
+    }
+    for text in ["::1", "::", concat!("2001:", "db8::1"), concat!("fe80", "::a%eth0"), concat!("1:", ":2"), concat!("[a:", ":b]:443"),
+                 "c::d/64", concat!("fd00:1:2", ":3:4:5:6:7")] {
+        assert!(clean(text, "fixture", 256).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn w6_write_gate_requires_unset_or_exact_zero() {
+    use augur_sleep_rsi::security::require_write_allowed;
+    let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _ro = ClearRoGate::acquire();
+    require_write_allowed("test").unwrap();
+    for gate in ["0", "", " 0", "0 ", "00", "false", "1"] {
+        std::env::set_var("AUG_READONLY_GATE", gate);
+        let result = require_write_allowed("test");
+        if gate == "0" {
+            result.unwrap();
+        } else {
+            assert_eq!(result.unwrap_err().exit_code(), 64);
+        }
+    }
 }

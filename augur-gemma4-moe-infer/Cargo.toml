@@ -1,6 +1,5 @@
 # Copyright 2026 Augmentation AI
 # SPDX-License-Identifier: Apache-2.0
-# Modified for the public distribution.
 [package]
 name = "augur_gemma4_moe_infer"
 version = "0.1.0"
@@ -16,7 +15,8 @@ path = "src/lib.rs"
 name = "augur-gemma4-moe-infer"
 path = "src/main.rs"
 
-[dependencies]
+[target.'cfg(unix)'.dependencies]
+augur_moe_mmap = { path = "../augur-moe-mmap" }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://augur.local/schemas/mesh_capability_card.schema.json",
+  "title": "Augur Elastic VPQN + KV Bus + AugShell Mesh Capability Card v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "node_id",
+    "device_class",
+    "role",
+    "endpoint_url",
+    "transports",
+    "capabilities",
+    "health",
+    "kv_plane_scope"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "augur.mesh-card/1"
+    },
+    "node_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96
+    },
+    "device_class": {
+      "type": "string",
+      "enum": [
+        "node-a",
+        "node-b",
+        "s25",
+        "pixel7",
+        "google_tv",
+        "console_device",
+        "workstation",
+        "phone",
+        "server"
+      ]
+    },
+    "role": {
+      "type": "string",
+      "enum": ["contributor", "viewer_only"]
+    },
+    "endpoint_url": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 256
+    },
+    "transports": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["vpqn", "kv_bus", "augshell", "loopback", "docker_bridge"]
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_concurrent_shards",
+        "supports_tmac",
+        "supports_kv_fragment_cache",
+        "supports_augshell_exec",
+        "supports_augshell_write",
+        "gpu_available",
+        "cpu_cores",
+        "ram_mb"
+      ],
+      "properties": {
+        "max_concurrent_shards": { "type": "integer", "minimum": 0, "maximum": 64 },
+        "supports_tmac": { "type": "boolean" },
+        "supports_kv_fragment_cache": { "type": "boolean" },
+        "supports_augshell_exec": { "type": "boolean" },
+        "supports_augshell_write": { "type": "boolean" },
+        "gpu_available": { "type": "boolean" },
+        "cpu_cores": { "type": "integer", "minimum": 1, "maximum": 1024 },
+        "ram_mb": { "type": "integer", "minimum": 256, "maximum": 4194304 },
+        "thermal_headroom_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "battery_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "charging": { "type": "boolean" },
+        "latency_ms_estimate": { "type": "number", "minimum": 0, "maximum": 60000 }
+      }
+    },
+    "health": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["online", "last_seen_epoch_ms"],
+      "properties": {
+        "online": { "type": "boolean" },
+        "last_seen_epoch_ms": { "type": "integer", "minimum": 0 },
+        "degraded_reason": { "type": "string", "maxLength": 256 }
+      }
+    },
+    "kv_plane_scope": {
+      "type": "string",
+      "enum": ["none", "plane1_self", "plane2_workspace_ro", "both_separated"]
+    },
+    "token_file": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "kv_prefix_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "card_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "tags": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "maxLength": 64
+      }
+    }
+  }
+}

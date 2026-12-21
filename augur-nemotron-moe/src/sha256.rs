@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 //! Pure-Rust FIPS 180-4 SHA-256 implementation (zero external crates).
 
 const K: [u32; 64] = [

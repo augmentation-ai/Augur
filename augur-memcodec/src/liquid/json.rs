@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 //! Fast O(1)-per-byte strict JSON parser (single UTF-8 validation pass at entry,
 //! duplicate-key refusal, bounded depth, zero O(N^2) from_utf8 rescans).
 

@@ -1,0 +1,23 @@
+# Copyright 2026 Augmentation AI
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "augur-neuron-index"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "In-RAM zero-copy sparse neuron index, predictor-guided SwiGLU/GeGLU FFN execution, domain vocabulary shortlists, early-exit gating, and deterministic heatmap trainer."
+
+[lib]
+name = "augur_neuron_index"
+path = "src/lib.rs"
+
+[[bin]]
+name = "augur-neuron-index"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"

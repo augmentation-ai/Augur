@@ -1,8 +1,7 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
-//! Zero-dependency native Rust crate bridging proven Local read-only sleep,
+//! Zero-dependency native Rust crate bridging proven Proteus read-only sleep,
 //! consolidation, SRS, shadow, coherence, and lineage invariants into Augur.
 
 pub mod consolidator;
@@ -10,9 +9,7 @@ pub mod multimodal_replay;
 pub mod rsi_ratchet;
 pub mod security;
 
-use consolidator::{
-    ConsolidationOutcome, ConsolidationStatus, EpisodeInput, NightlyLiquidLoraConsolidator,
-};
+use consolidator::{ConsolidationOutcome, ConsolidationStatus, EpisodeInput, NightlyLiquidLoraConsolidator};
 use multimodal_replay::{MultimodalPercept, MultimodalQueueOutcome, MultimodalSleepReplayBridge};
 use rsi_ratchet::{CategoryResult, RatchetDecision, RatchetOutcome, RsiBenchmarkRatchet};
 use security::{assert_plane1_bridge_dir, require_write_allowed};
@@ -27,6 +24,7 @@ pub const SCHEMA_RED_REGRESSION: &str = "augur.red-regression/1";
 pub const SCHEMA_MULTIMODAL_QUEUE: &str = "augur.multimodal-replay/1";
 pub const SCHEMA_MULTIMODAL_PERCEPT: &str = "augur.multimodal-percept/1";
 pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+const MAX_BATCH: usize = 4096;
 pub const RECALL_K: usize = 50;
 pub const DEFAULT_NAMESPACE_CAP: usize = 500;
 
@@ -99,13 +97,7 @@ impl SleepRsiError {
 
 impl fmt::Display for SleepRsiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "[{} rc={}] {}",
-            self.code,
-            self.exit_code(),
-            self.message
-        )
+        write!(f, "[{} rc={}] {}", self.code, self.exit_code(), self.message)
     }
 }
 
@@ -143,12 +135,31 @@ pub fn run_continual_sleep_bridge_cycle(
     }
     let clean_dir = assert_plane1_bridge_dir(state_dir)?;
 
-    let mm_outcome = if percepts.is_empty() {
+    if episodes.len().saturating_add(percepts.len().min(RECALL_K)) > MAX_BATCH {
+        return Err(SleepRsiError::validation("batch_limit", "Too many replay inputs"));
+    }
+    let awake = wake_flag.as_ref().is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire));
+    if !awake {
+        // Bound the owned copy before any queue writes or input cloning.
+        let mut bytes = 0usize;
+        for ep in episodes {
+            for size in [
+                ep.text.len(), ep.event_id.len(), ep.group_id.len(), ep.origin_kind.len(),
+                ep.feature_vector.as_ref().map_or(0, |v| std::mem::size_of_val(v.as_slice())),
+            ] {
+                bytes = bytes.saturating_add(size);
+            }
+            if bytes > 16 * 1024 * 1024 {
+                return Err(SleepRsiError::validation("input_limit", "Episode batch exceeds 16 MiB"));
+            }
+        }
+    }
+    let mm_outcome = if awake || percepts.is_empty() {
         MultimodalQueueOutcome {
             schema_version: SCHEMA_MULTIMODAL_QUEUE,
             mode: if go { "committed" } else { "dry_run" },
             queued_count: 0,
-            retrieval_depth_cap: RECALL_K,
+            recall_k_cap: RECALL_K,
             visual_count: 0,
             audio_count: 0,
             queue_sha256: GENESIS_HASH.to_string(),
@@ -158,21 +169,14 @@ pub fn run_continual_sleep_bridge_cycle(
             items: Vec::new(),
         }
     } else {
-        let bridge = MultimodalSleepReplayBridge::new(
-            &clean_dir,
-            vec_dim,
-            "multimodal_replay",
-            DEFAULT_NAMESPACE_CAP,
-        )?;
+        let bridge = MultimodalSleepReplayBridge::new(&clean_dir, vec_dim, "multimodal_replay", DEFAULT_NAMESPACE_CAP)?;
         bridge.build_replay_queue(percepts, None, now_ts, RECALL_K, go)?
     };
 
-    let mut merged: Vec<EpisodeInput> = mm_outcome
-        .items
-        .iter()
-        .map(|q| q.to_episode_input())
-        .collect();
-    merged.extend(episodes.iter().cloned());
+    let mut merged: Vec<EpisodeInput> = mm_outcome.items.iter().map(|q| q.to_episode_input()).collect();
+    if !awake {
+        merged.extend(episodes.iter().cloned());
+    }
 
     let mut consolidator = NightlyLiquidLoraConsolidator::new(&clean_dir)?;
     consolidator.vec_dim = vec_dim;
@@ -180,16 +184,14 @@ pub fn run_continual_sleep_bridge_cycle(
         &merged,
         session_id,
         now_ts,
-        wake_flag,
+        if awake { Some(Arc::new(AtomicBool::new(true))) } else { wake_flag },
         true,
         None,
         loadavg_override,
         go,
     )?;
 
-    if cons_outcome.status == ConsolidationStatus::Preempted
-        || cons_outcome.candidate_manifest.is_none()
-    {
+    if cons_outcome.status == ConsolidationStatus::Preempted || cons_outcome.candidate_manifest.is_none() {
         let st_str = match cons_outcome.status {
             ConsolidationStatus::Preempted => "preempted",
             ConsolidationStatus::ShadowDeferred => "shadow_deferred",
@@ -206,10 +208,7 @@ pub fn run_continual_sleep_bridge_cycle(
         });
     }
 
-    let manifest = cons_outcome
-        .candidate_manifest
-        .as_ref()
-        .expect("checked above");
+    let manifest = cons_outcome.candidate_manifest.as_ref().expect("checked above");
     let ratchet = RsiBenchmarkRatchet::new(&clean_dir, "rsi_ratchet", DEFAULT_NAMESPACE_CAP, 0.05)?;
     let rat_outcome = ratchet.evaluate_and_commit(
         manifest,
@@ -222,8 +221,8 @@ pub fn run_continual_sleep_bridge_cycle(
         )],
         "nightly_lora_synthesizer_v1",
         "frozen_rsi_oracle_v1",
-        "candidate",
-        "evaluator",
+        "gemini",
+        "claude",
         true,
         "heldout_rsi_v1",
         0.0,

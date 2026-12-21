@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 //! Zero-dependency POSIX `mmap(..., PROT_READ, MAP_SHARED)` RAII wrapper,
 //! `fstat(fd)` + `CLOCK_REALTIME_COARSE` same-jiffy settle before SHA-256 + SHA256SUMS,
 //! and O(1) expert mmap streamer (`peak_live_expert_mmaps == 1` by default).
@@ -107,9 +107,9 @@ impl MmapFile {
     /// same-jiffy settle if modified in the current coarse jiffy, mmaps it, and re-checks `fstat`.
     pub fn open_readonly_settled(path: &Path) -> Result<Self> {
         let file = open_regular_nofollow(path)?;
-        let pre_meta = file.metadata().map_err(|e| {
-            InferError::policy("mmap_stat_failed", format!("{}: {e}", path.display()))
-        })?;
+        let pre_meta = file
+            .metadata()
+            .map_err(|e| InferError::policy("mmap_stat_failed", format!("{}: {e}", path.display())))?;
         if !pre_meta.is_file() || pre_meta.nlink() != 1 {
             return Err(InferError::policy(
                 "mmap_nonregular_or_hardlink",
@@ -177,16 +177,7 @@ impl MmapFile {
         }
 
         // SAFETY: `file` is a valid open regular fd, `len > 0`, `offset == 0`.
-        let mapped = unsafe {
-            mmap(
-                ptr::null_mut(),
-                len,
-                PROT_READ,
-                MAP_SHARED,
-                file.as_raw_fd(),
-                0,
-            )
-        };
+        let mapped = unsafe { mmap(ptr::null_mut(), len, PROT_READ, MAP_SHARED, file.as_raw_fd(), 0) };
         if mapped == usize::MAX as *mut c_void {
             return Err(InferError::io(
                 "mmap_failed",
@@ -286,11 +277,7 @@ pub fn load_sha256sums_manifest(dir: &Path) -> Result<BTreeMap<String, String>> 
         if e.exit_code == 1 {
             InferError::policy(
                 "missing_sha256sums",
-                format!(
-                    "missing or unreadable {}: {}",
-                    manifest_path.display(),
-                    e.message
-                ),
+                format!("missing or unreadable {}: {}", manifest_path.display(), e.message),
             )
         } else {
             e
@@ -304,13 +291,10 @@ pub fn load_sha256sums_manifest(dir: &Path) -> Result<BTreeMap<String, String>> 
         if trimmed.is_empty() {
             continue;
         }
-        let (hex, rel) = trimmed
-            .split_once("  ")
-            .ok_or_else(|| InferError::policy("corrupt_sha256sums", "malformed SHA256SUMS line"))?;
-        if hex.len() != 64
-            || !hex
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        let (hex, rel) = trimmed.split_once("  ").ok_or_else(|| {
+            InferError::policy("corrupt_sha256sums", "malformed SHA256SUMS line")
+        })?;
+        if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         {
             return Err(InferError::policy(
                 "corrupt_sha256sums",
@@ -334,6 +318,8 @@ pub struct ExpertMmapRegistry {
     base_dir: PathBuf,
     expected_digests: BTreeMap<String, String>,
     verified_fingerprints: BTreeMap<String, FileStatFingerprint>,
+    // Active only while building a server checkpoint.
+    pub(crate) prefix_experts: Option<std::collections::BTreeSet<String>>,
     pub peak_live_expert_mmaps: usize,
     live_expert_mmaps: usize,
 }
@@ -345,6 +331,7 @@ impl ExpertMmapRegistry {
             base_dir: base_dir.to_path_buf(),
             expected_digests,
             verified_fingerprints: BTreeMap::new(),
+            prefix_experts: None,
             peak_live_expert_mmaps: 0,
             live_expert_mmaps: 0,
         })
@@ -375,11 +362,7 @@ impl ExpertMmapRegistry {
             if e.exit_code == 1 {
                 InferError::policy(
                     "missing_pack_file",
-                    format!(
-                        "missing or unreadable {}: {}",
-                        full_path.display(),
-                        e.message
-                    ),
+                    format!("missing or unreadable {}: {}", full_path.display(), e.message),
                 )
             } else {
                 e
@@ -423,11 +406,7 @@ impl ExpertMmapRegistry {
                 if e.exit_code == 1 {
                     return Err(InferError::policy(
                         "missing_pack_file",
-                        format!(
-                            "missing or unreadable {}: {}",
-                            full_path.display(),
-                            e.message
-                        ),
+                        format!("missing or unreadable {}: {}", full_path.display(), e.message),
                     ));
                 }
                 return Err(e);
@@ -447,8 +426,8 @@ impl ExpertMmapRegistry {
         }
 
         let can_cache = mapped.is_settled();
-        let need_hash = !can_cache
-            || !matches!(self.verified_fingerprints.get(rel_path), Some(prev) if *prev == fp);
+        let need_hash =
+            !can_cache || !matches!(self.verified_fingerprints.get(rel_path), Some(prev) if *prev == fp);
 
         if need_hash {
             let actual_hex = sha256_hex(mapped.as_bytes());
@@ -464,6 +443,11 @@ impl ExpertMmapRegistry {
             }
         }
 
+        if let Some(paths) = &mut self.prefix_experts {
+            if !paths.contains(rel_path) {
+                paths.insert(rel_path.to_owned());
+            }
+        }
         self.live_expert_mmaps += 1;
         if self.live_expert_mmaps > self.peak_live_expert_mmaps {
             self.peak_live_expert_mmaps = self.live_expert_mmaps;

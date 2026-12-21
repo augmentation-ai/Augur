@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 //! CLI entrypoint for augur-memcodec with strict single-pass flag parsing.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,10 +125,7 @@ fn cmd_registry_check(args: &[String]) -> Result<()> {
     let pack = parse_and_validate_pack_manifest(text)?;
     let mut reg = WeightRegistry::new();
     let hash = reg.register(pack.clone())?;
-    println!(
-        "REGISTRY_OK pack_id={} manifest_sha256={hash}",
-        pack.pack_id
-    );
+    println!("REGISTRY_OK pack_id={} manifest_sha256={hash}", pack.pack_id);
     Ok(())
 }
 

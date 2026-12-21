@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
+
 use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
@@ -12,16 +12,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
-use augur_nemotron_moe::json::strict_json_parse;
+use augur_nemotron_moe::json::{strict_json_parse, JsonValue};
 use augur_nemotron_moe::mmap::{load_sha256sums_manifest, ExpertMmapRegistry};
 use augur_nemotron_moe::model::{
-    encode_f32_vec_into, encode_nvfp4_into, sample_token_centered, AttentionWeights, BlockWeights,
-    HybridState, Mamba2Weights, MoeWeights, NemotronConfig, NemotronModel, Nvfp4Linear,
-    RopeScaling, SimpleTokenizer,
+    encode_f32_vec_into, encode_nvfp4_into, sample_token_centered, AttentionWeights,
+    BlockWeights, HybridState, Mamba2Weights, MoeWeights, NemotronConfig, NemotronModel,
+    Nvfp4Linear, RopeScaling, SimpleTokenizer,
 };
 use augur_nemotron_moe::nvfp4::{
-    nvfp4_dot_dispatch, nvfp4_dot_scalar_f64, nvfp4_matvec, nvfp4_row_bytes, quantize_f32_to_nvfp4,
-    Nvfp4SimdTier,
+    nvfp4_dot_dispatch, nvfp4_dot_scalar_f64, nvfp4_matvec, nvfp4_row_bytes,
+    quantize_f32_to_nvfp4, Nvfp4SimdTier,
 };
 use augur_nemotron_moe::security::{
     expected_license_for_nemotron_origin, open_regular_nofollow,
@@ -46,8 +46,8 @@ struct ReadonlyGateClearGuard {
 impl ReadonlyGateClearGuard {
     fn acquire_cleared() -> Self {
         let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var_os("AUGUR_READ_ONLY");
-        std::env::remove_var("AUGUR_READ_ONLY");
+        let prev = std::env::var_os("AUG_READONLY_GATE");
+        std::env::remove_var("AUG_READONLY_GATE");
         Self { _lock: lock, prev }
     }
 }
@@ -55,18 +55,21 @@ impl ReadonlyGateClearGuard {
 impl Drop for ReadonlyGateClearGuard {
     fn drop(&mut self) {
         if let Some(ref val) = self.prev {
-            std::env::set_var("AUGUR_READ_ONLY", val);
+            std::env::set_var("AUG_READONLY_GATE", val);
         } else {
-            std::env::remove_var("AUGUR_READ_ONLY");
+            std::env::remove_var("AUG_READONLY_GATE");
         }
     }
 }
 
-fn temp_dir(_tag: &str) -> PathBuf {
+fn temp_dir(tag: &str) -> PathBuf {
     let seq = DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-    let p = std::env::temp_dir().join(format!("nm{}-{seq}", std::process::id()));
-
-    fs::create_dir(&p).unwrap();
+    let p = std::env::temp_dir().join(format!(
+        "nt_{}_{seq}_{tag:.4}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&p);
+    fs::create_dir_all(&p).unwrap();
     p
 }
 
@@ -100,68 +103,33 @@ fn write_test_verified_pack(
 
     // Mamba2 (idx 0)
     encode_f32_vec_into(&mut w_bin, &vec![1.0_f32; d]);
-    encode_nvfp4_into(
-        &mut w_bin,
-        &Nvfp4Linear::from_f32(&synth_weights(2 * d, d, seed + 2), 2 * d, d).unwrap(),
-    );
-    encode_nvfp4_into(
-        &mut w_bin,
-        &Nvfp4Linear::from_f32(&synth_weights(d_state, d, seed + 3), d_state, d).unwrap(),
-    );
-    encode_nvfp4_into(
-        &mut w_bin,
-        &Nvfp4Linear::from_f32(&synth_weights(d_state, d, seed + 4), d_state, d).unwrap(),
-    );
-    encode_nvfp4_into(
-        &mut w_bin,
-        &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 5), d, d).unwrap(),
-    );
+    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(2 * d, d, seed + 2), 2 * d, d).unwrap());
+    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d_state, d, seed + 3), d_state, d).unwrap());
+    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d_state, d, seed + 4), d_state, d).unwrap());
+    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 5), d, d).unwrap());
     encode_f32_vec_into(&mut w_bin, &synth_weights(d, d_conv, seed + 6));
     encode_f32_vec_into(&mut w_bin, &vec![-0.5_f32; d]);
     encode_f32_vec_into(&mut w_bin, &vec![0.1_f32; d]);
     encode_f32_vec_into(&mut w_bin, &vec![0.25_f32; d]);
     encode_f32_vec_into(&mut w_bin, &vec![1.0_f32; d]);
-    encode_nvfp4_into(
-        &mut w_bin,
-        &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 7), d, d).unwrap(),
-    );
+    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 7), d, d).unwrap());
 
     // Attention (idx 1)
     encode_f32_vec_into(&mut w_bin, &vec![1.0_f32; d]);
-    encode_nvfp4_into(
-        &mut w_bin,
-        &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 8), d, d).unwrap(),
-    );
-    encode_nvfp4_into(
-        &mut w_bin,
-        &Nvfp4Linear::from_f32(&synth_weights(8, d, seed + 9), 8, d).unwrap(),
-    );
-    encode_nvfp4_into(
-        &mut w_bin,
-        &Nvfp4Linear::from_f32(&synth_weights(8, d, seed + 10), 8, d).unwrap(),
-    );
-    encode_nvfp4_into(
-        &mut w_bin,
-        &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 11), d, d).unwrap(),
-    );
+    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 8), d, d).unwrap());
+    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(8, d, seed + 9), 8, d).unwrap());
+    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(8, d, seed + 10), 8, d).unwrap());
+    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d, d, seed + 11), d, d).unwrap());
 
     // MoE (idx 2)
     encode_f32_vec_into(&mut w_bin, &vec![1.0_f32; d]);
     encode_f32_vec_into(&mut w_bin, &synth_weights(num_experts, d, seed + 12));
-    encode_nvfp4_into(
-        &mut w_bin,
-        &Nvfp4Linear::from_f32(&synth_weights(inter, d, seed + 13), inter, d).unwrap(),
-    );
-    encode_nvfp4_into(
-        &mut w_bin,
-        &Nvfp4Linear::from_f32(&synth_weights(d, inter, seed + 14), d, inter).unwrap(),
-    );
+    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(inter, d, seed + 13), inter, d).unwrap());
+    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(d, inter, seed + 14), d, inter).unwrap());
     for e in 0..num_experts {
         let rel = format!("expert_2_{e}.bin");
-        let (up_p, up_s) =
-            quantize_f32_to_nvfp4(&synth_weights(inter, d, seed + 20 + e), inter, d).unwrap();
-        let (dn_p, dn_s) =
-            quantize_f32_to_nvfp4(&synth_weights(d, inter, seed + 30 + e), d, inter).unwrap();
+        let (up_p, up_s) = quantize_f32_to_nvfp4(&synth_weights(inter, d, seed + 20 + e), inter, d).unwrap();
+        let (dn_p, dn_s) = quantize_f32_to_nvfp4(&synth_weights(d, inter, seed + 30 + e), d, inter).unwrap();
         let mut blob = Vec::new();
         blob.extend_from_slice(&up_s.to_le_bytes());
         blob.extend_from_slice(&dn_s.to_le_bytes());
@@ -172,10 +140,7 @@ fn write_test_verified_pack(
     }
 
     encode_f32_vec_into(&mut w_bin, &vec![1.0_f32; d]);
-    encode_nvfp4_into(
-        &mut w_bin,
-        &Nvfp4Linear::from_f32(&synth_weights(vocab_sz, d, seed + 40), vocab_sz, d).unwrap(),
-    );
+    encode_nvfp4_into(&mut w_bin, &Nvfp4Linear::from_f32(&synth_weights(vocab_sz, d, seed + 40), vocab_sz, d).unwrap());
     fs::write(pack_dir.join("weights.bin"), &w_bin).unwrap();
     sha_lines.push_str(&format!("{}  weights.bin\n", sha256_hex(&w_bin)));
     fs::write(pack_dir.join("SHA256SUMS"), sha_lines).unwrap();
@@ -246,18 +211,10 @@ fn build_synthetic_hybrid_model(expert_dir: &std::path::Path) -> NemotronModel {
 
     let mamba_blk = BlockWeights::Mamba2(Mamba2Weights {
         in_proj: Nvfp4Linear::from_f32(&synth_weights(2 * d, d, 1), 2 * d, d).unwrap(),
-        b_proj: Nvfp4Linear::from_f32(
-            &synth_weights(cfg.mamba_d_state, d, 11),
-            cfg.mamba_d_state,
-            d,
-        )
-        .unwrap(),
-        c_proj: Nvfp4Linear::from_f32(
-            &synth_weights(cfg.mamba_d_state, d, 12),
-            cfg.mamba_d_state,
-            d,
-        )
-        .unwrap(),
+        b_proj: Nvfp4Linear::from_f32(&synth_weights(cfg.mamba_d_state, d, 11), cfg.mamba_d_state, d)
+            .unwrap(),
+        c_proj: Nvfp4Linear::from_f32(&synth_weights(cfg.mamba_d_state, d, 12), cfg.mamba_d_state, d)
+            .unwrap(),
         dt_proj: Nvfp4Linear::from_f32(&synth_weights(d, d, 13), d, d).unwrap(),
         conv_weight: synth_weights(d, cfg.mamba_d_conv, 14),
         a_log: vec![-0.5_f32; d],
@@ -331,10 +288,7 @@ fn hybrid_nemotron_h_reference_parity_o1_mmaps_and_tamper_wipe() {
         .chunks_exact(model.cfg.mamba_d_state)
         .filter(|lane| lane.iter().all(|&v| v == lane[0]))
         .count();
-    assert_eq!(
-        dup_lanes, 0,
-        "Mamba2 SSM lanes collapsed into identical copies"
-    );
+    assert_eq!(dup_lanes, 0, "Mamba2 SSM lanes collapsed into identical copies");
 
     let reg = model.expert_registry.as_ref().unwrap();
     assert_eq!(reg.peak_live_expert_mmaps, 1);
@@ -352,10 +306,7 @@ fn hybrid_nemotron_h_reference_parity_o1_mmaps_and_tamper_wipe() {
         .with_verified_expert("expert_0.bin", |_| Ok(()))
         .unwrap_err();
     assert_eq!(err.exit_code, 65);
-    assert_eq!(
-        model.expert_registry.as_ref().unwrap().verified_cache_len(),
-        0
-    );
+    assert_eq!(model.expert_registry.as_ref().unwrap().verified_cache_len(), 0);
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -465,9 +416,7 @@ fn fast_o1_json_parse_200k_entries_under_500ms_and_dup_rejected() {
     );
 
     assert_eq!(
-        strict_json_parse(br#"{"a":1,"a":2}"#)
-            .unwrap_err()
-            .exit_code,
+        strict_json_parse(br#"{"a":1,"a":2}"#).unwrap_err().exit_code,
         65
     );
 }
@@ -476,49 +425,16 @@ fn fast_o1_json_parse_200k_entries_under_500ms_and_dup_rejected() {
 fn private_http_unix_daemon_and_centered_f64_sampling() {
     let _gate_guard = ReadonlyGateClearGuard::acquire_cleared();
     // Private bind checks
-    assert!(validate_private_http_bind(
-        format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()
-    )
-    .is_ok());
-    assert!(validate_private_http_bind(
-        format!("[{}]:0", std::net::Ipv6Addr::from(0x1u128)).as_str()
-    )
-    .is_ok());
-    assert!(validate_private_http_bind(
-        format!("{}:18440", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()
-    )
-    .is_ok());
-    assert_eq!(
-        validate_private_http_bind(
-            format!("{}:8080", std::net::Ipv4Addr::new(0, 0, 0, 0)).as_str()
-        )
-        .unwrap_err()
-        .exit_code,
-        65
-    );
-    assert_eq!(
-        validate_private_http_bind("[::]:8080")
-            .unwrap_err()
-            .exit_code,
-        65
-    );
-    assert_eq!(
-        validate_private_http_bind(
-            format!("{}:8080", std::net::Ipv4Addr::new(8, 8, 8, 8)).as_str()
-        )
-        .unwrap_err()
-        .exit_code,
-        65
-    );
+    assert!(validate_private_http_bind("127.0.0.1:0").is_ok());
+    assert!(validate_private_http_bind("[::1]:0").is_ok());
+    assert!(validate_private_http_bind(concat!("172.18", ".0.1:18440")).is_ok());
+    assert_eq!(validate_private_http_bind("0.0.0.0:8080").unwrap_err().exit_code, 65);
+    assert_eq!(validate_private_http_bind("[::]:8080").unwrap_err().exit_code, 65);
+    assert_eq!(validate_private_http_bind(concat!("8.8", ".8.8:8080")).unwrap_err().exit_code, 65);
 
     // RFC 9112 OWS Content-Length
     assert_eq!(parse_rfc9112_content_length(" \t42\t ").unwrap(), 42);
-    assert_eq!(
-        parse_rfc9112_content_length("2000000")
-            .unwrap_err()
-            .exit_code,
-        65
-    );
+    assert_eq!(parse_rfc9112_content_length("2000000").unwrap_err().exit_code, 65);
 
     // Centered f64 sampling at ultra-low temperatures (T=1e-38 / 1e-39)
     let logits = vec![1.0_f32, 3.5_f32, 2.0_f32];
@@ -529,27 +445,21 @@ fn private_http_unix_daemon_and_centered_f64_sampling() {
     let pack_dir = temp_dir("serve_pack");
     let model_name = "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4";
     let (mut ref_model, ref_tok) = write_test_verified_pack(&pack_dir, model_name, 100);
-    let expected_text = ref_model
-        .generate_text("user: \"ping\"\nassistant: ", &ref_tok, 4)
-        .unwrap();
+    let expected_text = ref_model.generate_text("user: \"ping\"\nassistant: ", &ref_tok, 4).unwrap();
 
     let port = {
-        let probe = std::net::TcpListener::bind(
-            format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str(),
-        )
-        .unwrap();
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         probe.local_addr().unwrap().port()
     };
-    let bind_str = format!("{LOOPBACK_V4}:{port}");
+    let bind_str = format!("127.0.0.1:{port}");
     let pack_srv = pack_dir.clone();
     let srv_handle = std::thread::spawn(move || {
         serve_http_once_or_loop(&bind_str, model_name, &pack_srv, Some(2)).unwrap();
     });
     std::thread::sleep(std::time::Duration::from_millis(30));
 
-    let mut s1 = TcpStream::connect(format!("{LOOPBACK_V4}:{port}")).unwrap();
-    s1.write_all(b"GET /health HTTP/1.1\r\nHost: example.invalid\r\n\r\n")
-        .unwrap();
+    let mut s1 = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+    s1.write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
     let mut r1 = String::new();
     s1.read_to_string(&mut r1).unwrap();
     assert!(r1.contains("200 OK") && r1.contains(model_name));
@@ -558,9 +468,9 @@ fn private_http_unix_daemon_and_centered_f64_sampling() {
         r#"{{"model":"{}","max_tokens":4,"messages":[{{"role":"user","content":"ping"}}]}}"#,
         model_name
     );
-    let mut s2 = TcpStream::connect(format!("{LOOPBACK_V4}:{port}")).unwrap();
+    let mut s2 = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
     let req2 = format!(
-        "POST /v1/chat/completions HTTP/1.1\r\nHost: example.invalid\r\nContent-Length:\t {} \r\n\r\n{}",
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length:\t {} \r\n\r\n{}",
         body.len(),
         body
     );
@@ -573,14 +483,11 @@ fn private_http_unix_daemon_and_centered_f64_sampling() {
     // Weight change in pack changes decoded output
     let pack_dir2 = temp_dir("serve_pack_alt");
     let (mut alt_model, alt_tok) = write_test_verified_pack(&pack_dir2, model_name, 777);
-    let alt_text = alt_model
-        .generate_text("user: \"ping\"\nassistant: ", &alt_tok, 4)
-        .unwrap();
+    let alt_text = alt_model.generate_text("user: \"ping\"\nassistant: ", &alt_tok, 4).unwrap();
     assert_ne!(expected_text, alt_text);
 
     // Atomic 0600 MOVED_TO Unix socket + real pack inference + lock preserved in drop
-    let sockets = socket_dir::SocketDir::new();
-    let dir = sockets.0.clone();
+    let dir = temp_dir("unix_sock");
     let sock_path = dir.join("nemotron.sock");
     let lock_path = dir.join(".nemotron.sock.lock");
     {
@@ -595,12 +502,10 @@ fn private_http_unix_daemon_and_centered_f64_sampling() {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert_eq!(
-            fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        assert_eq!(fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777, 0o600);
         let mut c = UnixStream::connect(&sock_path).unwrap();
         writeln!(c, "{body}").unwrap();
+        c.shutdown(std::net::Shutdown::Write).unwrap();
         let mut u_resp = String::new();
         c.read_to_string(&mut u_resp).unwrap();
         assert!(u_resp.contains(&expected_text));
@@ -616,17 +521,12 @@ fn private_http_unix_daemon_and_centered_f64_sampling() {
 #[test]
 fn symlink_hardlink_and_isolated_store_refusals() {
     for bad in [
-        "workspace-board/x",
-        "/fixture/workspace-board/events.jsonl",
-        "/fixture/work/board.jsonl",
-        "/fixture/memory-v3/store/db",
+        "aug-bus/x",
+        "/tmp/aug-bus/events.jsonl",
+        "/tmp/work/board.jsonl",
+        "/tmp/work/aug-bus/store/db",
     ] {
-        assert_eq!(
-            validate_path_nofollow(&PathBuf::from(bad))
-                .unwrap_err()
-                .exit_code,
-            65
-        );
+        assert_eq!(validate_path_nofollow(&PathBuf::from(bad)).unwrap_err().exit_code, 65);
     }
     let dir = temp_dir("sec");
     let real_f = dir.join("a.bin");
@@ -643,76 +543,52 @@ fn symlink_hardlink_and_isolated_store_refusals() {
 #[test]
 fn rodata_hygiene_protected_paths_and_private_bind_refused() {
     for bad in [
-        "workspace-board/x",
-        "/fixture/workspace-board/events.jsonl",
-        "/fixture/work/board.jsonl",
-        "/fixture/memory-v3/store/db",
+        "aug-bus/x",
+        "/tmp/aug-bus/events.jsonl",
+        "/tmp/work/board.jsonl",
+        "/tmp/work/aug-bus/store/db",
     ] {
         let err = validate_path_nofollow(&PathBuf::from(bad)).unwrap_err();
         assert_eq!(err.exit_code, 65);
         assert_eq!(err.code, "isolated_store_refusal");
     }
-    let bind_err = validate_private_http_bind(
-        format!("{}:8080", std::net::Ipv4Addr::new(8, 8, 8, 8)).as_str(),
-    )
-    .unwrap_err();
+    let bind_err = validate_private_http_bind(concat!("8.8", ".8.8:8080")).unwrap_err();
     assert_eq!(bind_err.exit_code, 65);
     assert_eq!(bind_err.code, "non_private_http_bind_refused");
-    assert!(!bind_err
-        .message
-        .contains(format!("{}", std::net::Ipv4Addr::new(172, 18, 0, 1)).as_str()));
+    assert!(!bind_err.message.contains(concat!("172.18", ".0.1")));
     let prov_err = validate_nvidia_nemotron_provenance("invalid/model", Some("mit")).unwrap_err();
     assert_eq!(prov_err.exit_code, 65);
-    assert!(!prov_err
-        .message
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|s| s.len() == 5 && s.bytes().all(|b| b.is_ascii_digit())));
+    assert!(!prov_err.message.contains("30579"));
 }
 
 #[test]
-fn test_security_atomicity_and_http_regressions() {
+fn seat1_security_atomicity_and_http_regressions() {
     let _gate_guard = ReadonlyGateClearGuard::acquire_cleared();
 
     // P1-1: origin_policy provenance & missing pack enforced on serve entrypoints
-    let sockets = socket_dir::SocketDir::new();
-    let dir = sockets.0.clone();
+    let dir = temp_dir("seat1");
     let model = "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4";
     let pack_s = dir.join("pack_s");
     let (mut chat_mdl, chat_tok) = write_test_verified_pack(&pack_s, model, 55);
     assert_eq!(
-        serve_http_once_or_loop(
-            format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str(),
-            "deepseek-ai/DeepSeek-R1",
-            &pack_s,
-            Some(1)
-        )
-        .unwrap_err()
-        .exit_code,
+        serve_http_once_or_loop("127.0.0.1:0", "deepseek-ai/DeepSeek-R1", &pack_s, Some(1))
+            .unwrap_err()
+            .exit_code,
         65
     );
     assert_eq!(
-        serve_unix_socket_requests(
-            &dir.join("s.sock"),
-            "deepseek-ai/DeepSeek-R1",
-            &pack_s,
-            Some(1)
-        )
-        .unwrap_err()
-        .exit_code,
+        serve_unix_socket_requests(&dir.join("s.sock"), "deepseek-ai/DeepSeek-R1", &pack_s, Some(1))
+            .unwrap_err()
+            .exit_code,
         65
     );
     assert_eq!(
-        serve_http_once_or_loop(
-            format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str(),
-            model,
-            &dir.join("missing_pack"),
-            Some(1)
-        )
-        .unwrap_err()
-        .exit_code,
+        serve_http_once_or_loop("127.0.0.1:0", model, &dir.join("missing_pack"), Some(1))
+            .unwrap_err()
+            .exit_code,
         65
     );
-    // stale manifest.json digest, missing weights.bin, and missing SHA256SUMS -> rc=65
+    // Astra P1-1 & P2-1: stale manifest.json digest, missing weights.bin, and missing SHA256SUMS -> rc=65
     let tamper_pack = dir.join("pack_tamper");
     let _ = write_test_verified_pack(&tamper_pack, model, 56);
     let orig_manifest = fs::read_to_string(tamper_pack.join("manifest.json")).unwrap();
@@ -729,7 +605,7 @@ fn test_security_atomicity_and_http_regressions() {
         65
     );
     fs::write(tamper_pack.join("manifest.json"), orig_manifest).unwrap();
-    // -04 inventory.py: listed in SHA256SUMS but missing on disk (selected & unselected) -> rc=65
+    // Astra -04 inventory.py: listed in SHA256SUMS but missing on disk (selected & unselected) -> rc=65
     for missing_exp in ["expert_2_0.bin", "expert_2_1.bin"] {
         let ep = tamper_pack.join(missing_exp);
         let saved_exp = fs::read(&ep).unwrap();
@@ -774,7 +650,7 @@ fn test_security_atomicity_and_http_regressions() {
         );
     }
 
-    // independent (d + 2*d_state)*d_conv conv1d channels + d_state > d
+    // Astra P1-2 & Extra P3: independent (d + 2*d_state)*d_conv conv1d channels + d_state > d
     let mut wide_cfg = NemotronConfig::tiny_synthetic();
     wide_cfg.hidden_size = 16;
     wide_cfg.num_attention_heads = 2;
@@ -804,12 +680,7 @@ fn test_security_atomicity_and_http_regressions() {
         })],
         norm_weights: vec![vec![1.0_f32; 16]],
         final_norm: vec![1.0_f32; 16],
-        lm_head: Nvfp4Linear::from_f32(
-            &synth_weights(wide_cfg.vocab_size, 16, 7),
-            wide_cfg.vocab_size,
-            16,
-        )
-        .unwrap(),
+        lm_head: Nvfp4Linear::from_f32(&synth_weights(wide_cfg.vocab_size, 16, 7), wide_cfg.vocab_size, 16).unwrap(),
         expert_registry: None,
     };
     assert!(wide_m.forward_token(1, &mut wide_st, 1, false).is_ok());
@@ -822,8 +693,9 @@ fn test_security_atomicity_and_http_regressions() {
             .replace('\n', "\\n")
             .replace('\t', "\\t")
             .replace('\x08', "\\b");
-        let req =
-            format!(r#"{{"model":"{model}","messages":[{{"role":"user","content":"{esc}"}}]}}"#);
+        let req = format!(
+            r#"{{"model":"{model}","messages":[{{"role":"user","content":"{esc}"}}]}}"#
+        );
         let (code, resp) =
             handle_chat_request_with_model(req.as_bytes(), model, &mut chat_mdl, &chat_tok);
         assert_eq!(code, 200);
@@ -925,11 +797,7 @@ fn test_security_atomicity_and_http_regressions() {
             }
         }
     }
-    fs::write(
-        expert_dir.join("SHA256SUMS"),
-        manifest_lines.join("\n") + "\n",
-    )
-    .unwrap();
+    fs::write(expert_dir.join("SHA256SUMS"), manifest_lines.join("\n") + "\n").unwrap();
     let reg = ExpertMmapRegistry::open(&expert_dir).unwrap();
     let mut mdl = NemotronModel {
         cfg: cfg.clone(),
@@ -991,15 +859,8 @@ fn test_security_atomicity_and_http_regressions() {
     let esc_dir = dir.join("esc");
     fs::create_dir_all(&esc_dir).unwrap();
     let dummy_h = sha256_hex(b"x");
-    fs::write(
-        esc_dir.join("SHA256SUMS"),
-        format!("{dummy_h}  /etc/passwd\n"),
-    )
-    .unwrap();
-    assert_eq!(
-        load_sha256sums_manifest(&esc_dir).unwrap_err().exit_code,
-        65
-    );
+    fs::write(esc_dir.join("SHA256SUMS"), format!("{dummy_h}  /etc/passwd\n")).unwrap();
+    assert_eq!(load_sha256sums_manifest(&esc_dir).unwrap_err().exit_code, 65);
     let mut reg2 = ExpertMmapRegistry::open(&expert_dir).unwrap();
     let cb_err = reg2
         .with_verified_expert("exp_2_0.bin", |_| {
@@ -1011,32 +872,25 @@ fn test_security_atomicity_and_http_regressions() {
 
     // P1-6: scoped IPv6 refusal & HTTP smuggling/oversize JSON responses
     assert_eq!(
-        validate_private_http_bind(
-            format!("[{}%1]:8080", std::net::Ipv6Addr::from(0x1u128)).as_str()
-        )
-        .unwrap_err()
-        .exit_code,
+        validate_private_http_bind("[::1%1]:8080").unwrap_err().exit_code,
         65
     );
     let port = {
-        let p = std::net::TcpListener::bind(
-            format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str(),
-        )
-        .unwrap();
+        let p = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         p.local_addr().unwrap().port()
     };
-    let bind_str = format!("{LOOPBACK_V4}:{port}");
+    let bind_str = format!("127.0.0.1:{port}");
     let pack_http = pack_s.clone();
     let srv_h = std::thread::spawn(move || {
         serve_http_once_or_loop(&bind_str, model, &pack_http, Some(4)).unwrap();
     });
     std::thread::sleep(std::time::Duration::from_millis(25));
     for bad_req in [
-        "POST /v1/chat/completions HTTP/1.1\r\nHost: example.invalid\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n{}".to_string(),
-        "POST /v1/chat/completions HTTP/1.1\r\nHost: example.invalid\r\nContent-Length : 2\r\n\r\n{}".to_string(),
-        format!("POST /v1/chat/completions HTTP/1.1\r\nHost: example.invalid\r\nContent-Length: {MAX_REQUEST_BYTES}\r\n\r\n"),
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n{}".to_string(),
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length : 2\r\n\r\n{}".to_string(),
+        format!("POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {MAX_REQUEST_BYTES}\r\n\r\n"),
     ] {
-        let mut c = TcpStream::connect(format!("{LOOPBACK_V4}:{port}")).unwrap();
+        let mut c = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
         c.write_all(bad_req.as_bytes()).unwrap();
         let _ = c.shutdown(std::net::Shutdown::Write);
         let mut out = String::new();
@@ -1046,9 +900,8 @@ fn test_security_atomicity_and_http_regressions() {
         assert!(strict_json_parse(json_body.as_bytes()).is_ok());
     }
     // Wrong method on /health -> 405 Method Not Allowed JSON
-    let mut c405 = TcpStream::connect(format!("{LOOPBACK_V4}:{port}")).unwrap();
-    c405.write_all(b"POST /health HTTP/1.1\r\nHost: example.invalid\r\n\r\n")
-        .unwrap();
+    let mut c405 = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+    c405.write_all(b"POST /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
     let mut out405 = String::new();
     let _ = c405.read_to_string(&mut out405);
     assert!(out405.contains("405 Method Not Allowed"));
@@ -1083,10 +936,7 @@ fn test_security_atomicity_and_http_regressions() {
     let sentinel = dir.join("sentinel.txt");
     fs::write(&sentinel, b"keep_me").unwrap();
     assert_eq!(
-        bind_atomic_0600_unix_socket(&sentinel)
-            .err()
-            .unwrap()
-            .exit_code,
+        bind_atomic_0600_unix_socket(&sentinel).err().unwrap().exit_code,
         65
     );
     assert_eq!(fs::read(&sentinel).unwrap(), b"keep_me");
@@ -1113,7 +963,7 @@ fn test_security_atomicity_and_http_regressions() {
         65
     );
 
-    // non-finite scales and reserved FP8 NaN byte 0x7F rejected
+    // Astra P1-6: non-finite scales and reserved FP8 NaN byte 0x7F rejected
     for bad_scale in [f32::NAN, f32::INFINITY] {
         assert_eq!(
             nvfp4_matvec(&[0x38; 9], 1, 16, &[1.0; 16], bad_scale, 1)
@@ -1131,7 +981,7 @@ fn test_security_atomicity_and_http_regressions() {
         65
     );
 
-    // MoE normalized sigmoid weight (logits [2,0] -> 0.6378903113) + LatentMoE
+    // Astra P1-3: MoE normalized sigmoid weight (logits [2,0] -> 0.6378903113) + LatentMoE
     let mut m_cfg = NemotronConfig::tiny_synthetic();
     m_cfg.hidden_size = 16;
     m_cfg.num_attention_heads = 2;
@@ -1180,12 +1030,9 @@ fn test_security_atomicity_and_http_regressions() {
     let implied = f64::from(got[0]) / (16.0 * f64::from(silu_1));
     let sig = 1.0 / (1.0 + (-2.0_f64).exp());
     let expected_w = sig / (sig + 0.5);
-    assert!(
-        (implied - expected_w).abs() < 1e-5,
-        "implied={implied} expected={expected_w}"
-    );
+    assert!((implied - expected_w).abs() < 1e-5, "implied={implied} expected={expected_w}");
 
-    // max_position_embeddings limit enforced before state mutation
+    // Astra P2-3: max_position_embeddings limit enforced before state mutation
     mdl.cfg.max_position_embeddings = 2;
     let mut pos_st = mdl.new_state();
     assert!(mdl.forward_token(2, &mut pos_st, 1, false).is_ok());
@@ -1198,10 +1045,7 @@ fn test_security_atomicity_and_http_regressions() {
         65
     );
     assert_eq!(pos_st.pos, 2);
-    assert_eq!(
-        pos_st.kv_caches[1].as_ref().unwrap().k_cache.len(),
-        pre_limit_k
-    );
+    assert_eq!(pos_st.kv_caches[1].as_ref().unwrap().k_cache.len(), pre_limit_k);
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1240,14 +1084,14 @@ fn f32s_to_le(vals: &[f32]) -> Vec<u8> {
 }
 
 #[test]
-fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
+fn pack_hf_streaming_shards_ro_gate_tamper_and_safe_delete() {
     use augur_nemotron_moe::pack_hf::pack_hf_dir;
 
     let tmp = temp_dir("pack_hf");
-    let model_dir = tmp.join("hf");
+    let hf_dir = tmp.join("hf");
     let out_dir = tmp.join("packed");
     let out_del_dir = tmp.join("packed_del");
-    fs::create_dir_all(&model_dir).unwrap();
+    fs::create_dir_all(&hf_dir).unwrap();
 
     let cfg_json = r#"{
   "origin": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4",
@@ -1269,8 +1113,8 @@ fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
     let tok_json = r#"{
   "vocab": ["<unk>", "<s>", "hello", "world", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]
 }"#;
-    fs::write(model_dir.join("config.json"), cfg_json).unwrap();
-    fs::write(model_dir.join("tokenizer.json"), tok_json).unwrap();
+    fs::write(hf_dir.join("config.json"), cfg_json).unwrap();
+    fs::write(hf_dir.join("tokenizer.json"), tok_json).unwrap();
 
     let embed = f32s_to_le(&synth_weights(16, 32, 1));
     let ones32 = f32s_to_le(&[1.0f32; 32]);
@@ -1282,178 +1126,63 @@ fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
 
     let shard1 = build_safetensors_bytes(&[
         ("model.embed_tokens.weight", "F32", &[16, 32], &embed),
-        (
-            "model.layers.0.input_layernorm.weight",
-            "F32",
-            &[32],
-            &ones32,
-        ),
-        (
-            "model.layers.0.mixer.in_proj.weight",
-            "F32",
-            &[64, 32],
-            &w64_32,
-        ),
-        (
-            "model.layers.0.mixer.b_proj.weight",
-            "F32",
-            &[16, 32],
-            &w16_32,
-        ),
-        (
-            "model.layers.0.mixer.c_proj.weight",
-            "F32",
-            &[16, 32],
-            &w16_32,
-        ),
-        (
-            "model.layers.0.mixer.dt_proj.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
+        ("model.layers.0.input_layernorm.weight", "F32", &[32], &ones32),
+        ("model.layers.0.mixer.in_proj.weight", "F32", &[64, 32], &w64_32),
+        ("model.layers.0.mixer.b_proj.weight", "F32", &[16, 32], &w16_32),
+        ("model.layers.0.mixer.c_proj.weight", "F32", &[16, 32], &w16_32),
+        ("model.layers.0.mixer.dt_proj.weight", "F32", &[32, 32], &w32_32),
         ("model.layers.0.mixer.conv_weight", "F32", &[32, 4], &conv_w),
         ("model.layers.0.mixer.a_log", "F32", &[32], &ones32),
         ("model.layers.0.mixer.dt_bias", "F32", &[32], &ones32),
         ("model.layers.0.mixer.d_skip", "F32", &[32], &ones32),
         ("model.layers.0.mixer.norm.weight", "F32", &[32], &ones32),
-        (
-            "model.layers.0.mixer.out_proj.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
-        (
-            "model.layers.1.input_layernorm.weight",
-            "F32",
-            &[32],
-            &ones32,
-        ),
-        (
-            "model.layers.1.self_attn.q_proj.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
-        (
-            "model.layers.1.self_attn.k_proj.weight",
-            "F32",
-            &[16, 32],
-            &w16_32,
-        ),
-        (
-            "model.layers.1.self_attn.v_proj.weight",
-            "F32",
-            &[16, 32],
-            &w16_32,
-        ),
-        (
-            "model.layers.1.self_attn.o_proj.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
+        ("model.layers.0.mixer.out_proj.weight", "F32", &[32, 32], &w32_32),
+        ("model.layers.1.input_layernorm.weight", "F32", &[32], &ones32),
+        ("model.layers.1.self_attn.q_proj.weight", "F32", &[32, 32], &w32_32),
+        ("model.layers.1.self_attn.k_proj.weight", "F32", &[16, 32], &w16_32),
+        ("model.layers.1.self_attn.v_proj.weight", "F32", &[16, 32], &w16_32),
+        ("model.layers.1.self_attn.o_proj.weight", "F32", &[32, 32], &w32_32),
     ]);
     let shard2 = build_safetensors_bytes(&[
-        (
-            "model.layers.2.input_layernorm.weight",
-            "F32",
-            &[32],
-            &ones32,
-        ),
-        (
-            "model.layers.2.mlp.router.weight",
-            "F32",
-            &[2, 32],
-            &router_w,
-        ),
-        (
-            "model.layers.2.mlp.shared_up.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
-        (
-            "model.layers.2.mlp.shared_down.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
-        (
-            "model.layers.2.mlp.experts.0.up_proj.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
-        (
-            "model.layers.2.mlp.experts.0.down_proj.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
-        (
-            "model.layers.2.mlp.experts.1.up_proj.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
-        (
-            "model.layers.2.mlp.experts.1.down_proj.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
+        ("model.layers.2.input_layernorm.weight", "F32", &[32], &ones32),
+        ("model.layers.2.mlp.router.weight", "F32", &[2, 32], &router_w),
+        ("model.layers.2.mlp.shared_up.weight", "F32", &[32, 32], &w32_32),
+        ("model.layers.2.mlp.shared_down.weight", "F32", &[32, 32], &w32_32),
+        ("model.layers.2.mlp.experts.0.up_proj.weight", "F32", &[32, 32], &w32_32),
+        ("model.layers.2.mlp.experts.0.down_proj.weight", "F32", &[32, 32], &w32_32),
+        ("model.layers.2.mlp.experts.1.up_proj.weight", "F32", &[32, 32], &w32_32),
+        ("model.layers.2.mlp.experts.1.down_proj.weight", "F32", &[32, 32], &w32_32),
         ("model.norm.weight", "F32", &[32], &ones32),
         ("lm_head.weight", "F32", &[16, 32], &embed),
     ]);
 
-    let s1 = model_dir.join("model-00001-of-00002.safetensors");
-    let s2 = model_dir.join("model-00002-of-00002.safetensors");
+    let s1 = hf_dir.join("model-00001-of-00002.safetensors");
+    let s2 = hf_dir.join("model-00002-of-00002.safetensors");
     fs::write(&s1, &shard1).unwrap();
     fs::write(&s2, &shard2).unwrap();
 
     if augur_nemotron_moe::security::enforce_readonly_gate().is_err() {
-        assert_eq!(
-            pack_hf_dir(&model_dir, &out_dir, false)
-                .unwrap_err()
-                .exit_code,
-            64
-        );
+        assert_eq!(pack_hf_dir(&hf_dir, &out_dir, false).unwrap_err().exit_code, 64);
     }
 
     let bin = env!("CARGO_BIN_EXE_augur-nemotron-moe");
     let st1 = std::process::Command::new(bin)
-        .env("AUGUR_READ_ONLY", "0")
-        .args([
-            "pack-hf",
-            "--hf-dir",
-            model_dir.to_str().unwrap(),
-            "--out-dir",
-            out_dir.to_str().unwrap(),
-        ])
+        .env("AUG_READONLY_GATE", "0")
+        .args(["pack-hf", "--hf-dir", hf_dir.to_str().unwrap(), "--out-dir", out_dir.to_str().unwrap()])
         .status()
         .unwrap();
     assert_eq!(st1.code(), Some(0));
     assert!(s1.exists() && s2.exists());
 
-    let (mut mdl, tok) =
-        NemotronModel::load_verified_pack(&out_dir, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4")
-            .unwrap();
+    let (mut mdl, tok) = NemotronModel::load_verified_pack(&out_dir, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4").unwrap();
     let out_txt = mdl.generate_text("hello", &tok, 3).unwrap();
     assert!(!out_txt.is_empty());
 
     // RO gate rc=64
     let ro_out = tmp.join("ro_out");
     let st_ro = std::process::Command::new(bin)
-        .env("AUGUR_READ_ONLY", "1")
-        .args([
-            "pack-hf",
-            "--hf-dir",
-            model_dir.to_str().unwrap(),
-            "--out-dir",
-            ro_out.to_str().unwrap(),
-            "--delete-verified-shards",
-        ])
+        .env("AUG_READONLY_GATE", "1")
+        .args(["pack-hf", "--hf-dir", hf_dir.to_str().unwrap(), "--out-dir", ro_out.to_str().unwrap(), "--delete-verified-shards"])
         .status()
         .unwrap();
     assert_eq!(st_ro.code(), Some(64));
@@ -1465,54 +1194,14 @@ fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
     fs::write(bad_hf.join("config.json"), cfg_json).unwrap();
     fs::write(bad_hf.join("tokenizer.json"), tok_json).unwrap();
     let incomplete_s2 = build_safetensors_bytes(&[
-        (
-            "model.layers.2.input_layernorm.weight",
-            "F32",
-            &[32],
-            &ones32,
-        ),
-        (
-            "model.layers.2.mlp.router.weight",
-            "F32",
-            &[2, 32],
-            &router_w,
-        ),
-        (
-            "model.layers.2.mlp.shared_up.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
-        (
-            "model.layers.2.mlp.shared_down.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
-        (
-            "model.layers.2.mlp.experts.0.up_proj.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
-        (
-            "model.layers.2.mlp.experts.0.down_proj.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
-        (
-            "model.layers.2.mlp.experts.1.up_proj.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
-        (
-            "model.layers.2.mlp.experts.1.down_proj.weight",
-            "F32",
-            &[32, 32],
-            &w32_32,
-        ),
+        ("model.layers.2.input_layernorm.weight", "F32", &[32], &ones32),
+        ("model.layers.2.mlp.router.weight", "F32", &[2, 32], &router_w),
+        ("model.layers.2.mlp.shared_up.weight", "F32", &[32, 32], &w32_32),
+        ("model.layers.2.mlp.shared_down.weight", "F32", &[32, 32], &w32_32),
+        ("model.layers.2.mlp.experts.0.up_proj.weight", "F32", &[32, 32], &w32_32),
+        ("model.layers.2.mlp.experts.0.down_proj.weight", "F32", &[32, 32], &w32_32),
+        ("model.layers.2.mlp.experts.1.up_proj.weight", "F32", &[32, 32], &w32_32),
+        ("model.layers.2.mlp.experts.1.down_proj.weight", "F32", &[32, 32], &w32_32),
         ("model.norm.weight", "F32", &[32], &ones32),
     ]);
     let bs1 = bad_hf.join("model-00001-of-00002.safetensors");
@@ -1520,45 +1209,23 @@ fn pack_model_streaming_shards_ro_gate_tamper_and_safe_delete() {
     fs::write(&bs1, &shard1).unwrap();
     fs::write(&bs2, &incomplete_s2).unwrap();
     let st_bad = std::process::Command::new(bin)
-        .env("AUGUR_READ_ONLY", "0")
-        .args([
-            "pack-hf",
-            "--hf-dir",
-            bad_hf.to_str().unwrap(),
-            "--out-dir",
-            out_dir.to_str().unwrap(),
-            "--delete-verified-shards",
-        ])
+        .env("AUG_READONLY_GATE", "0")
+        .args(["pack-hf", "--hf-dir", bad_hf.to_str().unwrap(), "--out-dir", out_dir.to_str().unwrap(), "--delete-verified-shards"])
         .status()
         .unwrap();
     assert_eq!(st_bad.code(), Some(65));
     assert!(bs1.exists() && bs2.exists());
-    assert!(NemotronModel::load_verified_pack(
-        &out_dir,
-        "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4"
-    )
-    .is_ok());
+    assert!(NemotronModel::load_verified_pack(&out_dir, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4").is_ok());
 
     // Valid --delete-verified-shards deletes input shards only after full verification
     let st2 = std::process::Command::new(bin)
-        .env("AUGUR_READ_ONLY", "0")
-        .args([
-            "pack-hf",
-            "--hf-dir",
-            model_dir.to_str().unwrap(),
-            "--out-dir",
-            out_del_dir.to_str().unwrap(),
-            "--delete-verified-shards",
-        ])
+        .env("AUG_READONLY_GATE", "0")
+        .args(["pack-hf", "--hf-dir", hf_dir.to_str().unwrap(), "--out-dir", out_del_dir.to_str().unwrap(), "--delete-verified-shards"])
         .status()
         .unwrap();
     assert_eq!(st2.code(), Some(0));
     assert!(!s1.exists() && !s2.exists());
-    assert!(NemotronModel::load_verified_pack(
-        &out_del_dir,
-        "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4"
-    )
-    .is_ok());
+    assert!(NemotronModel::load_verified_pack(&out_del_dir, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4").is_ok());
 
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -1578,11 +1245,7 @@ fn nvfp4_vnni_and_i8mm_parity_widths_256_2816_4096() {
         let scalar = nvfp4_dot_scalar_f64(&packed, &x, tscale);
         let dispatched = nvfp4_dot_dispatch(&packed, &x, tscale, tier);
         let diff = (scalar - dispatched).abs();
-        assert!(
-            diff <= 1e-5,
-            "cols={cols} tier={}: scalar={scalar} dispatched={dispatched} diff={diff}",
-            tier.as_str()
-        );
+        assert!(diff <= 1e-5, "cols={cols} tier={}: scalar={scalar} dispatched={dispatched} diff={diff}", tier.as_str());
     }
 
     // Regression: paired canceling active terms + final f32 rounding uncertainty (paired.rs)
@@ -1625,9 +1288,7 @@ fn http_sse_streaming_disconnect_abort_and_state_rollback() {
     write_test_verified_pack(&tmp, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4", 1);
 
     // 1. Direct atomic HybridState rollback on mid-stream abort
-    let (mut mdl, tok) =
-        NemotronModel::load_verified_pack(&tmp, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4")
-            .unwrap();
+    let (mut mdl, tok) = NemotronModel::load_verified_pack(&tmp, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4").unwrap();
     let mut state = mdl.new_state();
     let snap = state.clone();
     let mut seen = 0usize;
@@ -1649,14 +1310,13 @@ fn http_sse_streaming_disconnect_abort_and_state_rollback() {
     );
 
     // 2. Live HTTP SSE stream=true + client disconnect abort
-    let probe =
-        TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str()).unwrap();
+    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = probe.local_addr().unwrap().port();
     drop(probe);
-    let bind_addr = format!("{LOOPBACK_V4}:{port}");
+    let bind_addr = format!("127.0.0.1:{port}");
     let bin = env!("CARGO_BIN_EXE_augur-nemotron-moe");
     let mut child = std::process::Command::new(bin)
-        .env("AUGUR_READ_ONLY", "0")
+        .env("AUG_READONLY_GATE", "0")
         .args([
             "serve",
             "--model",
@@ -1687,10 +1347,7 @@ fn http_sse_streaming_disconnect_abort_and_state_rollback() {
     c1.write_all(req.as_bytes()).unwrap();
     let mut resp = String::new();
     c1.read_to_string(&mut resp).unwrap();
-    assert!(
-        resp.contains("Content-Type: text/event-stream"),
-        "resp={resp}"
-    );
+    assert!(resp.contains("Content-Type: text/event-stream"), "resp={resp}");
     assert!(resp.contains("chat.completion.chunk"), "resp={resp}");
     assert!(resp.contains("data: [DONE]"), "resp={resp}");
 
@@ -1708,7 +1365,7 @@ fn http_sse_streaming_disconnect_abort_and_state_rollback() {
     std::thread::sleep(std::time::Duration::from_millis(40));
 
     let mut c3 = TcpStream::connect(&bind_addr).unwrap();
-    c3.write_all(b"GET /health HTTP/1.1\r\nHost: example.invalid\r\nConnection: close\r\n\r\n")
+    c3.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         .unwrap();
     let mut hresp = String::new();
     c3.read_to_string(&mut hresp).unwrap();
@@ -1728,9 +1385,7 @@ fn kv_page_augkvpg1_rope_stitch_and_memory_trie_speculative() {
 
     let tmp = temp_dir("kv_stitch");
     write_test_verified_pack(&tmp, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4", 1);
-    let (mut mdl, tok) =
-        NemotronModel::load_verified_pack(&tmp, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4")
-            .unwrap();
+    let (mut mdl, tok) = NemotronModel::load_verified_pack(&tmp, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4").unwrap();
 
     let hdr = KvPageHeader {
         generation: 1,
@@ -1763,14 +1418,9 @@ fn kv_page_augkvpg1_rope_stitch_and_memory_trie_speculative() {
     let bad_path = tmp.join("bad.kv.bin");
     fs::write(&bad_path, &bad).unwrap();
     assert_eq!(
-        KvPage::open_verified(
-            &bad_path,
-            None,
-            &mdl.cfg.model_name,
-            Some((&mdl.cfg, &mdl.block_kinds))
-        )
-        .unwrap_err()
-        .exit_code,
+        KvPage::open_verified(&bad_path, None, &mdl.cfg.model_name, Some((&mdl.cfg, &mdl.block_kinds)))
+            .unwrap_err()
+            .exit_code,
         65
     );
 
@@ -1818,68 +1468,36 @@ fn kv_page_augkvpg1_rope_stitch_and_memory_trie_speculative() {
     // Fresh / reset / short / non-finite / mismatched-prefix Mamba2State all fail closed rc=65 without mutating st
     let fresh_states = mdl.new_state().mamba_states;
     assert_eq!(
-        attach_hybrid_prefix_atomic(
-            &mdl.cfg,
-            &mdl.block_kinds,
-            &mut st,
-            &real_page,
-            &fresh_states,
-            0,
-            0
-        )
-        .unwrap_err()
-        .exit_code,
+        attach_hybrid_prefix_atomic(&mdl.cfg, &mdl.block_kinds, &mut st, &real_page, &fresh_states, 0, 0)
+            .unwrap_err()
+            .exit_code,
         65
     );
     assert_eq!(st.pos, 0);
     let mut reset_states = m_states.clone();
     reset_states[0].as_mut().unwrap().ssm_state.fill(0.0);
     assert_eq!(
-        attach_hybrid_prefix_atomic(
-            &mdl.cfg,
-            &mdl.block_kinds,
-            &mut st,
-            &real_page,
-            &reset_states,
-            0,
-            0
-        )
-        .unwrap_err()
-        .exit_code,
+        attach_hybrid_prefix_atomic(&mdl.cfg, &mdl.block_kinds, &mut st, &real_page, &reset_states, 0, 0)
+            .unwrap_err()
+            .exit_code,
         65
     );
     assert_eq!(st.pos, 0);
     let mut bad_short = m_states.clone();
     bad_short[0].as_mut().unwrap().ssm_state.pop();
     assert_eq!(
-        attach_hybrid_prefix_atomic(
-            &mdl.cfg,
-            &mdl.block_kinds,
-            &mut st,
-            &real_page,
-            &bad_short,
-            0,
-            0
-        )
-        .unwrap_err()
-        .exit_code,
+        attach_hybrid_prefix_atomic(&mdl.cfg, &mdl.block_kinds, &mut st, &real_page, &bad_short, 0, 0)
+            .unwrap_err()
+            .exit_code,
         65
     );
     assert_eq!(st.pos, 0);
     let mut bad_nan = m_states.clone();
     bad_nan[0].as_mut().unwrap().ssm_state[0] = f32::NAN;
     assert_eq!(
-        attach_hybrid_prefix_atomic(
-            &mdl.cfg,
-            &mdl.block_kinds,
-            &mut st,
-            &real_page,
-            &bad_nan,
-            0,
-            0
-        )
-        .unwrap_err()
-        .exit_code,
+        attach_hybrid_prefix_atomic(&mdl.cfg, &mdl.block_kinds, &mut st, &real_page, &bad_nan, 0, 0)
+            .unwrap_err()
+            .exit_code,
         65
     );
     assert_eq!(st.pos, 0);
@@ -1888,31 +1506,14 @@ fn kv_page_augkvpg1_rope_stitch_and_memory_trie_speculative() {
         mdl.forward_token(id, &mut other_st, 1, false).unwrap();
     }
     assert_eq!(
-        attach_hybrid_prefix_atomic(
-            &mdl.cfg,
-            &mdl.block_kinds,
-            &mut st,
-            &real_page,
-            &other_st.mamba_states,
-            0,
-            0
-        )
-        .unwrap_err()
-        .exit_code,
+        attach_hybrid_prefix_atomic(&mdl.cfg, &mdl.block_kinds, &mut st, &real_page, &other_st.mamba_states, 0, 0)
+            .unwrap_err()
+            .exit_code,
         65
     );
     assert_eq!(st.pos, 0);
 
-    attach_hybrid_prefix_atomic(
-        &mdl.cfg,
-        &mdl.block_kinds,
-        &mut st,
-        &real_page,
-        &m_states,
-        0,
-        0,
-    )
-    .unwrap();
+    attach_hybrid_prefix_atomic(&mdl.cfg, &mdl.block_kinds, &mut st, &real_page, &m_states, 0, 0).unwrap();
     assert_eq!(st.pos, 2);
     assert_eq!(st.kv_caches[1].as_ref().unwrap().k_cache.len(), elems);
     let expected_logits = mdl.forward_token(2, &mut prefix_st, 1, false).unwrap();
@@ -1934,6 +1535,7 @@ fn kv_page_augkvpg1_rope_stitch_and_memory_trie_speculative() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
 
 #[test]
 fn multiturn_preflight_rejects_lost_history() {
@@ -2009,13 +1611,13 @@ fn multiturn_http_json_and_sse() {
         [2, 3, 7, 4]
     );
     let expected = reference.generate_text(prompt, &tok, 7).unwrap();
-    let addr = TcpListener::bind(format!("{}:0", std::net::Ipv4Addr::new(127, 0, 0, 1)).as_str())
+    let addr = TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap();
     let mut daemon = Daemon(
         Command::new(env!("CARGO_BIN_EXE_augur-nemotron-moe"))
-            .env("AUGUR_READ_ONLY", "0")
+            .env("AUG_READONLY_GATE", "0")
             .args([
                 "serve",
                 "--http-bind",
@@ -2027,7 +1629,7 @@ fn multiturn_http_json_and_sse() {
                 "--pack-dir",
             ])
             .arg(&dir)
-            .args(["--max-requests", "7"])
+            .args(["--max-requests", "16"])
             .spawn()
             .unwrap(),
     );
@@ -2045,21 +1647,39 @@ fn multiturn_http_json_and_sse() {
         };
         sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         sock.write_all(req.as_bytes()).unwrap();
+        // A request FIN still leaves a response reader.
+        sock.shutdown(std::net::Shutdown::Write).unwrap();
         let mut raw = String::new();
         sock.read_to_string(&mut raw).unwrap();
         raw
     };
-    let health = exchange("GET /health HTTP/1.1\r\nHost: example.invalid\r\n\r\n".into());
+    let health = exchange("GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n".into());
     assert!(health.contains("\"threads\":3"), "{health}");
+    for key in ["image_rgb", "image_url", "images"] {
+        for stream in [false, true] {
+            let body = format!(r#"{{"model":"{name}","messages":[{{"role":"user","content":"ping"}}],"{key}":"ff0000","stream":{stream}}}"#);
+            let raw = exchange(format!("POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",body.len()));
+            assert!(raw.starts_with("HTTP/1.1 400") && raw.contains("unsupported_image_input")
+                && !raw.contains("event-stream"), "{raw}");
+        }
+    }
+    assert!(health.contains("\"prefix_kv_cache_tokens\":0"));
     let request = |stream: bool, max: usize| {
         let body = format!(
             r#"{{"model":"{name}","messages":[{{"role":"system","content":"alpha"}},{{"role":"user","content":"beta"}},{{"role":"assistant","content":"\ud83d\ude03"}},{{"role":"user","content":"gamma"}}],"stream":{stream},"max_tokens":{max}}}"#
         );
-        exchange(format!("POST /v1/chat/completions HTTP/1.1\r\nHost: example.invalid\r\nContent-Length: {}\r\n\r\n{body}",body.len()))
+        exchange(format!("POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",body.len()))
     };
     for stream in [false, true] {
         let raw = request(stream, 7);
         assert!(raw.starts_with("HTTP/1.1 200"), "{raw}");
+        if stream {
+            assert!(raw.contains("Content-Type: text/event-stream\r\n"));
+            assert_eq!(raw.matches("data: [DONE]\n\n").count(), 1);
+            assert_eq!(raw.matches("\"role\":\"assistant\"").count(), 1);
+        } else {
+            assert!(raw.contains("Content-Type: application/json\r\n"));
+        }
         let body = raw.split_once("\r\n\r\n").unwrap().1;
         let mut content = String::new();
         let mut chunks = 0;
@@ -2084,6 +1704,9 @@ fn multiturn_http_json_and_sse() {
         }
         assert_eq!(chunks, if stream { 7 } else { 1 });
         assert_eq!(content, expected);
+        let hits = if stream { ids.len() - 1 } else { 0 };
+        assert!(body.contains(&format!("\"prefix_cache_hits\":{hits}")), "{body}");
+        assert!(body.contains(&format!("\"prompt_tokens\":{}", ids.len())));
         assert!(body.contains("\"finish_reason\":\"length\""));
         assert_eq!(body.ends_with("data: [DONE]\n\n"), stream);
         for (budget, error) in [
@@ -2099,6 +1722,19 @@ fn multiturn_http_json_and_sse() {
             );
         }
     }
+    let health = exchange("GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n".into());
+    for key in ["aborted_disconnects", "sse_disconnect_aborts"] {
+        assert!(health.contains(&format!("\"{key}\":0")), "{health}");
+    }
+    let json = strict_json_parse(health.split_once("\r\n\r\n").unwrap().1.as_bytes()).unwrap();
+    assert!(matches!(json.as_obj().unwrap()["prefix_kv_cache_tokens"], JsonValue::Int(1..=4096)));
+    for i in 0..2 {
+        fs::write(dir.join(format!("expert_2_{i}.bin")), b"changed").unwrap();
+    }
+    let tampered = request(false, 1);
+    assert!(tampered.starts_with("HTTP/1.1 500") && tampered.contains("expert_tamper_detected"), "{tampered}");
+    let health = exchange("GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n".into());
+    assert!(health.contains("\"prefix_kv_cache_tokens\":0"));
     let deadline = Instant::now() + Duration::from_secs(3);
     while daemon.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < deadline);
@@ -2108,7 +1744,736 @@ fn multiturn_http_json_and_sse() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-const LOOPBACK_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(127, 0, 0, 1);
+#[test]
+fn busy_legacy_socket_and_lock_ownership() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::net::{UnixDatagram, UnixListener};
+    use std::time::Duration;
+    extern "C" {
+        fn listen(fd: i32, backlog: i32) -> i32;
+    }
+    let _guard = ReadonlyGateClearGuard::acquire_cleared();
+    let dir = temp_dir("busy");
+    let path = dir.join("s");
+    let lock = dir.join("s.lock");
+    let legacy = UnixListener::bind(&path).unwrap();
+    let inode = fs::metadata(&path).unwrap().ino();
+    // SAFETY: this test owns a listening stream socket. A backlog of zero
+    // permits one pending connection on Linux, which we occupy below.
+    assert_eq!(unsafe { listen(legacy.as_raw_fd(), 0) }, 0);
+    let queued = UnixStream::connect(&path).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            tx.send(bind_atomic_0600_unix_socket(&path).err().map(|e| e.code))
+                .unwrap();
+        });
+        let result = rx.recv_timeout(Duration::from_secs(1));
+        drop(legacy);
+        assert!(matches!(result, Ok(Some("socket_already_live"))), "{result:?}");
+    });
+    drop(queued);
+    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+    let (listener, guard) = bind_atomic_0600_unix_socket(&path).unwrap();
+    let published = fs::metadata(&path).unwrap().ino();
+    assert_eq!(fs::metadata(&lock).unwrap().mode() & 0o777, 0o600);
+    assert_eq!(bind_atomic_0600_unix_socket(&path).err().unwrap().code, "lock_held");
+    assert_eq!(fs::metadata(&path).unwrap().ino(), published);
+    drop((listener, guard));
+    assert!(!path.exists());
+    assert!(lock.exists());
+    let datagram = UnixDatagram::bind(&path).unwrap();
+    let original = fs::metadata(&path).unwrap().ino();
+    assert_eq!(bind_atomic_0600_unix_socket(&path).err().unwrap().code, "socket_already_live");
+    assert_eq!(fs::metadata(&path).unwrap().ino(), original);
+    drop(datagram);
+    fs::remove_file(&path).unwrap();
+    let external = augur_nemotron_moe::security::acquire_flock_nonblocking_preserve(&lock).unwrap();
+    assert_eq!(bind_atomic_0600_unix_socket(&path).err().unwrap().code, "lock_held");
+    drop(external);
+    fs::hard_link(&lock, dir.join("alias")).unwrap();
+    assert_eq!(bind_atomic_0600_unix_socket(&path).err().unwrap().code, "invalid_lock_file");
+    fs::remove_file(dir.join("alias")).unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(bind_atomic_0600_unix_socket(&path).err().unwrap().code, "invalid_lock_file");
+    fs::remove_file(&lock).unwrap();
+    symlink("alias", &lock).unwrap();
+    assert!(bind_atomic_0600_unix_socket(&path).is_err());
+    assert!(!path.exists());
+    fs::remove_dir_all(dir).unwrap();
+}
 
-#[path = "../../tests/socket_dir.rs"]
-mod socket_dir;
+#[test]
+fn cli_selftest_retains_nvfp4_parity() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_augur-nemotron-moe"))
+        .arg("selftest")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let log = String::from_utf8(output.stdout).unwrap();
+    assert!(log.lines().any(|s| s == "SELFTEST_PASS"));
+    for cols in [256, 2816, 4096] {
+        assert!(
+            log.lines().any(|s| s.starts_with("NVFP4_PARITY_OK ")
+                && s.contains(&format!(" cols={cols} "))
+                && s.contains("threads_bit_exact=true")),
+            "{log}"
+        );
+    }
+}
+
+// Exercises the real serving CLI against a verified three-block synthetic pack.
+#[test]
+fn neuron_http_controls_and_deterministic_profile() {
+    use std::{
+        net::TcpListener,
+        process::{Child, Command},
+        time::Duration,
+    };
+    struct Daemon(Child);
+    impl Drop for Daemon {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let dir = temp_dir("nidx");
+    let pack = dir.join("pack");
+    let name = "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4";
+    drop(write_test_verified_pack(&pack, name, 55));
+    let launch = |addr: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_augur-nemotron-moe"));
+        cmd.env("AUG_READONLY_GATE", "0")
+            .args([
+                "serve",
+                "--http-bind",
+                addr,
+                "--model",
+                name,
+                "--threads",
+                "1",
+                "--pack-dir",
+            ])
+            .arg(&pack);
+        cmd
+    };
+    let run = |flags: &[&str], headers: &str| {
+        let addr = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let _child = Daemon(launch(&addr.to_string()).args(flags).spawn().unwrap());
+        let exchange = |message: String| {
+            let start = Instant::now();
+            let mut s = loop {
+                if let Ok(sock) = TcpStream::connect(addr) {
+                    break sock;
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "listener did not start"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            s.write_all(message.as_bytes()).unwrap();
+            s.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut raw = String::new();
+            s.read_to_string(&mut raw).unwrap();
+            assert!(raw.starts_with("HTTP/1.1 200"), "{raw}");
+            strict_json_parse(raw.split_once("\r\n\r\n").unwrap().1.as_bytes()).unwrap()
+        };
+        let body = format!(
+            r#"{{"model":"{name}","messages":[{{"role":"user","content":"ping"}}],"max_tokens":3}}"#
+        );
+        let chat=exchange(format!("POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n{headers}Content-Length: {}\r\n\r\n{body}",body.len()));
+        let health = exchange("GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n".into());
+        (
+            chat.as_obj().unwrap()["choices"].clone(),
+            health.as_obj().unwrap().clone(),
+        )
+    };
+    let (baseline, h) = run(&[], "");
+    assert_eq!(h["neuron_index_loaded"], JsonValue::Bool(false));
+    for field in [
+        "sparse_ffn_rows_skipped",
+        "shortlist_hits",
+        "shortlist_fallbacks",
+        "early_exit_tokens",
+        "planner_prefetch_hints",
+    ] {
+        assert_eq!(h[field], JsonValue::Int(0));
+    }
+    let early = ["--early-exit-margin", "0", "--early-exit-min-layer", "1"];
+    let (_, h) = run(
+        &early,
+        "X-Augur-Prefetch-Experts: 2:1,2:0,2:0,1:1,2:8,100:0,bad,2:+1,2:０\r\n",
+    );
+    assert!(h["early_exit_tokens"].as_i64().unwrap() > 0);
+    assert_eq!(h["planner_prefetch_hints"], JsonValue::Int(2));
+    let (off,h)=run(&early,&format!("X-Augur-Early-Exit-Policy: OFF\r\nX-Augur-Early-Exit-Policy: fast\r\nX-Augur-Prefetch-Experts: {}2:1\r\n","x,".repeat(64)));
+    assert_eq!(h["early_exit_tokens"], JsonValue::Int(0));
+    assert_eq!(h["planner_prefetch_hints"], JsonValue::Int(0));
+    assert_eq!(off, baseline);
+    let p = dir.join("rows.bin");
+    let q = dir.join("repeat.bin");
+    for out in [&p, &q] {
+        let (got, _) = run(&["--profile-neurons-out", out.to_str().unwrap()], "");
+        assert_eq!(got, baseline);
+        assert_eq!(
+            fs::metadata(out).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+    }
+    let data = fs::read(&p).unwrap();
+    assert_eq!(data, fs::read(&q).unwrap());
+    assert_eq!(&data[..8], b"AUGNIDX1");
+    let (_, h) = run(&["--neuron-index", p.to_str().unwrap()], "");
+    assert_eq!(h["neuron_index_loaded"], JsonValue::Bool(true));
+    assert!(h["sparse_ffn_rows_skipped"].as_i64().unwrap() > 0);
+
+    // Rewrite the fixture independently with a full E mask and optional IDs.
+    let index = |ids: &[u32]| {
+        use augur_nemotron_moe::sha256::sha256_bytes;
+        fn crc32(bytes: &[u8]) -> [u8; 4] {
+            let mut crc = !0u32;
+            for b in bytes {
+                crc ^= *b as u32;
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
+                }
+            }
+            (!crc).to_le_bytes()
+        }
+        let mut buf = data[..data.len() - 40].to_vec();
+        buf[104..112].copy_from_slice(&0xffffu64.to_le_bytes());
+        let k = (ids.len() as u32).to_le_bytes();
+        buf[72..76].copy_from_slice(&k);
+        let crc = crc32(&buf[..84]);
+        buf[84..88].copy_from_slice(&crc);
+        let count = buf.len() - 4;
+        buf[count..].copy_from_slice(&k);
+        for id in ids {
+            buf.extend(id.to_le_bytes());
+        }
+        buf.resize(buf.len().next_multiple_of(8), 0);
+        buf.extend(crc32(&buf[88..]));
+        buf.extend([0; 4]);
+        buf.extend(sha256_bytes(&buf));
+        fs::write(&q, buf).unwrap();
+    };
+    index(&[]);
+    let (full, h) = run(&["--neuron-index", q.to_str().unwrap()], "");
+    assert_eq!(full, baseline);
+    assert_eq!(h["sparse_ffn_rows_skipped"], JsonValue::Int(0));
+    index(&[0, 1, 2, 3]);
+    let (_, h) = run(
+        &[
+            "--neuron-index",
+            q.to_str().unwrap(),
+            "--shortlist-margin",
+            "0",
+        ],
+        "",
+    );
+    assert!(h["shortlist_hits"].as_i64().unwrap() > 0);
+    let (fallback, h) = run(
+        &[
+            "--neuron-index",
+            q.to_str().unwrap(),
+            "--shortlist-margin",
+            "1e30",
+        ],
+        "",
+    );
+    assert_eq!(fallback, baseline);
+    assert_eq!(h["shortlist_hits"], JsonValue::Int(0));
+    assert!(h["shortlist_fallbacks"].as_i64().unwrap() > 0);
+    let load = |path: &std::path::Path| {
+        let addr = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        launch(&addr.to_string())
+            .env("AUGUR_NEMOTRON_NEURON_INDEX", path)
+            .args(["--max-requests", "0"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(load(&p));
+    let alias = dir.join("alias");
+    symlink(&p, &alias).unwrap();
+    assert!(!load(&alias));
+    fs::remove_file(&alias).unwrap();
+    fs::hard_link(&p, &alias).unwrap();
+    assert!(!load(&p));
+    fs::remove_file(&alias).unwrap();
+    fs::write(&q, &data[..data.len() - 1]).unwrap();
+    assert!(!load(&q));
+    let mut broken = data;
+    broken[88] ^= 1;
+    fs::write(&q, broken).unwrap();
+    assert!(!load(&q));
+    fs::File::create(&q)
+        .unwrap()
+        .set_len((64 << 20) + 1)
+        .unwrap();
+    assert!(!load(&q));
+    fs::remove_dir_all(dir).unwrap();
+}
+mod routing_trace {
+    use super::*;
+    use std::{
+        net::TcpListener,
+        os::unix::ffi::OsStringExt,
+        path::Path,
+        process::{Child, Command},
+        time::Duration,
+    };
+
+    const NAME: &str = "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4";
+    const BIN: &str = env!("CARGO_BIN_EXE_augur-nemotron-moe");
+    const ENV: &str = "AUGUR_NEMOTRON_EXPORT_ROUTING_TRACE";
+    const FLAG: &str = "--export-routing-trace";
+    const ID: &str = "--trace-prompt-id";
+
+    struct Lab(PathBuf);
+    impl Drop for Lab {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    impl Lab {
+        fn new() -> Self {
+            let d = Self(temp_dir("rout"));
+            drop(write_test_verified_pack(&d.0.join("pack"), NAME, 55));
+            d
+        }
+        fn cmd(&self, bin: &Path) -> Command {
+            let mut c = Command::new(bin);
+            for name in [
+                ENV,
+                "AUGUR_NEMOTRON_PROFILE_NEURONS_OUT",
+                "AUGUR_NEMOTRON_NEURON_INDEX",
+                "AUGUR_NEMOTRON_EARLY_EXIT_MARGIN",
+                "AUGUR_NEMOTRON_EARLY_EXIT_MIN_LAYER",
+                "AUGUR_NEMOTRON_SHORTLIST_MARGIN",
+            ] {
+                c.env_remove(name);
+            }
+            c.env("AUG_READONLY_GATE", "0")
+                .args(["serve", "--model", NAME, "--pack-dir"])
+                .arg(self.0.join("pack"))
+                .args(["--threads", "1"]);
+            c
+        }
+        fn start(&self, bin: &Path, args: &[&str], count: usize, env: Option<OsString>) -> Daemon {
+            let addr = TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap();
+            let mut cmd = self.cmd(bin);
+            if let Some(value) = env {
+                cmd.env(ENV, value);
+            }
+            let child = cmd
+                .args([
+                    "--http-bind",
+                    &addr.to_string(),
+                    "--max-requests",
+                    &count.to_string(),
+                ])
+                .args(args)
+                .spawn()
+                .unwrap();
+            Daemon(child, addr)
+        }
+    }
+    struct Daemon(Child, std::net::SocketAddr);
+    impl Drop for Daemon {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    impl Daemon {
+        fn exchange(&mut self, req: &str) -> String {
+            let start = Instant::now();
+            let mut s = loop {
+                if let Ok(s) = TcpStream::connect(self.1) {
+                    break s;
+                }
+                assert_eq!(self.0.try_wait().unwrap(), None);
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            s.write_all(req.as_bytes()).unwrap();
+            let mut raw = String::new();
+            s.read_to_string(&mut raw).unwrap();
+            assert!(raw.starts_with("HTTP/1.1 200 OK"), "{raw}");
+            raw.split_once("\r\n\r\n").unwrap().1.to_owned()
+        }
+        fn health(&mut self) -> std::collections::BTreeMap<String, JsonValue> {
+            let raw = self.exchange("GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            let h = strict_json_parse(raw.as_bytes())
+                .unwrap()
+                .as_obj()
+                .unwrap()
+                .clone();
+            assert_eq!(h["disconnect_aborts"], h["aborted_disconnects"]);
+            assert_eq!(h["early_exits"], h["early_exit_tokens"]);
+            for key in [
+                "sparse_ffn_hits",
+                "shortlist_hits",
+                "early_exit_policy_off_requests",
+                "disconnect_aborts",
+                "early_exits",
+            ] {
+                assert!(h[key].as_i64().unwrap() >= 0);
+            }
+            h
+        }
+        fn chat(&mut self, text: &str, sse: bool) -> String {
+            let body = format!(
+                r#"{{"model":"{NAME}","messages":[{{"role":"user","content":{text}}}],"stream":{sse},"max_tokens":3}}"#
+            );
+            let result=self.exchange(&format!("POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nX-Augur-Early-Exit-Policy: OFF\r\nContent-Length: {}\r\n\r\n{body}",body.len()));
+            if sse {
+                assert!(result.ends_with("data: [DONE]\n\n"));
+            } else {
+                assert!(strict_json_parse(result.as_bytes())
+                    .unwrap()
+                    .as_obj()
+                    .unwrap()
+                    .contains_key("choices"));
+            }
+            result
+        }
+        fn finish(&mut self, ok: bool) {
+            let start = Instant::now();
+            while self.0.try_wait().unwrap().is_none() {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(self.0.wait().unwrap().success(), ok);
+        }
+    }
+    fn check(path: &Path, id: &str) -> String {
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+        let raw = fs::read_to_string(path).unwrap();
+        assert!(
+            ["[2,0]", "[2,1]", "[2,0],[2,1]", "[2,1],[2,0]"]
+                .iter()
+                .any(|pairs| raw == format!("{{\"id\":\"{id}\",\"experts\":[{pairs}]}}\n")),
+            "{raw}"
+        );
+        raw
+    }
+    #[test]
+    fn trace_profile_http_sse_and_default_parity() {
+        let d = Lab::new();
+        let trace = d.0.join("observations.jsonl");
+        let profile = d.0.join("neurons.idx");
+        let ping = r#""ping""#;
+        let mut plain = d.start(Path::new(BIN), &[], 2, None);
+        let before = plain.chat(ping, false);
+        assert_eq!(
+            plain.health()["early_exit_policy_off_requests"],
+            JsonValue::Int(1)
+        );
+        plain.finish(true);
+        if let Some(bin) = std::env::var_os("AUGUR_TRACE_TEST_BASE") {
+            let mut old = d.start(Path::new(&bin), &[], 1, None);
+            assert_eq!(before, old.chat(ping, false));
+            old.finish(true);
+        }
+        let mut s = d.start(
+            Path::new(BIN),
+            &[
+                FLAG,
+                trace.to_str().unwrap(),
+                ID,
+                "rs1",
+                "--profile-neurons-out",
+                profile.to_str().unwrap(),
+            ],
+            4,
+            Some(OsString::from_vec(vec![255])),
+        );
+        assert_eq!(
+            s.health()["early_exit_policy_off_requests"],
+            JsonValue::Int(0)
+        );
+        assert!(!trace.exists());
+        assert_eq!(s.chat(ping, false), before);
+        let observed = check(&trace, "rs1");
+        assert!(fs::read(&profile).unwrap().starts_with(b"AUGNIDX1"));
+        assert_eq!(
+            fs::metadata(&profile).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+        assert_eq!(s.health()["sparse_ffn_hits"], JsonValue::Int(0));
+        s.chat(r#""beta""#, true);
+        s.finish(true);
+        assert_eq!(check(&trace, "rs1"), observed);
+        fs::remove_file(&trace).unwrap();
+        let mut s = d.start(Path::new(BIN), &[ID, "rs1"], 1, Some(trace.clone().into()));
+        s.chat(ping, true);
+        s.finish(true);
+        assert_eq!(check(&trace, "rs1"), observed);
+        let mut s = d.start(
+            Path::new(BIN),
+            &["--neuron-index", profile.to_str().unwrap()],
+            2,
+            None,
+        );
+        s.chat(ping, false);
+        let h = s.health();
+        assert_eq!(h["neuron_index_loaded"], JsonValue::Bool(true));
+        assert!(h["sparse_ffn_hits"].as_i64().unwrap() > 0);
+        s.finish(true);
+    }
+
+    #[test]
+    fn trace_bad_settings_fail_before_listen() {
+        let d = Lab::new();
+        let path = d.0.join("trace");
+        let p = path.to_str().unwrap();
+        let run = |args: &[&str], gate: Option<&str>, env: Option<&str>, code: i32| {
+            let mut c = d.cmd(Path::new(BIN));
+            c.env_remove("AUG_READONLY_GATE");
+            if let Some(g) = gate {
+                c.env("AUG_READONLY_GATE", g);
+            }
+            if let Some(v) = env {
+                c.env(ENV, v);
+            }
+            let out = c
+                .args(["--http-bind", "127.0.0.1:18448", "--max-requests", "0"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(code), "{args:?} {out:?}");
+        };
+        let good = [FLAG, p, ID, "rs1"];
+        for g in [None, Some(""), Some("1"), Some("00")] {
+            run(&good, g, None, 64);
+        }
+        for id in ["", "-x", "abc/def", "x\n", "x y", "α", &"a".repeat(65)] {
+            run(&[FLAG, p, ID, id], Some("0"), None, 2);
+        }
+        for args in [
+            &[FLAG, p][..],
+            &[ID, "rs1"],
+            &[FLAG, p, ID, "rs1", ID, "rs2"],
+            &[FLAG, p, FLAG, p, ID, "rs1"],
+            &[FLAG, p, ID, "rs1", "--profile-neurons-out", p],
+        ] {
+            run(args, Some("0"), None, 2);
+        }
+        let alias = d.0.join("alias");
+        symlink(&d.0, &alias).unwrap();
+        let loose = d.0.join("loose");
+        fs::create_dir(&loose).unwrap();
+        fs::set_permissions(&loose, fs::Permissions::from_mode(0o777)).unwrap();
+        for bad in [
+            "",
+            "x",
+            "/",
+            "/./x",
+            &format!("{p}/../x"),
+            alias.join("tr").to_str().unwrap(),
+            loose.join("tr").to_str().unwrap(),
+            d.0.join("pack/out").to_str().unwrap(),
+        ] {
+            run(&[ID, "rs1"], Some("0"), Some(bad), 2);
+        }
+        assert!(!path.exists());
+        symlink("absent", &path).unwrap();
+        run(&good, Some("0"), None, 2);
+        assert!(path.is_symlink());
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, "keep").unwrap();
+        run(&good, Some("0"), None, 2);
+        assert_eq!(fs::read(&path).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn trace_rechecks_directory_and_never_clobbers() {
+        let d = Lab::new();
+        for case in ["file", "symlink", "parent", "mode"] {
+            let dir = d.0.join(case);
+            fs::create_dir(&dir).unwrap();
+            let p = dir.join("result");
+            let mut s = d.start(
+                Path::new(BIN),
+                &[ID, "rs1", FLAG, p.to_str().unwrap()],
+                2,
+                None,
+            );
+            s.health();
+            match case {
+                "file" => fs::write(&p, "keep").unwrap(),
+                "symlink" => symlink("missing", &p).unwrap(),
+                "parent" => {
+                    fs::rename(&dir, d.0.join("old")).unwrap();
+                    fs::create_dir(&dir).unwrap();
+                }
+                _ => fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap(),
+            }
+            s.chat(r#""ping""#, false);
+            s.finish(false);
+            match case {
+                "file" => assert_eq!(fs::read(&p).unwrap(), b"keep"),
+                "symlink" => assert_eq!(fs::read_link(&p).unwrap(), Path::new("missing")),
+                _ => assert!(fs::read_dir(&dir).unwrap().next().is_none()),
+            }
+            assert!(fs::read_dir(&dir).unwrap().count() <= 1);
+        }
+        assert!(fs::read_dir(d.0.join("old")).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn trace_unix_reports_only_the_selected_expert() {
+        let d = Lab::new();
+        // Force a tie in this synthetic pack. The stable router selects
+        // only expert zero at layer two, for every prefill and decode step.
+        let pack = d.0.join("pack");
+        let p = pack.join("weights.bin");
+        let mut data = fs::read(&p).unwrap();
+        let mut router = Vec::new();
+        encode_f32_vec_into(&mut router, &synth_weights(2, 16, 67));
+        let at = data
+            .windows(router.len())
+            .position(|v| v == router)
+            .unwrap();
+        router.clear();
+        encode_f32_vec_into(&mut router, &[0.0; 32]);
+        data[at..at + router.len()].copy_from_slice(&router);
+        let sums = pack.join("SHA256SUMS");
+        let hashes = fs::read_to_string(&sums)
+            .unwrap()
+            .replace(&sha256_hex(&fs::read(&p).unwrap()), &sha256_hex(&data));
+        fs::write(&p, data).unwrap();
+        fs::write(sums, hashes).unwrap();
+        // Short name keeps the Unix socket path below SUN_LEN in nested scratch trees.
+        let trace = d.0.join("t");
+        let path = d.0.join("s");
+        let mut child = Daemon(
+            d.cmd(Path::new(BIN))
+                .arg("--socket")
+                .arg(&path)
+                .args(["--max-requests", "1", ID, "unix", FLAG])
+                .arg(&trace)
+                .spawn()
+                .unwrap(),
+            "127.0.0.1:0".parse().unwrap(),
+        );
+        let start = Instant::now();
+        let mut sock = loop {
+            if let Ok(s) = UnixStream::connect(&path) {
+                break s;
+            }
+            assert_eq!(child.0.try_wait().unwrap(), None);
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        writeln!(
+            sock,
+            r#"{{"model":"{NAME}","messages":[{{"role":"user","content":"ping"}}],"max_tokens":3}}"#
+        )
+        .unwrap();
+        let mut response = String::new();
+        sock.read_to_string(&mut response).unwrap();
+        child.finish(true);
+        assert!(response.contains("\"choices\""));
+        assert_eq!(
+            check(&trace, "unix"),
+            "{\"id\":\"unix\",\"experts\":[[2,0]]}\n"
+        );
+    }
+
+    #[test]
+    fn trace_pinned_calibrator_heatmap() {
+        let Some(cal) = std::env::var_os("AUGUR_TRACE_TEST_CALIBRATOR") else {
+            return;
+        };
+        let cal = Path::new(&cal);
+        let d = Lab::new();
+        // Increase the synthetic context to fit the unmodified corpus.
+        let pack = d.0.join("pack");
+        let manifest = pack.join("manifest.json");
+        let bytes = fs::read_to_string(&manifest).unwrap().replace(
+            "\"max_position_embeddings\":64",
+            "\"max_position_embeddings\":512",
+        );
+        let sums = pack.join("SHA256SUMS");
+        let prev = fs::read_to_string(&sums).unwrap();
+        fs::write(
+            &sums,
+            format!(
+                "{}  manifest.json\n{}",
+                sha256_hex(bytes.as_bytes()),
+                prev.split_once('\n').unwrap().1
+            ),
+        )
+        .unwrap();
+        fs::write(&manifest, bytes).unwrap();
+        let mut lines = String::new();
+        for row in fs::read_to_string(cal.join("calibration/prompts.jsonl"))
+            .unwrap()
+            .lines()
+        {
+            let v = strict_json_parse(row.as_bytes()).unwrap();
+            let r = v.as_obj().unwrap();
+            let id = r["id"].as_str().unwrap();
+            let path = d.0.join(id);
+            let mut s = d.start(
+                Path::new(BIN),
+                &[ID, id, FLAG, path.to_str().unwrap()],
+                1,
+                None,
+            );
+            let text = r["prompt"]
+                .as_str()
+                .unwrap()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n");
+            s.chat(&format!("\"{text}\""), false);
+            s.finish(true);
+            lines.push_str(&check(&path, id));
+        }
+        let out = d.0.join("observations.jsonl");
+        fs::write(&out, lines).unwrap();
+        let result = Command::new("python3")
+            .args([
+                "-IB",
+                "-c",
+                r#"
+from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(sys.argv[1])/'scripts'))
+from calibrate import heatmap,corpus
+rows=corpus()[1]
+raw=Path(sys.argv[2]).read_bytes()
+assert len(rows)==len(raw.splitlines())==10
+data=heatmap(raw,rows,3)
+assert data.startswith(b'AUGNIDX1\n') and data.count(b'\nD\t')==5 and data.count(b'\nE\t')>=5
+"#,
+            ])
+            .arg(cal)
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    }
+}

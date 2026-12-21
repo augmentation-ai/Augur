@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://augmentationai.com/schemas/augur/cognitive-tick.schema.json",
+  "title": "AugurCognitiveTick",
+  "description": "Variable-depth surprise-driven recurrent cognitive loop trace + Beggs-Plenz criticality check (ADR 0003). Records honest observed idle_writes_per_min >= 0.0 (including #7915 bloat traces for Gate 3 rejection).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "turn_id",
+    "tick_index",
+    "max_ticks",
+    "prediction_error",
+    "free_energy",
+    "epsilon_settle",
+    "settled",
+    "cascade",
+    "criticality",
+    "idle_writes_per_min"
+  ],
+  "properties": {
+    "schema_version": { "const": "augur.cognitive-tick/1" },
+    "turn_id": { "type": "string", "minLength": 1 },
+    "tick_index": { "type": "integer", "minimum": 1 },
+    "max_ticks": { "type": "integer", "minimum": 1, "maximum": 64 },
+    "prediction_error": { "type": "number", "minimum": 0.0 },
+    "free_energy": { "type": "number", "minimum": 0.0 },
+    "epsilon_settle": { "type": "number", "exclusiveMinimum": 0.0 },
+    "settled": { "type": "boolean" },
+    "cascade": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hops_used", "max_hops", "hub_degree_cap", "nodes_activated", "recall_k"],
+      "properties": {
+        "hops_used": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "max_hops": { "const": 3 },
+        "hub_degree_cap": { "type": "integer", "minimum": 1 },
+        "nodes_activated": { "type": "integer", "minimum": 0 },
+        "recall_k": { "const": 50 }
+      }
+    },
+    "criticality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["estimator", "window_size", "alpha_mle", "branching_sigma_mle", "in_critical_band"],
+      "properties": {
+        "estimator": { "const": "beggs_plenz_mle_multilag" },
+        "window_size": { "type": "integer", "minimum": 64 },
+        "alpha_mle": { "type": "number", "exclusiveMinimum": 0.0 },
+        "branching_sigma_mle": { "type": "number", "minimum": 0.0 },
+        "in_critical_band": { "type": "boolean" }
+      }
+    },
+    "idle_writes_per_min": { "type": "number", "minimum": 0.0 }
+  }
+}

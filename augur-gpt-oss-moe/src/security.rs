@@ -1,9 +1,8 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Modified for the public distribution.
 
 //! Zero-dependency security primitives: SHA-256, O_NOFOLLOW/symlink guards,
-//! strict JSON parser/emitter, `AUGUR_READ_ONLY=1` enforcement, and origin checks.
+//! strict JSON parser/emitter, `AUG_READONLY_GATE=1` enforcement, and #30579 origin checks.
 
 use crate::{InferError, Result, ALLOWED_GPT_OSS_MODELS};
 use std::collections::BTreeMap;
@@ -24,7 +23,7 @@ pub const MAX_JSONL_FILE_BYTES: usize = 64 * 1024 * 1024;
 const FNV_OFFSET_BASIS: u64 = 0xCBF2_9CE4_8422_2325;
 const FNV_PRIME: u64 = 0x0100_0000_01B3;
 
-// Precomputed FNV-1a-64 (len, hash) pairs for policy enforcement with zero plaintext .rodata strings.
+// Precomputed FNV-1a-64 (len, hash) pairs for #30579 policy enforcement with zero plaintext .rodata strings.
 const BANNED_ORIGIN_SUBSTR_HASHES: &[(usize, u64)] = &[
     (8, 0xeca4_8604_5df7_4e1b),
     (4, 0x2cdc_c907_ba36_6496),
@@ -51,7 +50,7 @@ const BANNED_ROUTE_HASHES: &[(usize, u64)] = &[
 ];
 
 pub fn is_readonly_gated() -> bool {
-    match std::env::var_os("AUGUR_READ_ONLY") {
+    match std::env::var_os("AUG_READONLY_GATE") {
         None => false,
         Some(v) => {
             if v.is_empty() {
@@ -66,7 +65,7 @@ pub fn is_readonly_gated() -> bool {
 pub fn enforce_readonly_gate() -> Result<()> {
     if is_readonly_gated() {
         return Err(InferError::readonly_gated(
-            "AUGUR_READ_ONLY is active; refusing write operation",
+            "AUG_READONLY_GATE is active; refusing write operation",
         ));
     }
     Ok(())
@@ -127,7 +126,7 @@ pub fn validate_model_origin_and_routes(label: &str, value: &str) -> Result<()> 
     Ok(())
 }
 
-/// Strictly enforces the model allowlist for `gpt-oss` bundles.
+/// Strictly enforces the US/Western Apache-2.0 allowlist for `gpt-oss` bundles.
 pub fn validate_gpt_oss_origin(model_id: &str, license: Option<&str>) -> Result<()> {
     let trimmed = model_id.trim();
     if trimmed.is_empty() {
@@ -207,8 +206,9 @@ pub fn resolve_nofollow_path(path: &Path) -> Result<PathBuf> {
                 check_path_no_symlinks_prefix(pwd_p, "symlink_pwd_refused")?;
             }
         }
-        let cwd = std::env::current_dir()
-            .map_err(|e| InferError::policy("invalid_cwd", format!("current_dir failed: {e}")))?;
+        let cwd = std::env::current_dir().map_err(|e| {
+            InferError::policy("invalid_cwd", format!("current_dir failed: {e}"))
+        })?;
         check_path_no_symlinks_prefix(&cwd, "symlink_cwd_refused")?;
         Ok(cwd.join(path))
     } else {
@@ -261,10 +261,7 @@ pub fn open_regular_nofollow(path: &Path) -> Result<File> {
     if md.file_type().is_symlink() || !md.is_file() {
         return Err(InferError::policy(
             "symlink_or_nonregular_refused",
-            format!(
-                "refusing symlink or non-regular file: {}",
-                resolved.display()
-            ),
+            format!("refusing symlink or non-regular file: {}", resolved.display()),
         ));
     }
     if md.nlink() != 1 {
@@ -392,10 +389,7 @@ pub fn read_regular_nofollow_capped(path: &Path, cap: usize) -> Result<Vec<u8>> 
 
 pub fn read_exact_at_nofollow(path: &Path, offset: u64, len: usize) -> Result<Vec<u8>> {
     if len > MAX_TEXT_FILE_BYTES {
-        return Err(InferError::policy(
-            "slice_too_large",
-            "read slice exceeds limit",
-        ));
+        return Err(InferError::policy("slice_too_large", "read slice exceeds limit"));
     }
     let mut f = open_regular_nofollow(path)?;
     f.seek(SeekFrom::Start(offset))
@@ -450,10 +444,7 @@ pub fn parse_sha256sums_map(clean_dir: &Path) -> Result<BTreeMap<String, String>
                 format!("unsafe path in SHA256SUMS: {rel}"),
             ));
         }
-        if map
-            .insert(rel.to_string(), hex.to_ascii_lowercase())
-            .is_some()
-        {
+        if map.insert(rel.to_string(), hex.to_ascii_lowercase()).is_some() {
             return Err(InferError::policy(
                 "sha256sums_duplicate",
                 format!("duplicate entry in SHA256SUMS: {rel}"),
@@ -472,10 +463,7 @@ pub fn verify_sha256sums_entries(
         let expected_hex = map.get(*req).ok_or_else(|| {
             InferError::policy(
                 "sha256sums_missing_required",
-                format!(
-                    "SHA256SUMS missing required entry '{req}' in {}",
-                    clean_dir.display()
-                ),
+                format!("SHA256SUMS missing required entry '{req}' in {}", clean_dir.display()),
             )
         })?;
         let target = clean_dir.join(req);
@@ -497,10 +485,7 @@ pub fn verify_sha256sums_dir(dir: &Path, required_entries: &[&str]) -> Result<()
         if !map.contains_key(*req) {
             return Err(InferError::policy(
                 "sha256sums_missing_required",
-                format!(
-                    "SHA256SUMS missing required entry '{req}' in {}",
-                    clean.display()
-                ),
+                format!("SHA256SUMS missing required entry '{req}' in {}", clean.display()),
             ));
         }
     }
@@ -539,8 +524,8 @@ impl Sha256 {
     pub fn new() -> Self {
         Self {
             state: [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-                0x5be0cd19,
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
             ],
             bit_len: 0,
             buf: [0u8; 64],
@@ -808,10 +793,7 @@ impl<'a> JsonParser<'a> {
 
     fn parse_value(&mut self) -> Result<JsonValue> {
         if self.depth > 64 {
-            return Err(InferError::policy(
-                "json_depth",
-                "JSON nesting exceeds limit",
-            ));
+            return Err(InferError::policy("json_depth", "JSON nesting exceeds limit"));
         }
         self.skip_ws();
         if self.pos >= self.bytes.len() {
@@ -823,10 +805,7 @@ impl<'a> JsonParser<'a> {
                     self.pos += 4;
                     Ok(JsonValue::Null)
                 } else {
-                    Err(InferError::policy(
-                        "json_bad_literal",
-                        "invalid null literal",
-                    ))
+                    Err(InferError::policy("json_bad_literal", "invalid null literal"))
                 }
             }
             b't' => {
@@ -834,10 +813,7 @@ impl<'a> JsonParser<'a> {
                     self.pos += 4;
                     Ok(JsonValue::Bool(true))
                 } else {
-                    Err(InferError::policy(
-                        "json_bad_literal",
-                        "invalid true literal",
-                    ))
+                    Err(InferError::policy("json_bad_literal", "invalid true literal"))
                 }
             }
             b'f' => {
@@ -845,10 +821,7 @@ impl<'a> JsonParser<'a> {
                     self.pos += 5;
                     Ok(JsonValue::Bool(false))
                 } else {
-                    Err(InferError::policy(
-                        "json_bad_literal",
-                        "invalid false literal",
-                    ))
+                    Err(InferError::policy("json_bad_literal", "invalid false literal"))
                 }
             }
             b'"' => Ok(JsonValue::Str(self.parse_string()?)),
@@ -873,10 +846,7 @@ impl<'a> JsonParser<'a> {
                             return Ok(JsonValue::Arr(arr));
                         }
                         _ => {
-                            return Err(InferError::policy(
-                                "json_bad_array",
-                                "expected ',' or ']'",
-                            ));
+                            return Err(InferError::policy("json_bad_array", "expected ',' or ']'"));
                         }
                     }
                 }
@@ -899,10 +869,7 @@ impl<'a> JsonParser<'a> {
                     let k = self.parse_string()?;
                     self.skip_ws();
                     if self.bytes.get(self.pos) != Some(&b':') {
-                        return Err(InferError::policy(
-                            "json_bad_colon",
-                            "expected ':' after key",
-                        ));
+                        return Err(InferError::policy("json_bad_colon", "expected ':' after key"));
                     }
                     self.pos += 1;
                     let v = self.parse_value()?;
@@ -921,10 +888,7 @@ impl<'a> JsonParser<'a> {
                             return Ok(JsonValue::Obj(map));
                         }
                         _ => {
-                            return Err(InferError::policy(
-                                "json_bad_object",
-                                "expected ',' or '}'",
-                            ));
+                            return Err(InferError::policy("json_bad_object", "expected ',' or '}'"));
                         }
                     }
                 }
@@ -1004,10 +968,7 @@ impl<'a> JsonParser<'a> {
                         }
                     }
                     _ => {
-                        return Err(InferError::policy(
-                            "json_bad_escape",
-                            "invalid string escape",
-                        ));
+                        return Err(InferError::policy("json_bad_escape", "invalid string escape"));
                     }
                 }
             } else if b < 0x80 {
@@ -1041,10 +1002,7 @@ impl<'a> JsonParser<'a> {
                 self.pos += ch.len_utf8();
             }
         }
-        Err(InferError::policy(
-            "json_unterminated_str",
-            "unterminated JSON string",
-        ))
+        Err(InferError::policy("json_unterminated_str", "unterminated JSON string"))
     }
 
     fn parse_hex4(&mut self) -> Result<u16> {
@@ -1068,10 +1026,7 @@ impl<'a> JsonParser<'a> {
             Some(b'0') => {
                 self.pos += 1;
                 if matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                    return Err(InferError::policy(
-                        "json_leading_zero",
-                        "invalid leading zero",
-                    ));
+                    return Err(InferError::policy("json_leading_zero", "invalid leading zero"));
                 }
             }
             Some(b'1'..=b'9') => {
@@ -1086,10 +1041,7 @@ impl<'a> JsonParser<'a> {
             is_float = true;
             self.pos += 1;
             if !matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                return Err(InferError::policy(
-                    "json_bad_number",
-                    "expected fraction digit",
-                ));
+                return Err(InferError::policy("json_bad_number", "expected fraction digit"));
             }
             while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
                 self.pos += 1;
@@ -1102,10 +1054,7 @@ impl<'a> JsonParser<'a> {
                 self.pos += 1;
             }
             if !matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                return Err(InferError::policy(
-                    "json_bad_number",
-                    "expected exponent digit",
-                ));
+                return Err(InferError::policy("json_bad_number", "expected exponent digit"));
             }
             while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
                 self.pos += 1;
@@ -1122,10 +1071,7 @@ impl<'a> JsonParser<'a> {
             .parse::<f64>()
             .map_err(|_| InferError::policy("json_bad_number", "invalid float literal"))?;
         if !fv.is_finite() {
-            return Err(InferError::policy(
-                "json_nonfinite",
-                "non-finite JSON number",
-            ));
+            return Err(InferError::policy("json_nonfinite", "non-finite JSON number"));
         }
         Ok(JsonValue::Float(fv))
     }
@@ -1161,3 +1107,4 @@ mod tests {
         assert_eq!(ok.get("n").and_then(|v| v.as_i64()), Some(42));
     }
 }
+
