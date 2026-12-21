@@ -70,7 +70,7 @@ def evaluate_gate2(mode: str = "positive") -> dict[str, Any]:
             "tokens_measured": int(host["tokens_measured"]),
             "x86_64_rss_mib": float(host["rss_mib"]),
             "x86_64_tok_s": float(host["tok_s"]),
-            # Calibrated ARM64 floor fixture (real ARM64 runs in Stage 1/4 under #27875 rail).
+            # Calibrated ARM64 floor fixture (real ARM64 runs in Stage 1/4).
             "arm64_rss_mib": 1480.0,
             "arm64_tok_s": 28.4,
         }

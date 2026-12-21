@@ -1,4 +1,4 @@
-"""Gate 3 Criticality & Anti-Bloat Harness (Beggs-Plenz alpha_mle, multi-lag branching_sigma_mle, #7404 & #7915)."""
+"""Gate 3 Criticality & Anti-Bloat Harness (Beggs-Plenz alpha_mle, multi-lag branching_sigma_mle)."""
 from __future__ import annotations
 
 import math
@@ -54,7 +54,7 @@ def beggs_plenz_alpha_mle(avalanche_sizes: list[int], x_min: int = 1) -> float:
 
 
 def multilag_branching_sigma_mle(trajectories: list[list[float]], max_lag: int = 3) -> float:
-    """Multi-lag OLS branching estimator A_{t+k} ~ b^k A_t + c_k (immune to #7404 telescoping)."""
+    """Multi-lag OLS branching estimator A_{t+k} ~ b^k A_t + c_k (immune to telescoping)."""
     ks: list[float] = []
     ys: list[float] = []
     for k in range(1, max_lag + 1):
@@ -89,7 +89,7 @@ def multilag_branching_sigma_mle(trajectories: list[list[float]], max_lag: int =
 
 
 def oct7404_telescoping_sigma(trajectories: list[list[float]]) -> float:
-    """Reproduce broken Oct #7404 consecutive-ratio estimator that collapses stationary streams to ~1.0."""
+    """Reproduce the biased consecutive-ratio estimator that collapses stationary streams to ~1.0."""
     logs: list[float] = []
     for tr in trajectories:
         if tr[0] > 0 and tr[-1] > 0 and len(tr) > 1:
@@ -108,7 +108,7 @@ def build_cognitive_tick(
     alpha_mle: float = 1.41,
     branching_sigma_mle: float = 1.02,
 ) -> dict[str, Any]:
-    """Build a schema-valid augur.cognitive-tick/1 record (supports #7915 94.0/min bloat negative control)."""
+    """Build a schema-valid augur.cognitive-tick/1 record (supports 94.0/min bloat negative control)."""
     idle_writes = 94.0 if mode == "negative" else 0.05
     in_band = 1.3 <= alpha_mle <= 1.7 and 0.85 <= branching_sigma_mle <= 1.15
     return {
@@ -155,14 +155,14 @@ def score_criticality_and_antibloat(
 
 
 def evaluate_criticality_and_antibloat(mode: str = "positive") -> dict[str, Any]:
-    """Run criticality calibration (b=0.5, b=0.98, b=1.6) and #7915 anti-bloat check."""
+    """Run criticality calibration (b=0.5, b=0.98, b=1.6) and anti-bloat check."""
     sub_trajs = generate_branching_trajectories(0.5, n_trials=16, steps=12, seed=47)
     crit_trajs = generate_branching_trajectories(0.98, n_trials=16, steps=12, seed=51)
     exp_trajs = generate_branching_trajectories(1.6, n_trials=16, steps=12, seed=58)
     avalanches = generate_powerlaw_avalanches(256, alpha=1.5, seed=7)
 
     if mode == "negative":
-        # Broken Oct #7404 telescoping log-cancellation + Oct #7915 94.0/min idle write bloat
+        # Biased log-cancellation + excessive idle writes at 94.0/min
         # Stationary b=0.5 with steady-state init=2.0 telescopes right to ~1.0000
         stat_b05 = generate_branching_trajectories(0.5, n_trials=16, steps=24, seed=47, drive=2.0, init_active=4.0)
         b05 = oct7404_telescoping_sigma(stat_b05)

@@ -86,7 +86,7 @@ class PreshipAugurTests(unittest.TestCase):
 
             # Personal name in NOTICE is rejected
             t3 = _make_clean_tree(root / "c3")
-            personal = "Ada" + "m Lew" + "is"
+            personal = " ".join(("Testname", "Exampleperson"))
             (t3 / "NOTICE").write_text(
                 f"Augur -- Copyright 2026 Augmentation AI / {personal}\nApache License, Version 2.0.\n",
                 encoding="utf-8",
@@ -97,7 +97,7 @@ class PreshipAugurTests(unittest.TestCase):
             self.assertFalse(d3["notice_company_only_ok"])
             self.assertIn("personal_name", d3["counts_by_category"])
 
-            # Minimal approved company-only NOTICE passes (A2O-R2-05)
+            # Minimal approved company-only NOTICE passes
             t_min = _make_clean_tree(root / "c3_min")
             (t_min / "NOTICE").write_text("Copyright 2026 Augmentation AI\nApache-2.0\n", encoding="utf-8")
             r_min = _run_preship("--tree", str(t_min), "--json")
@@ -142,13 +142,16 @@ class PreshipAugurTests(unittest.TestCase):
 
     def test_negative_hosts_ips_paths_secrets_ids_and_wording(self) -> None:
         cases = [
-            ("internal_host", "connect to " + "mnemo" + "syne.local:8080"),
+            ("internal_host", 'concat!("{}-", "qa-8")'.format("fixture")),
+            ("internal_host", "connect to " + "example." + "internal:8080"),
             ("internal_ip", f"endpoint http://{10}.{42}.{0}.{9}:18440/health"),
             ("internal_ip", f"endpoint http://[fd12:{3456}:789a::1]:18440/health"),
-            ("internal_path", "read " + "/sr" + "v/aug/cloud" + "room/data"),
+            ("internal_path", "read " + "/sr" + "v/fixture/data"),
+            ("internal_id", "decision " + "#" + "12345"),
+            ("personal_name", "Testname" + "_Exampleperson"),
             ("internal_id", "thread " + "thr_" + "abc123def"),
             ("secret", "auth=" + '"sk-' + 'ant-0123456789abcdef0123"'),
-            ("public_wording", "run deterministic " + "j" + "ev " + "ve" + "rbs"),
+            ("public_wording", "run deterministic " + "ve" + "rbs"),
         ]
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

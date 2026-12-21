@@ -1,7 +1,7 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Zero-dependency security, SHA-256, O_NOFOLLOW/symlink guards, strict JSON, and #30579 origin policy.
+//! Zero-dependency security, SHA-256, O_NOFOLLOW/symlink guards, strict JSON, and origin policy.
 
 use crate::{InferError, Result};
 use std::collections::BTreeMap;
@@ -228,7 +228,7 @@ pub const MAX_JSONL_FILE_BYTES: usize = 64 * 1024 * 1024;
 const FNV1A_64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV1A_64_PRIME: u64 = 0x0100_0000_01b3;
 
-// Precomputed (byte_len, FNV-1a 64-bit) pairs over ASCII-lowercased #30579 origin markers
+// Precomputed (byte_len, FNV-1a 64-bit) pairs over ASCII-lowercased origin markers
 // so public release `.rodata` contains zero plaintext policy marker strings.
 const BANNED_ORIGIN_SUBSTR_HASHES: &[(usize, u64)] = &[
     (8, 0xeca4_8604_5df7_4e1b),

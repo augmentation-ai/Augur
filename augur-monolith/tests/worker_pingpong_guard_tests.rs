@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Regression tests for worker duplicate/error pingpong loop guard (Memory #33731).
+// Regression tests for worker duplicate/error pingpong loop guard.
 
 use augur::security::{strict_json_parse, JsonValue as J};
 use augur::worker::{WorkerConfig, WorkerServer};

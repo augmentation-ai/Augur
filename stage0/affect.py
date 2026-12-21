@@ -185,7 +185,7 @@ def evaluate_affect(
     """Run all 7 canonical stimuli from baseline and verify against immutable CANONICAL_EXPECTED_SIGNS + policy directions."""
     base = baseline_affect_state()
     if mode == "negative":
-        # Frozen 0-delta affect control (Oct #7398 / Sep #7524): 0/6 hormones move, 0 policy diffs.
+        # Frozen 0-delta affect control: 0/6 hormones move, 0 policy diffs.
         frozen_deltas = {k: {"panksepp": {}, "endocrine": {}} for k in CANONICAL_EXPECTED_SIGNS}
         policy_diffs = 0
         for idx, kind in enumerate(CANONICAL_EXPECTED_SIGNS, start=1):
@@ -198,8 +198,8 @@ def evaluate_affect(
         frozen_sample["endocrine"]["melatonin"] = 0.300
         return {
             "passed": False,
-            "panksepp_active_count": 4,  # mimics Sep #7524 unreachable drives
-            "endocrine_active_count": 0,  # mimics Oct #7398 0/6 hormones moving
+            "panksepp_active_count": 4,  # unreachable drives
+            "endocrine_active_count": 0,  # constant hormone levels
             "policy_diffs": policy_diffs,
             "sample_state": frozen_sample,
             "transitions": [],

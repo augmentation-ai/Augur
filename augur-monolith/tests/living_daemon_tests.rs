@@ -379,7 +379,7 @@ fn create_test_pass1b_bundle(dir: &std::path::Path) {
     );
     fs::write(dir.join("liquid_base_groups.jsonl"), bg_row.as_bytes()).unwrap();
 
-    // Build complete valid liquid_blocks.bin + liquid_blocks.jsonl matching real_gpu_imprinter.py
+    // Build complete valid liquid_blocks.bin + liquid_blocks.jsonl for the bundle verifier
     let mut lb_bin = Vec::new();
     let mut tmac_entries = Vec::new();
     let mut lora_entries = Vec::new();

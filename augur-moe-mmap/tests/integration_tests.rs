@@ -334,7 +334,7 @@ fn t01_gguf_parser_validates_q4_quant_and_rejects_corruption() {
         .expect("q4_k matvec");
     assert!((q4_k_res[0] - 256.0).abs() < 1e-3, "got {}", q4_k_res[0]);
 
-    // P1-2 regression: non-uniform 6-bit scales[12] with d=0.5, dmin=1.0, j=0..7, non-uniform input
+    // non-uniform 6-bit scales[12] with d=0.5, dmin=1.0, j=0..7, non-uniform input
     let nonunif_scales: [u8; 12] = [0x82, 0x45, 0xc3, 0x87, 0x41, 0x82, 0xc4, 0x43, 0x35, 0x72, 0x54, 0x61];
     let mut nonunif_qs = [0u8; 128];
     for (idx, b) in nonunif_qs.iter_mut().enumerate() {
@@ -439,7 +439,7 @@ fn t02_packed_moe_tensor_support_and_budget_profiles() {
     const { assert!(SC_PAGE_SIZE == 30 || SC_PAGE_SIZE == 39) };
 
     let tmp = TempDir::new("packed");
-    // P1-1 + P2-3 + Finding 3 regression: fused Gemma 4 `ffn_gate_up_exps.weight` (32x16x2 -> inter=8) + non-square `ffn_down_exps.weight` (8x32x2) + `.scale`
+    // fused Gemma 4 `ffn_gate_up_exps.weight` (32x16x2 -> inter=8) + non-square `ffn_down_exps.weight` (8x32x2) + `.scale`
     let mut scale_outputs = Vec::new();
     for factor in [1.0_f32, 2.5_f32] {
         let gu_data = f32_tensor_bytes(&vec![0.125_f32; 32 * 16 * 2]);
@@ -672,7 +672,7 @@ fn t05_kv_snapshot_atomic_0600_mmap_roundtrip_and_readonly_gate() {
         assert_eq!(perm, 0o600);
     }
 
-    // P1-3 regression: strict AUG_READONLY_GATE=1 and whitespace " 0" BOTH fail closed with rc=64
+    // strict AUG_READONLY_GATE=1 and whitespace " 0" BOTH fail closed with rc=64
     for ro_val in ["1", " 0"] {
         let _e1 = EnvGuard::set("AUG_READONLY_GATE", Some(ro_val));
         assert!(is_readonly_gated(), "expected gate active for {:?}", ro_val);
@@ -813,7 +813,7 @@ fn t07_hot_expert_registry_multi_moe_global_ram_ceiling_and_unmount() {
     bad_sha_m.bank_id = "tampered_bank".to_string();
     assert_eq!(reg.hot_mount_bank(bad_sha_m).err().unwrap().code, "bank_sha256_mismatch");
 
-    // P2-1 regression: fail-closed on manifest vs parsed GGUF arch/layer mismatch
+    // fail-closed on manifest vs parsed GGUF arch/layer mismatch
     let bad_arch_m = SignedMoeBankManifest::sign_with_key(
         "wrong_arch",
         MoeModelFamily::OLMoE,
@@ -1067,13 +1067,13 @@ impl RemoteMeshExpertClient for MockLayerRouteClient {
 #[test]
 fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     let key_id = "mesh-key-v1";
-    let key_bytes = b"vpqn_mesh_shared_key_0123456789ab".to_vec();
+    let key_bytes = b"test_mesh_shared_key_0123456789ab".to_vec();
     let pinned_sha = sha256_hex(b"remote-s25-mixtral-specialist-pack");
 
     let mut reg = HotExpertRegistry::new(DeviceRamProfile::Pixel7).unwrap();
     reg.add_trusted_key(key_id, key_bytes.clone()).unwrap();
 
-    // P2-2 regression: reject non-VPQN public IPs / scheme URLs (SSRF fail-closed)
+    // reject public IPs / scheme URLs (SSRF fail-closed)
     for bad_addr in [concat!("8.8", ".8.8:8443"), concat!("192.168", ".1.50:8443"), "http://127.0.0.1:8443", "evil.example.com:443"] {
         let ssrf = reg
             .register_mesh_peer(PeerDeviceEndpoint {
@@ -1093,7 +1093,7 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         assert_eq!(ssrf.code, "untrusted_mesh_addr", "must reject {bad_addr}");
     }
 
-    // Register peer S25 Ultra holding mixtral_remote over VPQN mesh endpoint
+    // Register peer holding mixtral_remote over a private mesh endpoint
     reg.register_mesh_peer(PeerDeviceEndpoint {
         peer_id: "s25-ultra-edge".to_string(),
         node_kind: PeerNodeKind::S25Ultra,
@@ -1301,7 +1301,7 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     assert_eq!(err_unreg.code, "unregistered_mesh_bank");
     assert_eq!(reg.telemetry().remote_rejections, 6);
 
-    // Learned-gate local-vs-peer mathematical parity (Astra Seat 2 P1 closure):
+    // Learned-gate local-vs-peer mathematical parity:
     // blk.0.ffn_gate_inp.weight permutation maps hidden [1.0, 2.0, -1.0, 0.5] to experts [2, 3].
     let mut gated_tensors = Vec::new();
     for eid in 0..4usize {

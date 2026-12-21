@@ -1,42 +1,33 @@
 # Augur
 
-Augur is a pure-Rust local inference and agent runtime built by Augmentation AI under the Apache License, Version 2.0. It combines memory-mapped mixture-of-experts (MoE) inference engines, an in-RAM sparse neuron index (`augur-neuron-index`), a 4-tier streaming HTTP router with microsecond turn planning, a persistent sovereign daemon, deterministic Stage-0 falsification checks, and a unified speed and steering benchmark harness.
+[![GitHub stars](https://img.shields.io/github/stars/augmentation-ai/Augur?style=social)](https://github.com/augmentation-ai/Augur/stargazers)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-## Key Components (v0.4.0)
+Augur runs local language models on Linux. Its Rust crates include inference engines, an HTTP router, a resident agent and a benchmark harness. Model weights are distributed separately.
 
-- **`augur` (`augur-monolith/`)**: Persistent pure-Rust resident daemon and JSON-RPC worker featuring real-time SSE streaming, multi-step scripted tool execution, live XP progression, mid-turn steering (`turn/steer` + `turn/checkpoint`), ping-pong loop guard, proactive outreach governor, sandboxed web search, HTTP status bridge (`GET /health`, `GET /status`), deterministic idle-sleep routing-trace consolidation (`neuron_refresh`), and encrypted peer mesh/sleep consolidation crates (`augur-mesh-bus`, `augur-moe-mmap`, `augur-sleep-rsi`).
-- **`augur-liquid-core` (`augur-liquid-core/`)**: 4-tier HTTP/SSE router (`fast`, `general`, `reasoning`, and `long` Nemotron; explicitly requested peer routes are tried first) with fast failover, explicit private endpoint validation, lossless microsecond turn planner with FNV-1a CRC-checked hot-reloadable heatmap and open-descriptor inode-reuse protection, and compatibility-only `--socket` flag handling.
-- **`augur-neuron-index` (`augur-neuron-index/`)**: Zero-dependency `AUGNIDX1` sparse neuron index library and CLI supporting CRC32C-verified binary heatmaps, sparse FFN execution, domain vocabulary shortlists, early-exit confidence gating, and deterministic offline heatmap training.
-- **`augur-gemma4-infer` (`augur-gemma4-infer/`)**: Pure-Rust dense Gemma-4 inference engine with multi-weight instant switching, SSE streaming parity, client-disconnect abort, `AUGNIDX1` neuron fastpath + AVX-512 VNNI/AVX2 `SparseFfn::down` kernels + shortlist-only early-exit gating, `X-Augur-Early-Exit-Policy: off` opt-out header, and opt-in 8-bit symmetric quantized KV cache (`--kv-quant q8`, lossy per-head quantization that can alter cached values, with exact-head rewind).
-- **`augur-gemma4-moe-infer` (`augur-gemma4-moe-infer/`)**: Pure-Rust Gemma-4 26B MoE mmap-streaming inference engine with Q4-full VNNI/SIMD kernels, lossless coalesced `madvise(MADV_WILLNEED)` batch prefaulting (`augur-moe-mmap`), routing-trace export, neuron fastpath, and prefill/SSE disconnect abort.
-- **`augur-gpt-oss-moe` (`augur-gpt-oss-moe/`)**: Pure-Rust GPT-OSS 120B MXFP4 MoE inference engine with turbo mesh support, cooperative close-wait cancellation, native routing-trace CLI (`--trace-prompt-ids`, `--export-routing-trace`), lossless coalesced `MADV_WILLNEED` batch prefaulting, and neuron fastpath.
-- **`augur-nemotron-moe` (`augur-nemotron-moe/`)**: Pure-Rust Nemotron hybrid MoE/Mamba inference crate with NVFP4 kernel support, hybrid KV prefix caching, disconnect cancellation, neuron fastpath, and routing-trace export.
-- **Verification & Benchmarking (`stage0/`, `augur-oracle/`, `scripts/`)**:
-  - `stage0/` and `augur-oracle/`: Stage-0 deterministic 5-gate falsification oracle and strict Draft 2020-12 JSON Schema checks.
-  - `scripts/preship-augur.sh`: Pre-public Apache-2.0 clean-room audit and preship gate.
-  - `scripts/bench-augur-unified.sh`: Unified benchmark runner measuring TTFT, completion throughput (`tok/s`), SSE inter-chunk timing, index shortlist hit-rate and `/health` deltas, and multi-turn `turn/steer` acknowledgement/absorption latency.
+If Augur is useful in your local-model workflow, please [**drop us a star on GitHub**](https://github.com/augmentation-ai/Augur).
 
-## Real-Weight CPU Benchmarks (61 GiB AVX-512 VNNI Linux Host)
+## Components in v0.4.0
 
-All throughput figures below were measured directly on real open weights on a 61 GiB AVX-512 VNNI x86_64 Linux host (8 threads for E4B; 100% lossless Wave B turn planning and mmap batch prefaulting on MoE):
+| Directory | Purpose |
+| --- | --- |
+| [augur-monolith](augur-monolith/) | Run the `augur` daemon, stream responses and use scripted tools. The JSON-RPC worker supports `turn/steer` and `turn/checkpoint`. |
+| [augur-liquid-core](augur-liquid-core/) | Route HTTP and SSE requests across four tiers. The planner checks a heatmap with an FNV-1a checksum before loading it. |
+| [augur-neuron-index](augur-neuron-index/) | Train and inspect `AUGNIDX1` indexes for sparse feed-forward layers, vocabulary shortlists and early exits. |
+| [augur-gemma4-infer](augur-gemma4-infer/) | Run dense Gemma 4 models. Optional `--kv-quant q8` uses lossy per-head quantization. It can change output. |
+| [augur-gemma4-moe-infer](augur-gemma4-moe-infer/) | Run Gemma 4 mixture-of-experts models using memory-mapped expert weights. |
+| [augur-gpt-oss-moe](augur-gpt-oss-moe/) | Run GPT-OSS models with MXFP4 weights. |
+| [augur-nemotron-moe](augur-nemotron-moe/) | Run hybrid Nemotron models with KV caching and Mamba state. |
 
-| Engine / Path | Metric | Measured Result | Engineering Note |
-|---|---|---|---|
-| **Gemma 4 E4B (`--q4-full`, 8t)** | Baseline F32 KV decode (32-tok prompts) | 8.12 - 10.68 tok/s | Reference decode baseline |
-| **Gemma 4 E4B (`--kv-quant q8`, 8t)** | Real-weight decode throughput | 10.02 tok/s math, 10.97 tok/s Rust; exact arithmetic live in 0.743 s | Opt-in 8-bit symmetric quantized KV cache (lossy per-head quantization with coherent output parity on tested real-weight prompts) |
-| **Gemma 4 E4B (VNNI `SparseFfn::down` + layer>=28 shortlist early-exit)** | Raw decode speed | 18.11 tok/s | 1.92x vs 9.41 tok/s baseline; 10.2x faster than pre-hotfix |
-| **Gemma 4 E4B static global FFN pruning (20% - 50%)** | Quality / opt-in policy | Degrades quality without fine-tuning | Ships opt-in and disabled by default pending dynamic or fine-tuned masks |
-| **Wave B Turn Planner (`augur-liquid-core`)** | Control-plane latency | 6 - 13 us p99 | 100% lossless (zero weights or math changed); FNV-1a CRC heatmap hot-reload + inode-reuse guard |
-| **Gemma 4 26B MoE (`MADV_WILLNEED` batch prefault)** | Coalesced ahead-of-decode / speed | 14 spans, 64.0 MiB (67,108,352 B); 0.75 - 1.06 tok/s | Coherent CPU decode; 100% lossless (zero weights or math changed) |
-| **GPT-OSS 120B MXFP4 MoE (`MADV_WILLNEED` batch prefault)** | Coalesced ahead-of-decode / speed | 14 spans, 64.0 MiB (67,108,352 B); 0.35 - 0.75 tok/s | Coherent CPU decode; 100% lossless (zero weights or math changed) |
+## Measuring performance
 
-### Synthetic Single-Head KV Buffer Benchmark (Separated from Host Decode)
+Use [the benchmark runner](scripts/bench-augur-unified.sh) to measure time to first token, decode throughput, SSE timing and steering latency. Report the model revision, CPU, thread count, prompt and sampling settings with each result. Measure output quality separately when enabling pruning, early exits or Q8 caching.
 
-- **Gemma 4 E4B `--kv-quant q8` (`kv_q8::tests::long_context_decode`)**: In a synthetic 16,384-position single-head unit benchmark (head width 256, no sliding window), Q8 KV storage measured 8.52 MB (`8,519,680` bytes) vs 33.55 MB (`33,554,432` bytes) for F32 (`~3.94x` KV payload reduction for a single head; multi-layer full-model totals depend on layer head counts and sliding-window settings).
+The `kv_q8::tests::long_context_decode` fixture measures the storage for a single head. For 16,384 positions and a head width of 256, the keys and values occupy 8,519,680 bytes with Q8 scales or 33,554,432 bytes with f32. These figures exclude the rest of the model, scratch buffers and allocator overhead.
 
-## Build & Verify Offline
+## Build and verify offline
 
-Requires a stable Rust toolchain, Cargo, Python 3.11+, Node.js (with `ajv`), and `shellcheck`:
+Use a recent stable Rust toolchain, Cargo, Bash and a system linker. The Python checks require Python 3.11 or later. Stage 0 also uses Node.js and Ajv with Draft 2020-12 support. Cache the locked dependencies before going offline.
 
 ```sh
 cargo check --manifest-path augur-monolith/Cargo.toml --all-targets --offline --locked
@@ -46,13 +37,13 @@ cargo check --manifest-path augur-gemma4-moe-infer/Cargo.toml --all-targets --of
 cargo check --manifest-path augur-gpt-oss-moe/Cargo.toml --all-targets --offline --locked
 cargo check --manifest-path augur-neuron-index/Cargo.toml --all-targets --offline --locked
 
-bash scripts/preship-augur.sh --tree .
-python3 -IB -m unittest discover -s stage0/tests -p 'test_*.py'
+bash scripts/preship-augur.sh --repo .
+python3 -B -m unittest discover -s stage0/tests -p 'test_*.py'
 python3 -IB scripts/tests/test_preship_augur.py
 python3 -IB scripts/tests/test_bench_augur_unified.py
 ```
 
-Build the five Linux release executables:
+Build the five Linux release executables with Cargo.
 
 ```sh
 cargo build --release --manifest-path augur-monolith/Cargo.toml --bin augur --offline --locked
@@ -62,6 +53,6 @@ cargo build --release --manifest-path augur-gemma4-moe-infer/Cargo.toml --bin au
 cargo build --release --manifest-path augur-gpt-oss-moe/Cargo.toml --bin augur-gpt-oss-moe --offline --locked
 ```
 
-## License & Attribution
+## License and attribution
 
-Augur is licensed under the [Apache License, Version 2.0](LICENSE). Retain applicable attribution from [NOTICE](NOTICE) when redistributing under Section 4. Upstream model weights are obtained separately under their respective terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Augur source is available under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attribution and [third-party notices](THIRD_PARTY_NOTICES.md) for model terms.

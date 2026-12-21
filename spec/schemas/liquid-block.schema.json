@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://augmentationai.com/schemas/augur/liquid-block.schema.json",
   "title": "AugurLiquidBlock",
-  "description": "Versioned, additive, auto-rollback liquid matrix weight block backed by augmem (ADR 0002, ADR 0006). Quarantined or unverified tier_2_sandbox_web blocks cannot be promoted or active on the next turn.",
+  "description": "Versioned, additive, auto-rollback liquid matrix weight block backed by memory (ADR 0002, ADR 0006). Quarantined or unverified tier_2_sandbox_web blocks cannot be promoted or active on the next turn.",
   "type": "object",
   "additionalProperties": false,
   "required": [

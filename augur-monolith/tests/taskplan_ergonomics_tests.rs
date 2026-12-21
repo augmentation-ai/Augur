@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Regression tests for augur-taskplan-ergonomics-01-20261219.
+// Regression tests for taskplan ergonomics.
 
 use augur::sandbox::execute_allowlisted_tool;
 use augur::sandbox::parse_agent_tool_call;

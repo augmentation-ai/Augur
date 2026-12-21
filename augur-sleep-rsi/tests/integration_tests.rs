@@ -465,7 +465,7 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
     assert_eq!(r_bad.decision, RatchetDecision::RolledBack);
     assert!(r_bad.failures.iter().any(|f| f.starts_with("manifest:")));
     assert!(r_bad.failures.iter().any(|f| f.starts_with("matched_sham_margin:")));
-    assert!(r_bad.failures.iter().any(|f| f.starts_with("brief42:")));
+    assert!(r_bad.failures.iter().any(|f| f.starts_with("anticircularity:")));
 }
 
 #[test]
@@ -589,9 +589,9 @@ fn t07_ro_gate_plane1_isolation_symlinks_dry_run_and_integrated_cycle() {
     }
     std::env::remove_var("AUG_READONLY_GATE");
 
-    // Plane 1 isolation refuses Proteus, owner live store, workspace, .., and symlinks (rc=65)
+    // Reject live stores, workspaces, traversal and symlinks (rc=65)
     for bad_path in [
-        Path::new("/tmp/fixture/proteus"),
+        Path::new("/tmp/fixture/live-store"),
         Path::new("/tmp/fixture/owner_memory"),
         Path::new("/tmp/workspace_memory"),
         Path::new("/tmp/shared/augur_state"),
@@ -699,7 +699,7 @@ fn t08_resume_after_preemption_at_sign_manifest_shadow_eval_stage_and_cloud_secr
         assert!(resumed.candidate_manifest.is_some());
     }
 
-    // P3-2 regression: benign prose words ("Asia", "fantasia") allowed while AWS/GCP prefixes refused
+    // benign prose words ("Asia", "fantasia") allowed while AWS/GCP prefixes refused
     let ok_asia = augur_sleep_rsi::security::sanitize_clean_text(
         "Cross-region travel from Asia and fantasia motif notes",
         "caption",

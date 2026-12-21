@@ -38,7 +38,7 @@ const CP_DOMAIN: [usize; 7] = [5, 5, 1, 2, 0, 4, 3];
 const CHECKPOINT_ORDER: [usize; 7] = [1, 2, 3, 4, 5, 6, 0];
 fn checkpoint_action(cp: &str) -> &'static str {
     match cp {
-        "awakened" => "Anchor affective homeostasis and pass awakened checkpoint",
+        "awakened" => "Verify the initial policy state",
         "two_plane_memory" => {
             "Verify two-plane memory recall separation (self vs read-only workspace)"
         }
@@ -47,7 +47,7 @@ fn checkpoint_action(cp: &str) -> &'static str {
         "heldout_eval_pass" => "Pass held-out benchmark gate without regressions",
         "zero_regression_soak" => "Complete sustained zero-regression soak across sessions",
         "sovereign_baseline_no_borrowed_weights" => {
-            "Graduate sovereign baseline weights (unlocks Levels 50-99)"
+            "Verify independent baseline weights (unlocks Levels 50-99)"
         }
         _ => "Advance verified skills, tasks, and lessons across all 6 domains toward Lv 99",
     }
@@ -568,7 +568,7 @@ pub fn record_verified_work_xp(
     let mut checkpoints_recorded = Vec::new();
     if !already_recorded {
         // Record at most ONE auto-checkpoint per new verified receipt so a single call
-        // never inflates to 125 XP / Level 2 (XP-01).
+        // never inflates to 125 XP / Level 2.
         let mut auto_cps: Vec<&'static str> = Vec::new();
         if domain == "coding_rust" && kind == "task_confirmed" {
             auto_cps.push("sandbox_verified");
@@ -610,7 +610,7 @@ pub fn record_verified_work_xp(
     }
 
     let card = project(&rows)?;
-    // Repair stale snapshots on duplicate replay without adding receipts (XP-06).
+    // Repair stale snapshots on duplicate replay without adding receipts.
     let snapshot_stale = if snapshot_exists {
         let prior = super::read_value(&state_dir.join(SNAPSHOT))?;
         integer(&prior, "ledger_seq")? != integer(&card, "ledger_seq")?
@@ -761,7 +761,7 @@ fn project(rows: &[J]) -> Result<J> {
     } else if let Some(i) = next {
         checkpoint_action(KNOWN_CHECKPOINTS[i]).to_owned()
     } else if lv == MAX_LEVEL && weakest.0 == MAX_LEVEL {
-        "Maintain Lv 99 peak sovereignty and zero regressions".to_owned()
+        "Repeat the regression suite at level 99".to_owned()
     } else {
         format!(
             "Advance domain '{}' (Lv {}/{MAX_LEVEL}) toward Lv {}",

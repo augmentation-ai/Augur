@@ -1,17 +1,13 @@
-# Augur Blueprint Specifications (`spec/`, Zero-Code Contract)
+# Design specifications
 
-- **Charter Rail (`#25786`, `#25799`):** Zero implementation source files exist in this specification tree. Every interface, state structure, and acceptance gate is defined declaratively so Hydrogen builders can auto-build Stage 0 -> Stage 5 cleanly after the maintainer grants Build GO.
-- **External Isolation:** Read-only toward Proteus (`companion-core`) during planning & Stages 0–3; zero writes to Augmentation AI live production store (the live production store).
+The documents here describe proposed interfaces, invariants and evaluation targets. Check the [release notes](../RELEASE-NOTES-v0.4.0.md) for implemented features.
 
-## Specification Documents
-1. [MODULE-CONTRACTS.md](MODULE-CONTRACTS.md) — Subsystems, pure interfaces, memory bounds, and fail-closed error invariants.
-2. [STAGE-BUILD-PLAN.md](STAGE-BUILD-PLAN.md) — Phased Auto-Build sequence (Stage 0 -> Stage 5) and stage entry/exit gates.
-3. [FALSIFICATION-GATES.md](FALSIFICATION-GATES.md) — Exact deterministic protocols for the 4 `#25965` gates + `#25967` safety checks.
+- [Module contracts](MODULE-CONTRACTS.md) define responsibilities and data flows.
+- [Liquid FFN design](LIQUID-FFN-IMPRINTER.md) describes weight formats and alignment.
+- [Stage plan](STAGE-BUILD-PLAN.md) separates calibration from hardware evaluation.
+- [Evaluation gates](FALSIFICATION-GATES.md) define pass criteria and negative controls.
+- [JSON schemas](schemas/) specify the serialized formats. Validate them with [the Stage 0 validator](../stage0/schema_validate.mjs).
 
-## Machine-Verifiable JSON Schemas (`spec/schemas/`, Draft 2020-12)
-- [`liquid-block.schema.json`](schemas/liquid-block.schema.json) — Versioned additive micro-LoRA / Product-Key / ternary `1.58-bit T-MAC LUT` weight blocks.
-- [`cognitive-tick.schema.json`](schemas/cognitive-tick.schema.json) — Variable-depth recurrent loop trace, free-energy settlement, 3-hop cascade, and Beggs–Plenz `alpha_mle` monitor.
-- [`minds-eye-state.schema.json`](schemas/minds-eye-state.schema.json) — Dual-representation spatial-causal scene graph + CPU vector/pixel buffer.
-- [`affective-endocrine.schema.json`](schemas/affective-endocrine.schema.json) — 7 Panksepp systems + 6 real endocrine hormones + event deltas + policy modulation vector.
-- [`soul-export.schema.json`](schemas/soul-export.schema.json) — Portable encrypted Ed25519-signed continuity bundle & host authorization manifest.
-- [`falsification-receipt.schema.json`](schemas/falsification-receipt.schema.json) — Deterministic Stage 0–5 gate receipt covering Gates 1–4 + Governed Morph boundary.
+## Calibration compatibility
+
+Stage 0 stores the receipt digest from scripted tools in `scripted_tool_receipt_sha256`. Consolidation records the independent evaluation result in `anticircularity_passed`. Consumers of earlier field names need to update their parsers and regenerate calibration receipts. The Python helpers are in [scripted_stats.py](../stage0/scripted_stats.py).

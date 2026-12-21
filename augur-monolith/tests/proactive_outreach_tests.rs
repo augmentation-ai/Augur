@@ -535,7 +535,7 @@ fn test_po04_audit_dir_blocks_before_send_zero_adapter_calls() {
     std::env::set_var("AUG_READONLY_GATE", "0");
 
     let dir = temp_dir("po04");
-    // Place a directory where outreach_dispatch.jsonl belongs (Codex 3 exact repro)
+    // Place a directory where outreach_dispatch.jsonl belongs
     fs::create_dir_all(dir.join(OUTREACH_DISPATCH_LOG)).unwrap();
     let calls = dir.join("calls.log");
     let bin = dir.join("capture-cli");

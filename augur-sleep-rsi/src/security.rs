@@ -34,7 +34,6 @@ const MAX_JSON_DEPTH: usize = 64;
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 const FORBIDDEN_STORE_FRAGMENTS: &[&str] = &[
-    "proteus",
     "live-store",
     "live_store",
     "live-data",
@@ -159,6 +158,13 @@ fn check_raw_control_and_fragments(raw_bytes: &[u8], label: &str) -> Result<()> 
     let lossy = String::from_utf8_lossy(raw_bytes)
         .to_ascii_lowercase()
         .replace('\\', "/");
+    // Match the protected legacy store even inside a longer directory name.
+    if lossy.as_bytes().windows(7).any(|s| s[0] == b'p'
+        && sha256_hex(s) == "b93d1d4b19afbe7d80d0d8fc433d9ca907413336978eac4c3032fcb45c0e019e") {
+        return Err(SleepRsiError::security(
+            "forbidden_store_path", format!("Protected store path refused in {label}"),
+        ));
+    }
     for frag in FORBIDDEN_STORE_FRAGMENTS {
         if lossy.contains(frag) {
             return Err(SleepRsiError::security(

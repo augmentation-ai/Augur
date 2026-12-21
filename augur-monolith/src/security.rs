@@ -7,7 +7,7 @@
 //! - Pure-Rust FIPS 180-4 SHA-256
 //! - Deterministic strict JSON parser/encoder (duplicate object keys refused fail-closed)
 //! - POSIX `flock` + atomic `0600` temp+rename persistence
-//! - Credential scrubbing (`redact_secrets`) + `#22023` & SSRF endpoint validator
+//! - Credential scrubbing (`redact_secrets`) + route and SSRF endpoint validator
 
 use crate::{MonolithError, Result};
 use std::collections::BTreeMap;
@@ -32,9 +32,11 @@ extern "C" {
     fn flock(fd: i32, operation: i32) -> i32;
 }
 
-const FORBIDDEN_STORE_FRAGMENTS: &[&str] = &[
-    concat!("prote", "us"),
-];
+// Keep legacy store names out of diagnostics and release strings.
+pub(crate) fn reserved_store_label(label: &[u8]) -> bool {
+    label.len() == 7 && label[0] == b'p'
+        && Sha256::digest_hex(label) == "b93d1d4b19afbe7d80d0d8fc433d9ca907413336978eac4c3032fcb45c0e019e"
+}
 
 // Cryptographic SHA-256 digests of normalized path components and 2-component segments
 // so Plane 1 store isolation blocks live/shared stores without embedding raw names in source or binaries.
@@ -130,12 +132,8 @@ pub fn assert_isolated_store_path(raw: impl AsRef<Path>) -> Result<PathBuf> {
 
     let check_frags = |txt: &str| -> Result<()> {
         let low = txt.to_ascii_lowercase().replace('\\', "/");
-        for frag in FORBIDDEN_STORE_FRAGMENTS {
-            if low.contains(frag) {
-                return Err(MonolithError::isolation_blocked(format!(
-                    "forbidden shared/live store fragment refused: {frag}"
-                )));
-            }
+        if low.as_bytes().windows(7).any(reserved_store_label) {
+            return Err(MonolithError::isolation_blocked("protected store path refused"));
         }
         if let Ok(extra) = std::env::var("AUGUR_EXTRA_FORBIDDEN_STORE_FRAGMENTS") {
             for pat in extra.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()) {
@@ -590,7 +588,7 @@ pub fn redact_secrets(text: &str) -> (String, usize) {
     (out, count)
 }
 
-/// Validate endpoint URL/host against `#22023` banned hosts and SSRF rules
+/// Validate endpoint URL/host against blocked hosts and SSRF rules
 /// (blocks non-loopback IPv4-mapped IPv6, NAT64 well-known prefix, IPv6 zone IDs, and WAN targets when `allow_paid_api=false`).
 pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<String> {
     let trimmed = url.trim();
@@ -606,13 +604,13 @@ pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<St
     for banned in BANNED_PAID_MARKERS {
         if low.contains(banned) {
             return Err(MonolithError::policy_blocked(format!(
-                "banned #22023 route refused: {banned}"
+                "route refused by policy: {banned}"
             )));
         }
     }
     if contains_banned_route_hash(&low) {
         return Err(MonolithError::policy_blocked(
-            "banned #22023 route refused",
+            "route refused by policy",
         ));
     }
     if !allow_paid_api {
@@ -713,7 +711,7 @@ pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<St
     Ok(trimmed.to_string())
 }
 
-/// Validate local/configured model identifier against `#22023` banned/external paid markers.
+/// Validate local/configured model identifier against blocked/external paid markers.
 pub fn validate_model_identifier_policy_safe(model: &str) -> Result<String> {
     let trimmed = model.trim();
     if trimmed.is_empty()
@@ -731,13 +729,13 @@ pub fn validate_model_identifier_policy_safe(model: &str) -> Result<String> {
     for banned in BANNED_PAID_MARKERS {
         if low.contains(banned) {
             return Err(MonolithError::policy_blocked(format!(
-                "banned #22023 model route refused: {banned}"
+                "model route refused by policy: {banned}"
             )));
         }
     }
     if contains_banned_route_hash(&low) {
         return Err(MonolithError::policy_blocked(
-            "banned #22023 model route refused",
+            "model route refused by policy",
         ));
     }
     for paid in EXTERNAL_PAID_API_MARKERS {
@@ -764,7 +762,7 @@ pub fn validate_ip_addr(ip: IpAddr) -> Result<()> {
     }
 }
 
-fn is_vpqn_cgnat_v4(v4: Ipv4Addr) -> bool {
+fn is_cgnat_v4(v4: Ipv4Addr) -> bool {
     let oct = v4.octets();
     oct[0] == 100
         && (oct[1] & 0xC0) == 64
@@ -778,10 +776,10 @@ fn validate_v4(v4: Ipv4Addr) -> Result<()> {
             "disallowed IPv4 range: {v4}"
         )));
     }
-    if v4.is_loopback() || is_vpqn_cgnat_v4(v4) {
+    if v4.is_loopback() || is_cgnat_v4(v4) {
         return Ok(());
     }
-    // Permit RFC1918 private docker bridge only cleanly if 172.16/12? Strict #30187: permit loopback + CGNAT + docker bridge 172.17/16..172.18/16
+    // The remaining permitted IPv4 range is the private 172.16/12 block.
     let o = v4.octets();
     if o[0] == 172 && (16..=31).contains(&o[1]) {
         return Ok(());

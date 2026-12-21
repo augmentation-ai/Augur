@@ -558,14 +558,14 @@ fn rodata_hygiene_protected_paths_and_private_bind_refused() {
     assert!(!bind_err.message.contains(concat!("172.18", ".0.1")));
     let prov_err = validate_nvidia_nemotron_provenance("invalid/model", Some("mit")).unwrap_err();
     assert_eq!(prov_err.exit_code, 65);
-    assert!(!prov_err.message.contains("30579"));
+    assert!(!prov_err.message.contains('#'));
 }
 
 #[test]
 fn seat1_security_atomicity_and_http_regressions() {
     let _gate_guard = ReadonlyGateClearGuard::acquire_cleared();
 
-    // P1-1: origin_policy provenance & missing pack enforced on serve entrypoints
+    // origin_policy provenance & missing pack enforced on serve entrypoints
     let dir = temp_dir("seat1");
     let model = "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4";
     let pack_s = dir.join("pack_s");
@@ -588,7 +588,7 @@ fn seat1_security_atomicity_and_http_regressions() {
             .exit_code,
         65
     );
-    // Astra P1-1 & P2-1: stale manifest.json digest, missing weights.bin, and missing SHA256SUMS -> rc=65
+    // stale manifest.json digest, missing weights.bin, and missing SHA256SUMS -> rc=65
     let tamper_pack = dir.join("pack_tamper");
     let _ = write_test_verified_pack(&tamper_pack, model, 56);
     let orig_manifest = fs::read_to_string(tamper_pack.join("manifest.json")).unwrap();
@@ -605,7 +605,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         65
     );
     fs::write(tamper_pack.join("manifest.json"), orig_manifest).unwrap();
-    // Astra -04 inventory.py: listed in SHA256SUMS but missing on disk (selected & unselected) -> rc=65
+    // listed in SHA256SUMS but missing on disk (selected & unselected) -> rc=65
     for missing_exp in ["expert_2_0.bin", "expert_2_1.bin"] {
         let ep = tamper_pack.join(missing_exp);
         let saved_exp = fs::read(&ep).unwrap();
@@ -638,7 +638,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         65
     );
 
-    // Extra P2-2: nvfp4_matvec rejects (fp8 * tensor_scale) overflow even for x=[0.0; 16]
+    // nvfp4_matvec rejects (fp8 * tensor_scale) overflow even for x=[0.0; 16]
     let mut ovf_blk = [0_u8; 9];
     ovf_blk[8] = 0x40;
     for xv in [[0.25_f32; 16], [0.0_f32; 16]] {
@@ -650,7 +650,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         );
     }
 
-    // Astra P1-2 & Extra P3: independent (d + 2*d_state)*d_conv conv1d channels + d_state > d
+    // independent (d + 2*d_state)*d_conv conv1d channels + d_state > d
     let mut wide_cfg = NemotronConfig::tiny_synthetic();
     wide_cfg.hidden_size = 16;
     wide_cfg.num_attention_heads = 2;
@@ -685,7 +685,7 @@ fn seat1_security_atomicity_and_http_regressions() {
     };
     assert!(wide_m.forward_token(1, &mut wide_st, 1, false).is_ok());
 
-    // P1-2 & Extra P2-1: RFC 8259 JSON escaping + strict messages validation
+    // RFC 8259 JSON escaping + strict messages validation
     for prompt in ["break\\", "a\nb", "q\"r\t\x08"] {
         let esc = prompt
             .replace('\\', "\\\\")
@@ -713,7 +713,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         assert!(strict_json_parse(resp400.as_bytes()).is_ok());
     }
 
-    // P1-3: Atomic HybridState rollback on forward_token MoE tamper
+    // Atomic HybridState rollback on forward_token MoE tamper
     let mut cfg = NemotronConfig::tiny_synthetic();
     cfg.num_experts = 2;
     cfg.num_experts_per_tok = 1;
@@ -842,7 +842,7 @@ fn seat1_security_atomicity_and_http_regressions() {
     let clean_logits = mdl.forward_token(5, &mut st_clean, 1, false).unwrap();
     assert_eq!(retry_logits, clean_logits);
 
-    // P1-4: safe nvfp4_dot_dispatch + non-panicking scalar + Inf quantization refusal
+    // safe nvfp4_dot_dispatch + non-panicking scalar + Inf quantization refusal
     assert_eq!(nvfp4_dot_scalar_f64(&[0u8; 9], &[], 1.0), 0.0);
     assert_eq!(
         nvfp4_dot_dispatch(&[0u8; 9], &[], 1.0, Nvfp4SimdTier::Avx512F),
@@ -855,7 +855,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         65
     );
 
-    // P1-5: base_dir escape refusal & callback Err cache wipe
+    // base_dir escape refusal & callback Err cache wipe
     let esc_dir = dir.join("esc");
     fs::create_dir_all(&esc_dir).unwrap();
     let dummy_h = sha256_hex(b"x");
@@ -870,7 +870,7 @@ fn seat1_security_atomicity_and_http_regressions() {
     assert_eq!(cb_err.exit_code, 65);
     assert_eq!(reg2.verified_cache_len(), 0);
 
-    // P1-6: scoped IPv6 refusal & HTTP smuggling/oversize JSON responses
+    // scoped IPv6 refusal & HTTP smuggling/oversize JSON responses
     assert_eq!(
         validate_private_http_bind("[::1%1]:8080").unwrap_err().exit_code,
         65
@@ -909,7 +909,7 @@ fn seat1_security_atomicity_and_http_regressions() {
     assert!(strict_json_parse(json405.as_bytes()).is_ok());
     srv_h.join().unwrap();
 
-    // Extra P1-3: Unix socket oversized request returns JSON payload_too_large
+    // Unix socket oversized request returns JSON payload_too_large
     let over_sock = dir.join("over.sock");
     let over_sock_srv = over_sock.clone();
     let pack_over = pack_s.clone();
@@ -932,7 +932,7 @@ fn seat1_security_atomicity_and_http_regressions() {
     assert!(strict_json_parse(u_over_resp.trim().as_bytes()).is_ok());
     over_h.join().unwrap();
 
-    // P1-7: Unix socket must not clobber regular file
+    // Unix socket must not clobber regular file
     let sentinel = dir.join("sentinel.txt");
     fs::write(&sentinel, b"keep_me").unwrap();
     assert_eq!(
@@ -941,7 +941,7 @@ fn seat1_security_atomicity_and_http_regressions() {
     );
     assert_eq!(fs::read(&sentinel).unwrap(), b"keep_me");
 
-    // P2-1: Config numeric validation & sampling tie/NaN edges
+    // Config numeric validation & sampling tie/NaN edges
     let mut bad_cfg = NemotronConfig::tiny_synthetic();
     bad_cfg.rms_norm_eps = 0.0;
     assert_eq!(bad_cfg.validate().unwrap_err().exit_code, 65);
@@ -963,7 +963,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         65
     );
 
-    // Astra P1-6: non-finite scales and reserved FP8 NaN byte 0x7F rejected
+    // non-finite scales and reserved FP8 NaN byte 0x7F rejected
     for bad_scale in [f32::NAN, f32::INFINITY] {
         assert_eq!(
             nvfp4_matvec(&[0x38; 9], 1, 16, &[1.0; 16], bad_scale, 1)
@@ -981,7 +981,7 @@ fn seat1_security_atomicity_and_http_regressions() {
         65
     );
 
-    // Astra P1-3: MoE normalized sigmoid weight (logits [2,0] -> 0.6378903113) + LatentMoE
+    // MoE normalized sigmoid weight (logits [2,0] -> 0.6378903113) + LatentMoE
     let mut m_cfg = NemotronConfig::tiny_synthetic();
     m_cfg.hidden_size = 16;
     m_cfg.num_attention_heads = 2;
@@ -1032,7 +1032,7 @@ fn seat1_security_atomicity_and_http_regressions() {
     let expected_w = sig / (sig + 0.5);
     assert!((implied - expected_w).abs() < 1e-5, "implied={implied} expected={expected_w}");
 
-    // Astra P2-3: max_position_embeddings limit enforced before state mutation
+    // max_position_embeddings limit enforced before state mutation
     mdl.cfg.max_position_embeddings = 2;
     let mut pos_st = mdl.new_state();
     assert!(mdl.forward_token(2, &mut pos_st, 1, false).is_ok());
@@ -1520,7 +1520,7 @@ fn kv_page_augkvpg1_rope_stitch_and_memory_trie_speculative() {
     let attached_logits = mdl.forward_token(2, &mut st, 1, false).unwrap();
     assert_eq!(attached_logits, expected_logits);
 
-    // Lossless MemoryTrie speculative drafting 100% token-for-token equivalence
+    // Lossless MemoryTrie speculative drafting token-for-token equivalence
     let base_text = mdl.generate_text("hello", &tok, 4).unwrap();
     let mut trie = MemoryTrie::new();
     let mut full = tok.encode("hello");

@@ -1259,7 +1259,7 @@ impl NemotronModel {
     }
 
     /// Deterministic lossless `MemoryTrie` speculative drafting matching `generate_text`
-    /// 100% token-for-token with `(drafted, accepted)` telemetry.
+    /// token-for-token with `(drafted, accepted)` telemetry.
     #[allow(clippy::too_many_arguments)]
     pub fn generate_speculative_with_state(
         &mut self,

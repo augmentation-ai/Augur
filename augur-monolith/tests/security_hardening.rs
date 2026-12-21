@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Regression tests for augur-monolith-security-hardening-01-20261219.
+// Regression tests for monolith security hardening.
 
 use augur::daemon::{serve_unix_socket_once_or_until_stop, DaemonCoordinator};
 use augur::mesh::peer::{endpoint, Pool};
@@ -51,7 +51,7 @@ fn sec_t2_009_peer_empty_dispatch_and_cgnat_boundaries() {
 }
 
 #[test]
-fn sec_r4_strict_json_parse_linear_utf8_and_rfc8259_numbers() {
+fn strict_json_parse_linear_utf8_and_rfc8259_numbers() {
     let big_str = format!(r#"{{"s":"{}"}}"#, "a".repeat(32_768));
     let small_str = format!(r#"{{"s":"{}"}}"#, "a".repeat(4_096));
 
@@ -86,7 +86,7 @@ fn sec_r4_strict_json_parse_linear_utf8_and_rfc8259_numbers() {
 }
 
 #[test]
-fn sec_r4_read_regular_nofollow_bare_relative_not_isolation_error() {
+fn read_regular_nofollow_bare_relative_not_isolation_error() {
     let err = read_regular_nofollow(Path::new("nonexistent_bare_relative_sec_test.txt"))
         .expect_err("missing bare relative file returns error");
     assert_eq!(
@@ -97,7 +97,7 @@ fn sec_r4_read_regular_nofollow_bare_relative_not_isolation_error() {
 }
 
 #[test]
-fn sec_r4_ssrf_rejects_dot_local_cgnat_edges_and_ula() {
+fn ssrf_rejects_dot_local_cgnat_edges_and_ula() {
     for bad in [
         "http://metadata.local:8080",
         concat!("http://100.64", ".0.0:8080"),
@@ -126,7 +126,7 @@ fn sec_r4_ssrf_rejects_dot_local_cgnat_edges_and_ula() {
 }
 
 #[test]
-fn sec_r4_checkpoint_allows_prose_quoted_colon_but_rejects_json() {
+fn checkpoint_allows_prose_quoted_colon_but_rejects_json() {
     let mut emitter = TurnCheckpointEmitter::new("turn-sec", 0, 10);
     let ok = emitter
         .emit(r#"Update: user asked for "status": green today"#, 100)

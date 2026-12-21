@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://augmentationai.com/schemas/augur/progression-ledger.v1.schema.json",
   "title": "AugurProgressionLedgerEntry",
-  "description": "Append-only hash-chained, receipt-backed progression ledger entry for Augur (Decision #30079).",
+  "description": "Append-only hash-chained, receipt-backed progression ledger entry for Augur.",
   "type": "object",
   "additionalProperties": false,
   "required": [

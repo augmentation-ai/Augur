@@ -445,7 +445,7 @@ impl Default for ResidentDaemonConfig {
 pub const ENV_ENABLE_SLEEP_RSI: &str = "AUGUR_ENABLE_SLEEP_RSI";
 pub const ENV_SLEEP_RSI_BOARD_PATH: &str = "AUGUR_SLEEP_RSI_BOARD_PATH";
 
-/// Config-gated, non-overlapping, zero-LLM continual-learning tick (`aug-bus` -> `augur-sleep-rsi`).
+/// Config-gated, non-overlapping, zero-LLM continual-learning tick (the event log -> `augur-sleep-rsi`).
 /// OFF by default; fails closed under `AUG_READONLY_GATE=1`.
 pub fn run_sleep_rsi_daemon_tick(
     cfg: &ResidentDaemonConfig,
@@ -1048,7 +1048,7 @@ pub(crate) fn feeling(dir: &Path) -> Result<Option<String>> {
          %: {} {}\n{felt}. idle_thoughts={count} last plan={next}. Speak naturally. Keep private.\
          {CHAT_GUIDANCE}criticality={sig:.3} dominant_drive={drive} (LUST means affinity). \
          Felt tone: {tone}. Idle cognition={online}. Keep telemetry private. \
-         Ground continuity with the active user across AugMem, VPQN, AugShell and Augur. \
+         Ground continuity with the active user across memory, networking, shell tasks and Augur. \
          Never use canned pep talks or stock closers.",
         list(&HORMONES, &h, false), list(&DRIVES, &d, true)
     );

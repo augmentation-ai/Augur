@@ -1348,7 +1348,7 @@ fn test_web_search_raw_gt_encoded_split_and_long_sentence() {
     let link = "https://arxiv.org/abs/2501.12345v1";
     let ts = "2025-01-01T10:00:00Z";
 
-    // WSL-R2-01: literal '>' and '&gt;' in raw Atom XML match flattened output identically.
+    // literal '>' and '&gt;' in raw Atom XML match flattened output identically.
     let flat = run_arxiv(&format!(
         "{link} Results for p > 1 {ts} Convergence when x > y and y &lt; z."
     ));
@@ -1362,13 +1362,13 @@ fn test_web_search_raw_gt_encoded_split_and_long_sentence() {
     assert_eq!(atom_esc, flat);
     assert_eq!(atom_lit, flat);
 
-    // WSL-R2-02: entity straddling char-90 boundary is decoded once before splitting.
+    // entity straddling char-90 boundary is decoded once before splitting.
     let prefix = "測".repeat(88);
     let tail = "境".repeat(23);
     let enc_raw = format!("{link} {ts} {prefix}x&lt;y{tail}");
     assert_eq!(run_arxiv(&enc_raw), run_arxiv(&enc_raw.replace("&lt;", "<")));
 
-    // WSL-R2-03: long first sentence (>100 chars) overflows cleanly into snippet with zero loss.
+    // long first sentence (>100 chars) overflows cleanly into snippet with zero loss.
     let sentence = "An estimate for the decay of the solutions to the diffusion equation with rough initial conditions holds only for p > 1.";
     let out_long = run_arxiv(&format!("{link} {ts} {sentence} This bound is sharp."));
     assert!(
@@ -1413,13 +1413,13 @@ fn test_web_search_single_pass_and_numeric_entities() {
     let link = "https://arxiv.org/abs/2501.12345v1";
     let ts = "2025-01-01T10:00:00Z";
 
-    // WSL-R3-02: single-pass decoding keeps literal &lt; / &gt; intact.
+    // single-pass decoding keeps literal &lt; / &gt; intact.
     let src = "XML symbols &amp;lt; and &amp;gt;";
     let expected = format!("1. XML symbols &lt; and &gt; | ({link})");
     assert_eq!(raw_title(src), expected);
     assert_eq!(run_arxiv(&format!("{link} {ts} {src}")), expected);
 
-    // WSL-R3-01: valid decimal and hexadecimal numeric references decode on both paths
+    // valid decimal and hexadecimal numeric references decode on both paths
     // (including across char-90 split) while invalid references stay verbatim.
     let named = raw_title("A &lt; B &gt; C");
     assert!(named.contains("A < B > C"), "{named}");

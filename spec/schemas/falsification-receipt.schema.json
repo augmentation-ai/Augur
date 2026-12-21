@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://augmentationai.com/schemas/augur/falsification-receipt.schema.json",
   "title": "AugurFalsificationReceipt",
-  "description": "Mandatory Stage 0-5 deterministic verification receipt across all 4 #25965 gates + #25967 safety gate (ADR 0008). Distinguishes Stage 0 oracle_calibration from Stage 1-5 unmocked stage_gate runs and enforces strict if/then pass bindings.",
+  "description": "Mandatory Stage 0-5 deterministic verification receipt across four performance gates and the safety gate (ADR 0008). Distinguishes Stage 0 oracle_calibration from Stage 1-5 unmocked stage_gate runs and enforces strict if/then pass bindings.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -34,7 +34,7 @@
         "mcnemar_p",
         "bootstrap_ci_low",
         "retention_regressions",
-        "jev_receipt_sha256"
+        "scripted_tool_receipt_sha256"
       ],
       "properties": {
         "passed": { "type": "boolean" },
@@ -43,7 +43,7 @@
         "mcnemar_p": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
         "bootstrap_ci_low": { "type": "number" },
         "retention_regressions": { "type": "integer", "minimum": 0 },
-        "jev_receipt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        "scripted_tool_receipt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
       },
       "if": {
         "type": "object",
@@ -140,13 +140,13 @@
     "gate4_minds_eye": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["passed", "paired_n", "spatial_delta", "mcnemar_p", "jev_receipt_sha256"],
+      "required": ["passed", "paired_n", "spatial_delta", "mcnemar_p", "scripted_tool_receipt_sha256"],
       "properties": {
         "passed": { "type": "boolean" },
         "paired_n": { "type": "integer", "minimum": 0 },
         "spatial_delta": { "type": "number" },
         "mcnemar_p": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-        "jev_receipt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        "scripted_tool_receipt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
       },
       "if": {
         "type": "object",

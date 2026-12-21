@@ -228,7 +228,7 @@ fn rewrite_manifest_and_sums(dir: &Path, old_manifest: &str, new_manifest: &str)
 }
 
 #[test]
-fn test_30579_origin_and_manifest_strictness() {
+fn test_origin_and_manifest_strictness() {
     assert!(validate_gpt_oss_origin("openai/gpt-oss-20b", Some("Apache-2.0")).is_ok());
     assert!(validate_gpt_oss_origin("openai/gpt-oss-120b", Some("apache-2.0")).is_ok());
 
@@ -745,8 +745,8 @@ fn test_large_201k_tokenizer_fast_json() {
 }
 
 #[test]
-fn test_rodata_hygiene_hashed_30579_markers_and_private_bind_parity() {
-    // All #30579 banned routes must fail closed rc=65 with hashed comparison
+fn test_rodata_hygiene_hashed_markers_and_private_bind_parity() {
+    // All banned routes must fail closed rc=65 with hashed comparison
     let routes = [
         concat!("open", "router"),
         concat!("crou", "ton"),
@@ -760,7 +760,7 @@ fn test_rodata_hygiene_hashed_30579_markers_and_private_bind_parity() {
         assert_eq!(err.code, "banned_route_refused");
     }
 
-    // All #30579 banned origin markers (including mixed case & yi token boundary) must fail rc=65
+    // All banned origin markers (including mixed case & yi token boundary) must fail rc=65
     let origins = [
         "deepseek-v3",
         "Qwen2.5-72B",
@@ -781,16 +781,16 @@ fn test_rodata_hygiene_hashed_30579_markers_and_private_bind_parity() {
         let err = validate_gpt_oss_origin(org, Some("Apache-2.0")).unwrap_err();
         assert_eq!(err.exit_code, 65, "expected rc=65 for origin {org}");
         assert_eq!(err.code, "disallowed_origin_blocked");
-        assert!(!err.message.contains("30579"));
+        assert!(!err.message.contains('#'));
     }
 
     // Non-banned partial token containing "yi" must NOT trip banned_route / origin check (falls through to allowlist)
     let allow_err = validate_gpt_oss_origin("myorg/yikes-model", Some("Apache-2.0")).unwrap_err();
     assert_eq!(allow_err.code, "origin_not_allowlisted");
-    assert!(!allow_err.message.contains("30579"));
+    assert!(!allow_err.message.contains('#'));
     let miss_err = validate_gpt_oss_origin("", Some("Apache-2.0")).unwrap_err();
     assert_eq!(miss_err.code, "missing_model_id");
-    assert!(!miss_err.message.contains("30579"));
+    assert!(!miss_err.message.contains('#'));
 
     // Private bind errors must never disclose internal bridge IP string
     let bad_err = validate_http_bind_addr(concat!("192.168", ".1.50:8080")).unwrap_err();
@@ -1223,7 +1223,7 @@ fn test_kv_page_augkvpg1_verify_rope_stitch_and_memory_trie_speculative() {
         assert!((rebased.k_values[half + i] - exp1).abs() <= 1e-5);
     }
 
-    // 3. Lossless MemoryTrie speculative drafting 100% token-for-token parity
+    // 3. Lossless MemoryTrie speculative drafting token-for-token parity
     let opts = GenerateOptions {
         max_tokens: 4,
         threads: 1,
