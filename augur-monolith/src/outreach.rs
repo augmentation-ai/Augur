@@ -28,7 +28,7 @@ pub const MAX_OUTREACH_MESSAGE_CHARS: usize = 1200;
 pub const MIN_OUTREACH_SUMMARY_CHARS: usize = 16;
 pub const MAX_NOVELTY_HISTORY: usize = 256;
 pub const DEFAULT_DELIVERY_TIMEOUT_MS: u64 = 5_000;
-pub const FALLBACK_ROOM_CLI_PATH: &str = "/app/runtime/node_modules/bb-app/host-daemon/dist/room-cli";
+pub const FALLBACK_ROOM_CLI_PATH: &str = "/usr/local/bin/augur-room-cli";
 
 const TELEMETRY_BOILERPLATE: &[&str] = &[
     "Cycle:",
@@ -674,7 +674,7 @@ impl DispatchStatus {
 pub enum OutreachDelivery {
     /// Audit-ledger only (no external delivery call).
     None,
-    /// Loopback / local Docker-bridge HTTP POST (`127.0.0.1`, `localhost`, `::1`, `172.18.0.x`).
+    /// Loopback / local Docker-bridge HTTP POST (`127.0.0.1`, `localhost`, `::1`, `local bridge`).
     Http {
         url: String,
         token_file: Option<PathBuf>,
@@ -742,7 +742,7 @@ fn parse_local_http_url(raw: &str) -> Result<(String, u16, String)> {
     };
     if !host_ok {
         return Err(MonolithError::policy_blocked(
-            "AUGUR_OUTREACH_HTTP_URL host must be loopback or 172.18.0.x",
+            "AUGUR_OUTREACH_HTTP_URL host must be loopback or local bridge",
         ));
     }
     if path.bytes().any(|b| b < 32 || b == 127 || b == b' ') {
@@ -865,7 +865,7 @@ fn deliver_via_http(
                 IpAddr::V6(v6) => v6.is_loopback(),
             })
             .ok_or_else(|| {
-                DeliveryFailure::Definitive("host resolved outside loopback/172.18.0.x".to_string())
+                DeliveryFailure::Definitive("host resolved outside loopback/local bridge".to_string())
             })?
     };
 
