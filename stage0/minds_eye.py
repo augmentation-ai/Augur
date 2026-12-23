@@ -171,7 +171,7 @@ def _solve_path_counterfactual(seed_idx: int) -> tuple[bool, bool, dict[str, Any
 
 
 def build_gate4_tsvs(mode: str = "positive", n_items: int = 60) -> tuple[str, str, list[dict[str, Any]]]:
-    """Run N >= 60 paired spatial counterfactual tasks and emit scripted-tool TSVs + sample scenes."""
+    """Run N >= 60 paired spatial counterfactual tasks and emit sample scenes and TSV input for scripted tools."""
     if n_items < 60:
         raise ValueError("Gate 4 requires paired_n >= 60")
     solvers = (

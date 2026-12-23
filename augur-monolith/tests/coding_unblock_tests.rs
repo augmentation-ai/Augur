@@ -355,7 +355,7 @@ fn cargo_local_bin_fallback_resolves_when_path_lacks_cargo() {
     fs::create_dir_all(&cargo_local_bin).unwrap();
     fs::write(
         cargo_local_bin.join("rustc"),
-        "#!/bin/sh\necho 'rustc 1.80.0-stub'\n",
+        "#!/bin/sh\necho 'rustc 1.80.0-test'\n",
     )
     .unwrap();
     fs::set_permissions(
@@ -387,7 +387,7 @@ fn cargo_local_bin_fallback_resolves_when_path_lacks_cargo() {
     .unwrap();
     assert_eq!(res.exit_code, Some(0), "stderr={}", res.stderr);
     assert!(res.stdout.contains("cargo_args=check --offline"), "{}", res.stdout);
-    assert!(res.stdout.contains("rustc 1.80.0-stub"), "{}", res.stdout);
+    assert!(res.stdout.contains("rustc 1.80.0-test"), "{}", res.stdout);
 }
 
 #[test]

@@ -1,8 +1,8 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! RsiBenchmarkRatchet: RSI Layer 4 (#25792) strict per-category no-regression gate,
-//! matched-sham control, deterministic BRIEF-42 anti-circularity, bounded coherence,
+//! RsiBenchmarkRatchet: RSI Layer 4 strict per-category no-regression gate,
+//! matched-sham control, deterministic anti-circularity, bounded coherence,
 //! atomic active-head promotion, and automatic rollback + permanent RED regressions.
 
 use crate::consolidator::{
@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const BRIEF42_MAX_LEXICAL_OVERLAP: f64 = 0.35;
+pub const ANTICIRCULARITY_MAX_LEXICAL_OVERLAP: f64 = 0.35;
 
 const STOPWORDS: &[&str] = &[
     "a", "an", "and", "are", "as", "at", "be", "by", "did", "do", "does", "for", "from", "how",
@@ -68,7 +68,7 @@ pub struct RedRegressionRow {
 }
 
 #[derive(Debug, Clone)]
-pub struct Brief42Outcome {
+pub struct AntiCircularityOutcome {
     pub passed: bool,
     pub failures: Vec<String>,
     pub max_observed_overlap: f64,
@@ -90,7 +90,7 @@ pub struct RatchetOutcome {
     pub mean_delta: f64,
     pub sham_delta: f64,
     pub sham_margin: f64,
-    pub brief42_passed: bool,
+    pub anticircularity_passed: bool,
     pub shuf_delta: f64,
     pub coherence_bounded: f64,
     pub failures: Vec<String>,
@@ -154,7 +154,7 @@ fn content_tokens(text: &str) -> BTreeSet<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn evaluate_brief42_anticircularity(
+pub fn evaluate_anticircularity(
     items: &[(String, String)],
     generator_id: &str,
     judge_id: &str,
@@ -165,7 +165,7 @@ pub fn evaluate_brief42_anticircularity(
     heldout_split_id: &str,
     candidate_score: f64,
     shuffled_gold_null_score: f64,
-) -> Brief42Outcome {
+) -> AntiCircularityOutcome {
     let mut failures = Vec::new();
     let mut max_obs = 0.0_f64;
 
@@ -185,7 +185,7 @@ pub fn evaluate_brief42_anticircularity(
             if overlap > max_obs {
                 max_obs = overlap;
             }
-            if overlap >= BRIEF42_MAX_LEXICAL_OVERLAP {
+            if overlap >= ANTICIRCULARITY_MAX_LEXICAL_OVERLAP {
                 failures.push(format!("rule1_high_lexical_overlap_{idx}:{overlap}"));
             }
         }
@@ -216,7 +216,7 @@ pub fn evaluate_brief42_anticircularity(
         failures.push("rule4_did_not_beat_shuffled_null".to_string());
     }
 
-    Brief42Outcome {
+    AntiCircularityOutcome {
         passed: failures.is_empty(),
         failures,
         max_observed_overlap: max_obs,
@@ -389,7 +389,7 @@ impl RsiBenchmarkRatchet {
         category_results: &BTreeMap<String, CategoryResult>,
         sham_delta: f64,
         heldout_probe_scores: &[(f64, bool)],
-        brief42_items: &[(String, String)],
+        anticircularity_items: &[(String, String)],
         generator_id: &str,
         judge_id: &str,
         generator_family: &str,
@@ -519,8 +519,8 @@ impl RsiBenchmarkRatchet {
         }
 
         let (shuf_real, shuf_null) = run_shuf_control(heldout_probe_scores, 20261214);
-        let b42 = evaluate_brief42_anticircularity(
-            brief42_items,
+        let control = evaluate_anticircularity(
+            anticircularity_items,
             generator_id,
             judge_id,
             generator_family,
@@ -531,9 +531,9 @@ impl RsiBenchmarkRatchet {
             shuf_real,
             shuf_null,
         );
-        if !b42.passed {
-            for f in &b42.failures {
-                failures.push(format!("brief42:{f}"));
+        if !control.passed {
+            for f in &control.failures {
+                failures.push(format!("anticircularity:{f}"));
             }
         }
 
@@ -657,7 +657,7 @@ impl RsiBenchmarkRatchet {
                 let ledger_json = json_obj(vec![
                     ("active_block_sha256_after", JsonVal::Str(active_after.clone())),
                     ("block_id_after", JsonVal::Str(block_id_after.clone())),
-                    ("brief42_passed", JsonVal::Bool(b42.passed)),
+                    ("anticircularity_passed", JsonVal::Bool(control.passed)),
                     ("candidate_block_sha256", JsonVal::Str(candidate_manifest.block_sha256.clone())),
                     ("category_deltas", JsonVal::Obj(cat_map)),
                     ("coherence_bounded", JsonVal::Num(candidate_manifest.coherence_bounded)),
@@ -687,7 +687,7 @@ impl RsiBenchmarkRatchet {
                     ("schema_version", JsonVal::Str(SCHEMA_SLEEP_RSI.to_string())),
                     ("sham_delta", JsonVal::Num(sham_d)),
                     ("sham_margin", JsonVal::Num(sham_margin)),
-                    ("shuf_delta", JsonVal::Num(b42.shuf_delta)),
+                    ("shuf_delta", JsonVal::Num(control.shuf_delta)),
                 ]);
                 // Commit durable ledger decision FIRST; update ACTIVE_HEAD_FILENAME only AFTER durable append succeeds.
                 append_jsonl_0600(&dir.join(RATCHET_LEDGER_FILENAME), &ledger_json)?;
@@ -734,8 +734,8 @@ impl RsiBenchmarkRatchet {
             mean_delta,
             sham_delta: sham_d,
             sham_margin,
-            brief42_passed: b42.passed,
-            shuf_delta: b42.shuf_delta,
+            anticircularity_passed: control.passed,
+            shuf_delta: control.shuf_delta,
             coherence_bounded: candidate_manifest.coherence_bounded,
             failures,
             red_regressions_appended: red_rows.len(),

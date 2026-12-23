@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Live Spine Wire-up:
-//! - Fail-closed Pass 1B graduated bundle verification matching `real_gpu_imprinter.py`:
+//! - Verify the model bundle before loading it.
 //!   `releases/current_run.json == RELEASED`, `SHA256SUMS` + zero unpinned files,
 //!   10-prompt embedded graduation gate + `graduation_report.json` parity,
 //!   SafeTensors headers (`lm_head`/`embed_tokens` + `model.norm`), `liquid_blocks.{jsonl,bin}`
@@ -2343,7 +2343,7 @@ fn verify_graduation_contract(
     Ok(())
 }
 
-/// Fail-closed Pass 1B release verifier matching `stage1/real_gpu_imprinter.py:verify_exported_bundle`.
+/// Verify the exported model bundle before use.
 pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
     let clean_dir = assert_isolated_store_path(bundle_dir)?;
     let dir_meta = fs::symlink_metadata(&clean_dir).map_err(|e| {
@@ -5150,7 +5150,7 @@ fn reject_forbidden_state_path(path: &Path) -> Result<PathBuf> {
     let low = checked.to_string_lossy().to_ascii_lowercase();
     if low.contains("aug-bus") || low.contains("board.jsonl") {
         return Err(MonolithError::isolation_blocked(
-            "direct aug-bus/board.jsonl access prohibited inside worker state_dir",
+            "direct event log access prohibited inside worker state_dir",
         ));
     }
     if path.is_relative() {
@@ -5494,7 +5494,7 @@ fn load_episodes_and_turns(
     Ok((out_eps, recent_turns))
 }
 
-fn load_factory_lessons_ranked(dir: &Path, query: &str) -> Result<Vec<String>> {
+fn load_task_history_ranked(dir: &Path, query: &str) -> Result<Vec<String>> {
     if !is_technical_or_engineering_query(query) {
         return Ok(Vec::new());
     }
@@ -5858,7 +5858,7 @@ fn turns_char_total(turns: &[(String, String)]) -> usize {
         .sum()
 }
 
-/// Load Plane 1 episodes, per-thread turns, distilled factory lessons, and verified identity
+/// Load Plane 1 episodes, per-thread turns, distilled task history, and verified identity
 /// facts from an isolated state dir (`--state-dir` / `AUGUR_STATE_DIR` / `$HOME/.local/state/augur`),
 /// strictly bounded by `AUGUR_DYNAMIC_CONTEXT_CHARS` (default `480`).
 pub fn load_state_memory_context(
@@ -5923,7 +5923,7 @@ pub fn load_state_memory_context(
     }
 
     let (eps, turns) = load_episodes_and_turns(&dir, thread_id, query)?;
-    let factory = load_factory_lessons_ranked(&dir, query)?;
+    let factory = load_task_history_ranked(&dir, query)?;
 
     let non_empty_other =
         usize::from(!turns.is_empty()) + usize::from(!eps.is_empty()) + usize::from(!factory.is_empty());
@@ -7035,7 +7035,7 @@ fn load_real_eval_results(path: &Path) -> Result<(BTreeMap<String, CategoryResul
     Ok((cats, sham_delta))
 }
 
-/// Run periodic read-only `aug-bus` distillation + cursor-advancing shadow-gated `augur_sleep_rsi` cycle.
+/// Run periodic read-only the event log distillation + cursor-advancing shadow-gated `augur_sleep_rsi` cycle.
 pub fn run_spine_learning_cycle(cfg: &SpineCycleConfig) -> Result<JsonValue> {
     let clean_board = assert_isolated_store_path(&cfg.board_path)?;
     let clean_state = assert_isolated_store_path(&cfg.state_dir)?;

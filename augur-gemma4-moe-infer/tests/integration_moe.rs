@@ -562,7 +562,7 @@ fn fixture_with_tower(
             f32_to_le_bytes(&[0.95]),
         ));
 
-        // Fused 3D SafeTensors MoE tensors for real augur-cpu-ripper E2E
+        // Fused 3D SafeTensors MoE tensors for end-to-end bundle tests
         let gu_vals = det_vec(num_experts * 2 * moe_inter * hidden, seed_base + 41, 0.2);
         let dn_vals = det_vec(num_experts * hidden * moe_inter, seed_base + 42, 0.2);
         owned_tensors.push((
@@ -928,12 +928,12 @@ fn test_threads_1_vs_4_exact_parity_and_parted_jsonl_equivalence() {
 
 #[cfg(unix)]
 #[test]
-fn test_fail_closed_30579_tamper_symlinks_and_bad_config() {
+fn test_fail_closed_tamper_symlinks_and_bad_config() {
     let tmp = TempDir::new("sec");
     let (hf_dir, moe_dir, dense_dir) =
         build_synthetic_moe_fixture(&tmp.path, "google/gemma-4-26B-A4B-it", false);
 
-    // 1. #30579 banned origin in config.json
+    // 1. banned origin in config.json
     let bad_hf = tmp.path.join("bad_hf");
     fs::create_dir_all(&bad_hf).unwrap();
     let orig_cfg = fs::read_to_string(hf_dir.join("config.json")).unwrap();
@@ -1256,10 +1256,10 @@ fn test_router_sensitivity_and_group128_base2bit_nonmultiple_cols() {
 }
 
 #[test]
-fn test_p2_1_sampling_validation_fail_closed_public_and_cli() {
+fn test_sampling_validation_fail_closed_public_and_cli() {
     use augur_gemma4_moe_infer::model::{sample_token, validate_sampling_params};
 
-    let tmp = TempDir::new("sampling_p2_1");
+    let tmp = TempDir::new("sampling_bounds");
     let (hf_dir, moe_dir, _) =
         build_synthetic_moe_fixture(&tmp.path, "google/gemma-4-26B-A4B-it", false);
     let eng = Gemma4MoeEngine::load_with_threads(&hf_dir, &moe_dir, None, 1).unwrap();
@@ -4599,11 +4599,11 @@ fn test_turbo_decoupled_hot_mmap_lru_capacity_vs_tamper() {
 }
 
 #[test]
-fn test_rodata_hygiene_hashed_30579_origin_route_policy_and_http_bind_msg() {
+fn test_rodata_hygiene_hashed_origin_route_policy_and_http_bind_msg() {
     use augur_gemma4_moe_infer::model::validate_http_bind_addr;
     use augur_gemma4_moe_infer::security::validate_model_origin_and_routes;
 
-    // 1. All #30579 banned routes still fail closed rc=65 via hashed matching (case-insensitive)
+    // 1. All banned routes still fail closed rc=65 via hashed matching (case-insensitive)
     for bad_route in [
         concat!("Open", "Router/google-gemma"),
         concat!("Crou", "ton-proxy/v1"),
@@ -4614,7 +4614,7 @@ fn test_rodata_hygiene_hashed_30579_origin_route_policy_and_http_bind_msg() {
         assert_eq!(err.code, "banned_route_refused");
     }
 
-    // 2. All #30579 banned origins still fail closed rc=65 (including token-boundary yi / yi-)
+    // 2. All banned origins still fail closed rc=65 (including token-boundary yi / yi-)
     for bad_origin in [
         "DeepSeek-R1-Distill",
         "Qwen/Qwen3-MoE",
@@ -4660,7 +4660,7 @@ fn test_rodata_hygiene_hashed_30579_origin_route_policy_and_http_bind_msg() {
     // 5. Origin policy errors omit internal policy IDs; invalid_quant_code omits encoding jargon
     let e_org = validate_model_origin_and_routes("model_id", "Qwen/Qwen3").unwrap_err();
     assert!(
-        !e_org.message.contains("30579"),
+        !e_org.message.contains('#'),
         "origin policy error leaked policy id: {}",
         e_org.message
     );
@@ -5106,7 +5106,7 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
     assert_eq!(err_inner_sha.exit_code, 65);
     assert_eq!(err_inner_sha.code, "kv_page_inner_sha_mismatch");
 
-    // 4. Lossless Memory-Trie Speculative Decoding: 100% exact token-for-token equivalence
+    // 4. Lossless Memory-Trie Speculative Decoding: exact token-for-token equivalence
     let prompt_spec = vec![1u32, 3, 4];
     let (base_greedy, _) = eng.generate_with_telemetry(&prompt_spec, 12, 0.0, 1.0, 7).unwrap();
     let (base_seeded, _) = eng.generate_with_telemetry(&prompt_spec, 12, 0.7, 0.9, 42).unwrap();
@@ -5141,7 +5141,7 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
         .unwrap();
     assert_eq!(spec_seeded, base_seeded, "seeded sampling with trie must be 100% exact");
 
-    // 5. Astra Seat 2 regression suite:
+    // 5. KV cache regression coverage:
     // (a) Multi-byte UTF-8 boundary holdback across emoji, Latin accented, and CJK prefixes + partial markers
     {
         use augur_gemma4_moe_infer::model::safe_sse_prefix_end;
@@ -5271,7 +5271,7 @@ fn test_vnni_sse_disconnect_kv_page_rope_and_trie_speculative_e2e() {
         }
     }
 
-    // 6. Carbon Seat 1 catches: usize->i64 origin wraparound rc=65 & relative store_dir symlink-PWD refusal rc=65
+    // 6. usize->i64 origin wraparound rc=65 & relative store_dir symlink-PWD refusal rc=65
     {
         let kv_snap = kv_rebased.clone();
         let tel_pages_before = t_reb.kv_pages_stitched;

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://augur.local/schemas/mesh_capability_card.schema.json",
-  "title": "Augur Elastic VPQN + KV Bus + AugShell Mesh Capability Card v1",
+  "title": "Augur mesh capabilities for networking, KV caching and shell access v1",
   "type": "object",
   "additionalProperties": false,
   "required": [

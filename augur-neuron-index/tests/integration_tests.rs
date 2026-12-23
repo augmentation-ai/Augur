@@ -601,8 +601,8 @@ fn early_exit_and_max_abs_diff_handle_extremes_and_non_finite_strictly() {
 
 #[test]
 fn sparse_ffn_predictor_avoids_intermediate_f32_overflow_and_trainer_caps_union() {
-    // ANI-R2-02: [MAX, 0, 0] * [2, 0, 0] * 0.5 = MAX, then * 0.25 * [1, 2, 3] stays finite in f64 -> picks row 2.
-    let sha = sha256(b"ani-r2-sparse");
+    // [MAX, 0, 0] * [2, 0, 0] * 0.5 = MAX, then * 0.25 * [1, 2, 3] stays finite in f64 -> picks row 2.
+    let sha = sha256(b"fixture-sparse");
     let idx = NeuronIndex::build(
         sha,
         1,
@@ -627,7 +627,7 @@ fn sparse_ffn_predictor_avoids_intermediate_f32_overflow_and_trainer_caps_union(
     let rows = predict_active_rows(idx.view(), 0, 1, &[f32::MAX, 0.0, 0.0], 1, 1).unwrap();
     assert_eq!(rows, vec![2]);
 
-    // ANI-R2-03: Trainer enforces MAX_DOMAINS across union of observe_token + observe_ffn without mutating state on refusal.
+    // Trainer enforces MAX_DOMAINS across union of observe_token + observe_ffn without mutating state on refusal.
     let max_dom = augur_neuron_index::format::MAX_DOMAINS;
     for token_first in [true, false] {
         let mut t = HeatmapTrainer::new(sha, 1, 1, 1, 6, 1, 3, 10, 0.0).unwrap();
@@ -651,8 +651,8 @@ fn sparse_ffn_predictor_avoids_intermediate_f32_overflow_and_trainer_caps_union(
 
 #[test]
 fn shortlist_and_early_exit_preserve_finite_margins_and_thresholds() {
-    // ANI-R2-04a: Shortlist with unrepresentable f32 margin [0.75*MAX, -MAX, -MAX] routes to full vocab evaluation cleanly.
-    let sha = sha256(b"ani-r2-shortlist");
+    // Shortlist with unrepresentable f32 margin [0.75*MAX, -MAX, -MAX] routes to full vocab evaluation cleanly.
+    let sha = sha256(b"fixture-shortlist");
     let idx = NeuronIndex::build(
         sha,
         1,
@@ -692,7 +692,7 @@ fn shortlist_and_early_exit_preserve_finite_margins_and_thresholds() {
         } if margin.is_finite()
     ));
 
-    // ANI-R2-04b: All EarlyExitMode variants keep public f32 margins & effective thresholds finite even for [MAX, -MAX].
+    // All EarlyExitMode variants keep public f32 margins & effective thresholds finite even for [MAX, -MAX].
     for mode in [
         EarlyExitMode::StrictCodeMath,
         EarlyExitMode::Balanced,
@@ -712,8 +712,8 @@ fn shortlist_and_early_exit_preserve_finite_margins_and_thresholds() {
 
 #[test]
 fn shortlist_sub_ulp_overflow_above_f32_max_triggers_fallback() {
-    // ANI-R3-03: Gaps in (f32::MAX, f32::MAX + 0.5*ULP) must fall back before f64->f32 rounding hides overflow.
-    let sha = sha256(b"ani-r3-shortlist-ulp");
+    // Gaps in (f32::MAX, f32::MAX + 0.5*ULP) must fall back before f64->f32 rounding hides overflow.
+    let sha = sha256(b"fixture-shortlist-ulp");
     let layer = LayerPredictorInput {
         down_scale: 1.0,
         up_scale: 1.0,
@@ -768,9 +768,9 @@ fn shortlist_sub_ulp_overflow_above_f32_max_triggers_fallback() {
 
 #[test]
 fn index_view_scales_and_accessors_reject_oob_and_overflow_layers() {
-    // ANI-R7-01: 1-layer index where adjacent sections hold align8 0.0 padding,
+    // 1-layer index where adjacent sections hold align8 0.0 padding,
     // up_scale (0.25), and 0xff (-1i8 -> NaN f32), plus 2^64 wraparound probes.
-    let model_sha = sha256(b"ani-r7-01-bounds");
+    let model_sha = sha256(b"fixture-bounds");
     let idx = NeuronIndex::build(
         model_sha,
         1,

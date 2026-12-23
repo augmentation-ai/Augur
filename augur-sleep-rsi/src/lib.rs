@@ -1,7 +1,7 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Zero-dependency native Rust crate bridging proven Proteus read-only sleep,
+//! Zero-dependency native Rust crate bridging read-only offline consolidation,
 //! consolidation, SRS, shadow, coherence, and lineage invariants into Augur.
 
 pub mod consolidator;

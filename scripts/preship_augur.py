@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apache-2.0 Pre-Public Clean-Room Audit & Preship Gate for Augur.
+"""Apache-2.0 release audit for Augur.
 
 Read-only verification tool enforcing:
   1. Official Apache-2.0 LICENSE (exact SHA-256) and zero proprietary license markers.
@@ -35,35 +35,70 @@ APACHE2_LICENSE_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb0034
 MAX_TEXT_BYTES = 8 * 1024 * 1024
 MAX_BIN_BYTES = 128 * 1024 * 1024
 
-# Constructed via concatenation so this gate source itself remains clean-room safe.
+# Keep the scanner from matching its own patterns.
 _FORBIDDEN_WORDS = (
     ("forbidden_wording_v", r"\b" + "ve" + r"rbs?\b"),
-    ("forbidden_wording_j", r"\b" + "j" + r"ev\b"),
-    ("forbidden_wording_ms", r"\b" + "memory_" + r"script\b"),
-    ("forbidden_wording_sub", r"\b" + "sub" + r"strate\b"),
-    ("forbidden_wording_zit", r"\b" + "zita" + r"del\b"),
-    ("forbidden_wording_glm", r"\b" + "GL" + r"M\b"),
     ("forbidden_wording_toksav", r"\b" + "token" + r"s?[-_\s]+sav(?:ed|ings?)\b"),
 )
 
-_INTERNAL_HOSTS = (
-    "mnemo" + "syne",
-    "omar" + "chy",
-    "kv" + "m4",
-    "run" + "01",
-    "aug-ai-" + "1",
-    "dev" + "suite",
-    "cloud" + "room",
-    "tail" + "scale",
-)
+# Match known labels without embedding names in release files or diagnostics.
+# These fingerprints are comparison values, not a way to protect secrets.
+_WORDING_PINS = {
+    "9e66a118b9a0fb8cada5eb0f357806a21cc067fa4b9d9f76eb9773a24e022438": "forbidden_wording_j",
+    "73e71343348496f08845be330087e596de48fb66548b326a2c699b9bae9ee5c4": "forbidden_wording_ms",
+    "df5e69a6000eaee68a8f7f7baa620ac6401fef79ba563ff7acec9d4ecef7888b": "forbidden_wording_sub",
+    "713824a0429ee5517687e87f591c58253dc5ca78236aabe0f6c9e2da7c27786b": "forbidden_wording_zit",
+    "2bf548d8056029c73e6e28132d19a3a277a49daf32b1c1ba7b0b7fc7e78bf5cd": "forbidden_wording_glm",
+}
+_HOST_PINS = {
+    "f91abf75a508c911230ef5223cf5176d6c62168242448004e677d76eb59c6540",
+    "6a06691c61e69c68ecd1ab4465751c6a48d2c1382d5a2861ceaf326cfcb9233b",
+    "743d1cf155480cc63088836cdeb87157778858406194206f30b50e9045e0e95c",
+    "66ad4a312e2ed4a2104ebcdfefdc3537078f16f6cb0c4940b24dade751e5928e",
+    "fe07ac540eefe6b314033fa2b6313f55ce535baad7118fb13c1d3ba7dcab71ce",
+    "9cad66723ea7e3c9af89c0664e03c40fcfee95014fef070c8461751006cb75bd",
+    "382a803dcc0de9618b141c904dde30f933985956df74ce7fd9886494c7a35a60",
+    "add43a9c8c736b50c110e712fb54331421e0bd545d55a131996b0378670a4bf6",
+    "795b104abe3e4134960ca245ded0e617f162c751209347b7f003bc35e062f43e",
+}
+_PERSON_PINS = {
+    "a5256addfe4166ba20fbe81274accafcee24b0107ccaf84e64590acdc9e8e0c1",
+    "20c356ce2998c3afcb135ef6d8de07ca01c1b4cf6a05936a063798203e529d34",
+    "07bbe39e1cb0b8f541a0a08eefe70454a51ad8ff0565cfb9bc1167fc70504eee",
+    "af7f608c52e6025003b1de6269e06352bd5ba83bd94e464fece9cc5ba084b1d1",
+    "8dc9a080927e6f58498db8630c475d1bc04bbfa5f509c409adcfef80de8a20b9",
+    "bb37067afeb4ee16d668eef073ca6eea4f3b4a1fc6c68e3c0b1fd01a5fb7f5ad",
+}
+_LABELS = re.compile(r"(?=(\b[a-z]{3,7}-[a-z]{2}-[0-9]\b|\b[a-z0-9_]{3,13}\b))")
+_FULL_NAME = re.compile(r"(?=\b([a-z]{4,8})[\s_.-]+([a-z]{5,13})\b)")
 
-_PERSONAL_NAMES = (
-    r"\bad" + r"am[\s_.-]+" + r"lew" + r"is\b",
-    r"\bad" + r"am87" + r"lew" + r"is\b",
-    r"\bmar" + r"cy\b",
-    r"\bto" + r"ni\b",
-    r"\bgb" + r"ot\b",
-)
+
+# Also check fragments in concatenated literals and chunked stream fixtures.
+_LITERAL_JOIN = re.compile(r"""["']\s*[+,]\s*["']""")
+
+
+def _known_labels(text: str) -> tuple[bool, bool, set[str]]:
+    low = text.lower()
+    wording: set[str] = set()
+    host = personal = False
+    for match in _LABELS.finditer(low):
+        pin = hashlib.sha256(match[1].encode()).hexdigest()
+        if pin in _WORDING_PINS:
+            wording.add(_WORDING_PINS[pin])
+        host |= pin in _HOST_PINS
+        personal |= pin in _PERSON_PINS
+    for first, last in _FULL_NAME.findall(low):
+        if hashlib.sha256(f"{first} {last}".encode()).hexdigest() in _PERSON_PINS:
+            personal = True
+    return host, personal, wording
+
+
+def _private_directory(line: str) -> bool:
+    return any(
+        hashlib.sha256(m[1].encode()).hexdigest() == "d7c36c4752b77318019b98feed67f0461007a159f59e4275109ac3d59c1d3c2b"
+        for m in re.finditer(r"(?=([a-z]{5}-[a-z]{6}))", line.lower())
+    )
+
 
 _SECRET_PREFIXES = (
     "sk-" + "ant-",
@@ -131,11 +166,7 @@ _RULES: list[tuple[str, str, re.Pattern[str]]] = [
     (
         "internal_host",
         "host_or_overlay",
-        re.compile(
-            r"(?i)(?:\b(?:"
-            + "|".join(re.escape(h) for h in _INTERNAL_HOSTS)
-            + r")\b|\.(?:ts\." + r"net|tail" + r"net|internal|lan|home\.arpa|localdomain)\b)"
-        ),
+        re.compile(r"(?i)\.(?:ts\." + r"net|tail" + r"net|internal|lan|home\.arpa|localdomain)\b"),
     ),
     (
         "internal_path",
@@ -145,12 +176,9 @@ _RULES: list[tuple[str, str, re.Pattern[str]]] = [
             + "/"
             + r"(?:srv|home|Users|root|var/lib|opt/aug)/"
             + r"|~"
-            + r"/(?:\.ssh|\.cargo|\.rustup|augur|tools-"
-            + r"claude)"
+            + r"/(?:\.ssh|\.cargo|\.rustup|augur)"
             + r"|\.b"
             + r"b/"
-            + r"|tools-"
-            + r"claude"
             + r"|[A-Za-z]:\\Users\\)"
         ),
     ),
@@ -160,9 +188,9 @@ _RULES: list[tuple[str, str, re.Pattern[str]]] = [
         re.compile(r"\b(?:thr|proj)_[a-z0-9]{6,}\b"),
     ),
     (
-        "personal_name",
-        "personal_name_31941",
-        re.compile(r"(?i)(?:" + "|".join(_PERSONAL_NAMES) + r")"),
+        "internal_id",
+        "numeric_reference",
+        re.compile(r"(?<!&)#[1-9][0-9]{1,6}\b"),
     ),
     (
         "proprietary_license",
@@ -262,6 +290,21 @@ def _iter_targets(root: Path, use_git: bool, findings: list[dict[str, Any]]) -> 
 def _scan_text_lines(rel: str, text: str, findings: list[dict[str, Any]]) -> None:
     norm = unicodedata.normalize("NFKC", text)
     for lineno, line in enumerate(norm.splitlines(), 1):
+        host, personal, wording = _known_labels(line)
+        if '"' in line or "'" in line:
+            joined = _LITERAL_JOIN.sub("", line)
+            if joined != line:
+                split_host, split_name, _ = _known_labels(joined)
+                host |= split_host
+                personal |= split_name
+        for word_rule in sorted(wording):
+            findings.append({"file": rel, "line": lineno, "category": "public_wording", "rule": word_rule})
+        if _private_directory(line):
+            findings.append({"file": rel, "line": lineno, "category": "internal_path", "rule": "host_filesystem_path"})
+        if host:
+            findings.append({"file": rel, "line": lineno, "category": "internal_host", "rule": "host_or_overlay"})
+        if personal:
+            findings.append({"file": rel, "line": lineno, "category": "personal_name", "rule": "personal_name"})
         for category, rule_id, pat in _RULES:
             if pat.search(line):
                 findings.append(
@@ -343,7 +386,7 @@ def _check_license_and_notice(root: Path, findings: list[dict[str, Any]]) -> dic
             tok in notice_txt.lower()
             for tok in ("apache license, version 2.0", "apache license 2.0", "apache-2.0")
         )
-        has_personal = bool(re.search(r"(?i)(?:" + "|".join(_PERSONAL_NAMES) + r")", notice_txt))
+        _, has_personal, _ = _known_labels(notice_txt)
         has_company_copyright = False
         unexpected_holder = False
         for lineno, line in enumerate(notice_txt.splitlines(), 1):
@@ -356,14 +399,14 @@ def _check_license_and_notice(root: Path, findings: list[dict[str, Any]]) -> dic
                 continue
             unexpected_holder = True
             findings.append(
-                {"file": "NOTICE", "line": lineno, "category": "notice", "rule": "unexpected_holder_31941"}
+                {"file": "NOTICE", "line": lineno, "category": "notice", "rule": "unexpected_holder"}
             )
         if not has_company_copyright:
             findings.append({"file": "NOTICE", "line": 1, "category": "notice", "rule": "missing_company_attribution"})
         if not has_apache:
             findings.append({"file": "NOTICE", "line": 1, "category": "notice", "rule": "missing_apache2_reference"})
         if has_personal:
-            findings.append({"file": "NOTICE", "line": 1, "category": "notice", "rule": "personal_name_disallowed_31941"})
+            findings.append({"file": "NOTICE", "line": 1, "category": "notice", "rule": "personal_name_disallowed"})
         notice_ok = has_company_copyright and has_apache and not has_personal and not unexpected_holder
 
     return {

@@ -1350,18 +1350,18 @@ where
         ));
     }
 
-    // Validate & open audit log BEFORE reserving pending or invoking any adapter (PO-04).
+    // Open the audit log before reserving or dispatching.
     let dir = ensure_isolated_dir(state_dir)?;
     let log_path = dir.join(OUTREACH_DISPATCH_LOG);
     let mut audit_file = open_audit_log_nofollow_0600(&log_path)?;
 
-    // Persist durable pending reservation BEFORE dispatching (PO-03 / PO-04 / PO-06).
+    // Persist the pending reservation before dispatch.
     gov.reserve_pending(state_dir, &dec, now_s)?;
 
     let res = dispatcher.dispatch_with_open_audit(&log_path, &dec, &mut audit_file)?;
     match res.status {
         DispatchStatus::Delivered => {
-            // Confirm delivered state INDEPENDENTLY of any audit write error (PO-04).
+            // Record delivery even when the audit write fails.
             gov.record_delivered(state_dir, &dec, now_s)?;
         }
         DispatchStatus::DeliveryError => {

@@ -57,7 +57,7 @@ fn round6(v: f64) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
-// Proteus FSRS Read-Time Retrievability + Bjork Storage Strength + Coherence
+// FSRS Read-Time Retrievability + Bjork Storage Strength + Coherence
 // ---------------------------------------------------------------------------
 pub fn fsrs_retrievability(elapsed_s: f64, stability_days: f64) -> Result<f64> {
     let el = check_finite_nonneg(elapsed_s, "elapsed_s")?;

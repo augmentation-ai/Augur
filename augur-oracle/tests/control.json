@@ -3,7 +3,7 @@
     "gate1_instant_learning": {
       "arm_b_delta": 0.0,
       "bootstrap_ci_low": 0.0,
-      "jev_receipt_sha256": "1e117ff2cd74b18a4153c04d5f6dc488da5f43f525bbbe6495ea8267f1773c0d",
+      "scripted_tool_receipt_sha256": "1e117ff2cd74b18a4153c04d5f6dc488da5f43f525bbbe6495ea8267f1773c0d",
       "mcnemar_p": 1.0,
       "paired_n": 120,
       "passed": false,
@@ -29,7 +29,7 @@
       "policy_diffs": 0
     },
     "gate4_minds_eye": {
-      "jev_receipt_sha256": "8a6cf356b4438bdfa2dbb374a52a28697437933342d82a97270d960238471cf3",
+      "scripted_tool_receipt_sha256": "8a6cf356b4438bdfa2dbb374a52a28697437933342d82a97270d960238471cf3",
       "mcnemar_p": 1.0,
       "paired_n": 60,
       "passed": false,
@@ -50,7 +50,7 @@
     "gate1_instant_learning": {
       "arm_b_delta": 0.35,
       "bootstrap_ci_low": 0.275,
-      "jev_receipt_sha256": "6e1226316158431c478215ed95d17f928cf4d62f60a49394e86cebafed09c9d1",
+      "scripted_tool_receipt_sha256": "6e1226316158431c478215ed95d17f928cf4d62f60a49394e86cebafed09c9d1",
       "mcnemar_p": 4.547473508864641e-13,
       "paired_n": 120,
       "passed": true,
@@ -76,7 +76,7 @@
       "policy_diffs": 7
     },
     "gate4_minds_eye": {
-      "jev_receipt_sha256": "ea8e616fe455892e759f9efc3bcbd1e9eca4c29097f11d7bc203150b6ba9d761",
+      "scripted_tool_receipt_sha256": "ea8e616fe455892e759f9efc3bcbd1e9eca4c29097f11d7bc203150b6ba9d761",
       "mcnemar_p": 1.862645149230957e-09,
       "paired_n": 60,
       "passed": true,

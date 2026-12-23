@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://augmentationai.com/schemas/augur/liquid-ffn-block.v1.schema.json",
   "title": "AugurLiquidFFNBlock",
-  "description": "Factorized transformer FFN/expert block stored as an augmem-indexable liquid record (ADR 0002): Track A low-rank quantized micro-LoRA residual, Track B Product-Key / semantic routing centroid, and Track C 1.58-bit ternary T-MAC LUT weight pack with per-row absmean scales, SHA-256 content pins, Ed25519 signature, and additive supersession chain.",
+  "description": "Factorized transformer FFN/expert block stored as a memory-indexable liquid record (ADR 0002): Track A low-rank quantized micro-LoRA residual, Track B Product-Key / semantic routing centroid, and Track C 1.58-bit ternary T-MAC LUT weight pack with per-row absmean scales, SHA-256 content pins, Ed25519 signature, and additive supersession chain.",
   "type": "object",
   "additionalProperties": false,
   "required": [

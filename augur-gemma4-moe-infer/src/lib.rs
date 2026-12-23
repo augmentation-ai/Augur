@@ -3,7 +3,7 @@
 
 //! Pure-Rust zero-dependency Gemma-4 MoE inference engine (`google/gemma-4-26B-A4B-it`)
 //! loading shared dense weights/liquid spine and mmap-streaming ONLY top-k active expert
-//! packs from `augur-cpu-ripper` `moe-3d` bundles (`O(top_k)` RAM per token).
+//! packs from `moe-3d` bundles (`O(top_k)` RAM per token).
 
 pub mod liquid;
 pub mod mmap;

@@ -7,7 +7,7 @@
 //! - Uses bounded 1 MiB streaming SHA-256 verification and model architecture parity validation on mount.
 //! - Strictly enforces global device RAM ceilings (pinned spine + streamed expert cache) across ALL
 //!   concurrently mounted MoE banks via global LRU MADV_DONTNEED eviction while protecting active steps.
-//! - Clean fail-closed RemoteMeshExpertClient trait with VPQN CGNAT + loopback endpoint
+//! - Clean fail-closed RemoteMeshExpertClient trait with CGNAT + loopback endpoint
 //!   allowlist, bounded max_rtt_ms enforcement, and (layer, expert_id, input_sha256) HMAC binding.
 
 use crate::frustum::{
@@ -102,7 +102,7 @@ pub fn check_hex64_str(raw: &str, label: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
-/// Strict fail-closed allowlist for remote mesh endpoints: ONLY VPQN CGNAT
+/// Strict fail-closed allowlist for remote mesh endpoints: ONLY CGNAT
 /// or explicit loopback (loopback) `<ip>:<port>` endpoints with port >= 1.
 pub fn validate_mesh_addr(raw: &str) -> Result<()> {
     let s = raw.trim();
@@ -153,14 +153,14 @@ pub fn validate_mesh_addr(raw: &str) -> Result<()> {
 
     let v4: Ipv4Addr = host
         .parse()
-        .map_err(|_| MoeMmapError::security("untrusted_mesh_addr", format!("Host {host:?} must be numeric VPQN/loopback IP")))?;
+        .map_err(|_| MoeMmapError::security("untrusted_mesh_addr", format!("Host {host:?} must be numeric CGNAT or loopback IP")))?;
     let oct = v4.octets();
-    let is_vpqn_cgnat = oct[0] == 100 && (64..=127).contains(&oct[1]);
+    let is_cgnat = oct[0] == 100 && (64..=127).contains(&oct[1]);
     let is_loopback = v4.is_loopback();
-    if !is_vpqn_cgnat && !is_loopback {
+    if !is_cgnat && !is_loopback {
         return Err(MoeMmapError::security(
             "untrusted_mesh_addr",
-            format!("Refusing non-VPQN non-loopback IPv4 endpoint {v4}"),
+            format!("Refusing IPv4 endpoint outside CGNAT and loopback ranges: {v4}"),
         ));
     }
     Ok(())

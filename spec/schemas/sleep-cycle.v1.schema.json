@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://augmentationai.com/schemas/augur/sleep-cycle.v1.schema.json",
   "title": "AugurSleepCycleReceipt",
-  "description": "Zero-LLM, additive-only Plane 1 NREM+REM sleep consolidation cycle receipt with BRIEF-42-DREAM1 and <25ms wake preemption.",
+  "description": "Receipt for additive consolidation with independent evaluation and a wake preemption target below 25 ms.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -53,12 +53,12 @@
     "rem": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["candidates_count", "promoted_weights_count", "quarantined_count", "brief42_passed", "shuf_delta"],
+      "required": ["candidates_count", "promoted_weights_count", "quarantined_count", "anticircularity_passed", "shuf_delta"],
       "properties": {
         "candidates_count": { "type": "integer", "minimum": 0 },
         "promoted_weights_count": { "type": "integer", "minimum": 0 },
         "quarantined_count": { "type": "integer", "minimum": 0 },
-        "brief42_passed": { "type": "boolean" },
+        "anticircularity_passed": { "type": "boolean" },
         "shuf_delta": { "type": "number" }
       }
     },

@@ -3676,7 +3676,7 @@ mod tests {
     }
 
     #[test]
-    fn rev2_authority_and_framing() {
+    fn authority_and_framing() {
         for fields in [
             "Host: $host",
             "Host: $host\r\nOrigin: http://$host",
@@ -3716,7 +3716,7 @@ mod tests {
     }
 
     #[test]
-    fn rev2_max_wire_body_expands_and_fails_over() {
+    fn max_wire_body_expands_and_fails_over() {
         let first = listen();
         let fallback = listen();
         // Long is absent, so auto tries reasoning, then the longer general ID.
@@ -3755,7 +3755,7 @@ mod tests {
     }
 
     #[test]
-    fn rev2_client_errors_are_terminal() {
+    fn client_errors_are_terminal() {
         let primary = listen();
         let fallback = listen();
         let mut r = Router::new(&addr(&fallback), "127.0.0.1:2", "").unwrap();
@@ -3782,7 +3782,7 @@ mod tests {
     }
 
     #[test]
-    fn rev2_chunked_trailers() {
+    fn chunked_trailers() {
         for declaration in ["", "Trailer: Server-Timing, X-Stats\r\n"] {
             let l = listen();
             let mut r = setup();
@@ -4292,7 +4292,7 @@ mod tests {
     fn single_ttfb_deadline_across_connect_upload_and_headers() {
         // Force real write-phase time via a tiny receiver window + large payload so
         // upload duration (~180ms) plus header delay (~180ms) > 300ms MUST fail with TimedOut.
-        // Restoring Rev 1 open() resets the timer after send(), so this test fails on Rev 1.
+        // Resetting the timer after send() would hide the upload time.
         let fast = listen();
         #[cfg(target_os = "linux")]
         {

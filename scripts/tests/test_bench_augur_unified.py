@@ -340,7 +340,7 @@ class BenchAugurUnifiedTests(unittest.TestCase):
             self.assertGreater(steer["steer_ack_ms"]["median"], 0.0)
             self.assertGreater(steer["steer_absorb_ms"]["median"], 0.0)
 
-    def test_a2o_fallback_correlation_stdio_timeout_and_out_equals_form(self) -> None:
+    def test_fallback_correlation_stdio_timeout_and_out_equals_form(self) -> None:
         with _short_sock_tmpdir() as td:
             root = Path(td)
             # 1. --out=PATH gate 1 refusal and gate 0 write
@@ -395,7 +395,7 @@ class BenchAugurUnifiedTests(unittest.TestCase):
             self.assertEqual(r_rw.returncode, 0, r_rw.stderr)
             self.assertTrue(out_eq.is_file())
 
-            # 2. Monotonic stdio timeout fails <= 0.4s on 0.6s delayed worker (A2O-07)
+            # 2. Monotonic stdio timeout fails <= 0.4s on 0.6s delayed worker
             t0 = time.monotonic()
             r_to = subprocess.run(
                 [
@@ -418,7 +418,7 @@ class BenchAugurUnifiedTests(unittest.TestCase):
             self.assertNotEqual(r_to.returncode, 0)
             self.assertLess(elapsed, 0.5)
 
-            # 3. Other-turn checkpoint, wrong-ack, pre-send, duplicate, duplicate-ack, other-final fail closed (A2O-06 / A2O-R2-06)
+            # 3. Other-turn checkpoint, wrong-ack, pre-send, duplicate, duplicate-ack, other-final fail closed
             w2 = root / "edge_worker.py"
             w2.write_text(
                 "import json, sys, time\n"
@@ -486,7 +486,7 @@ class BenchAugurUnifiedTests(unittest.TestCase):
                 )
                 self.assertNotEqual(r_edge.returncode, 0, bad_mode)
 
-            # 4. Full 64 KiB pipe backpressure expires within monotonic turn deadline (A2O-R2-07)
+            # 4. Full 64 KiB pipe backpressure expires within monotonic turn deadline
             t_bp = time.monotonic()
             r_bp = subprocess.run(
                 [
@@ -511,7 +511,7 @@ class BenchAugurUnifiedTests(unittest.TestCase):
             self.assertNotEqual(r_bp.returncode, 0)
             self.assertLess(bp_elapsed, 0.75)
 
-    def test_a2o_r3_queued_presend_unix_dup_ack_and_turn_id_consistency(self) -> None:
+    def test_queued_presend_unix_dup_ack_and_turn_id_consistency(self) -> None:
         with _short_sock_tmpdir() as td:
             root = Path(td)
             w_path = root / "r3_worker.py"
@@ -668,7 +668,7 @@ class BenchAugurUnifiedTests(unittest.TestCase):
                         assert err_sub is not None
                         self.assertIn(err_sub, res.stderr, (transport, mode, res.stderr))
 
-    def test_a2o_r4_early_checkpoint_and_token_alias_correlation(self) -> None:
+    def test_early_checkpoint_and_token_alias_correlation(self) -> None:
         with _short_sock_tmpdir() as td:
             root = Path(td)
             w_path = root / "r4_worker.py"
@@ -811,7 +811,7 @@ class BenchAugurUnifiedTests(unittest.TestCase):
                         assert err_sub is not None
                         self.assertIn(err_sub, res.stderr, (transport, mode, res.stderr))
 
-    def test_a2o_r5_strict_json_types_and_unix_ack_multiplexing(self) -> None:
+    def test_strict_json_types_and_unix_ack_multiplexing(self) -> None:
         with _short_sock_tmpdir() as td:
             root = Path(td)
             w_path = root / "r5_worker.py"
@@ -982,10 +982,10 @@ class BenchAugurUnifiedTests(unittest.TestCase):
                         self.assertEqual(res.returncode, 1, (transport, mode, res.stdout, res.stderr))
                         self.assertIn("BENCH_REFUSED:", res.stderr, (transport, mode, res.stderr))
 
-    def test_a2o_r6_unix_turn_boundary_and_run_result_type_validation(self) -> None:
+    def test_unix_turn_boundary_and_run_result_type_validation(self) -> None:
         with _short_sock_tmpdir() as td:
             root = Path(td)
-            # 1. A2O-R6-01: Unix turn boundary stops at first final result regardless of write splitting
+            # 1. Unix turn boundary stops at first final result regardless of write splitting
             for idx, (order, split, want_ok) in enumerate(
                 [
                     ("normal", False, True),
@@ -1091,7 +1091,7 @@ class BenchAugurUnifiedTests(unittest.TestCase):
                     self.assertEqual(res.stdout, "")
                     self.assertTrue(res.stderr.startswith("BENCH_REFUSED:"), res.stderr)
 
-            # 2. A2O-R6-02: Both transports refuse missing and falsy/non-dict turn/run result
+            # 2. Both transports refuse missing and falsy/non-dict turn/run result
             w_path = root / "r6_types_worker.py"
             w_path.write_text(
                 "import json, sys\n"
@@ -1220,7 +1220,7 @@ class BenchAugurUnifiedTests(unittest.TestCase):
                         assert err_sub is not None
                         self.assertIn(err_sub, res.stderr, (transport, mode, res.stderr))
 
-    def test_a2o_r7_split_pre_steer_and_near_mib_adjacent_frames(self) -> None:
+    def test_split_pre_steer_and_near_mib_adjacent_frames(self) -> None:
         with _short_sock_tmpdir() as td:
             root = Path(td)
             w_path = root / "r7_worker.py"
@@ -1388,7 +1388,7 @@ class BenchAugurUnifiedTests(unittest.TestCase):
                         assert err_sub is not None
                         self.assertIn(err_sub, res.stderr, (transport, mode, res.stderr))
 
-    def test_a2o_r8_exact_mib_ack_boundary(self) -> None:
+    def test_exact_mib_ack_boundary(self) -> None:
         with _short_sock_tmpdir() as td:
             root = Path(td)
             w_path = root / "r8_worker.py"

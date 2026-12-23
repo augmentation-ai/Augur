@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Pure-Rust native Gemma-4 forward-pass inference engine over memory-mapped
-//! SafeTensors and `augur-cpu-ripper` liquid bundles (`liquid_base_groups.bin` + `liquid_blocks.bin`).
+//! SafeTensors and liquid bundles (`liquid_base_groups.bin` + `liquid_blocks.bin`).
 
 pub mod mmap;
 pub mod model;

@@ -474,7 +474,7 @@ pub struct GpuTrainerStatus {
     pub library_detected: bool,
 }
 
-/// Honest runtime probe of GPU & CPU trainer status for `augur health`,
+/// Runtime probe of GPU & CPU trainer status for `augur health`,
 /// keeping `gpu_trainer_available=false` unless real CUDA kernel execution is supported.
 pub fn gpu_trainer_status() -> GpuTrainerStatus {
     #[cfg(feature = "cuda")]

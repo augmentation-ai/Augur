@@ -1380,8 +1380,8 @@ fn nfp07_default_oneshot_json_omits_extra_fastpath_fields() {
 }
 
 #[test]
-fn nfp_r2_01_softcap_does_not_mask_nonfinite_raw_logits() {
-    let tmp = TempDir::new("nfp-r2-01-softcap");
+fn nfp_softcap_does_not_mask_nonfinite_raw_logits() {
+    let tmp = TempDir::new("nfp-softcap");
     let (hf, lb) = make_fixture(tmp.path(), 32, 64, 3, 32);
     let wt = hf.join("model.safetensors");
     let original = fs::read(&wt).unwrap();
@@ -1462,8 +1462,8 @@ fn nfp_r2_01_softcap_does_not_mask_nonfinite_raw_logits() {
 }
 
 #[test]
-fn nfp_r2_02_both_builder_orders_support_packed_fastpath() {
-    let tmp = TempDir::new("nfp-r2-02-builder");
+fn nfp_both_builder_orders_support_packed_fastpath() {
+    let tmp = TempDir::new("nfp-builder");
     let (hf, lb) = make_fixture(tmp.path(), 32, 64, 3, 32);
     let limit = augur_gemma4_infer::model::packed::LIMIT;
     for q4 in [false, true] {
@@ -1507,8 +1507,8 @@ fn nfp_r2_02_both_builder_orders_support_packed_fastpath() {
 }
 
 #[test]
-fn nfp_r2_03_cli_overrides_malformed_env_defaults() {
-    let tmp = TempDir::new("nfp-r2-03-env");
+fn nfp_cli_overrides_malformed_env_defaults() {
+    let tmp = TempDir::new("nfp-env");
     let (hf, lb) = make_fixture(tmp.path(), 32, 64, 3, 32);
     let bin = env!("CARGO_BIN_EXE_augur-gemma4-infer");
     let base = [
@@ -1553,13 +1553,13 @@ fn nfp_r2_03_cli_overrides_malformed_env_defaults() {
 
 #[cfg(unix)]
 #[test]
-fn nfp_r3_01_rejects_non_utf8_env_and_cli_numeric_inputs() {
+fn nfp_rejects_non_utf8_env_and_cli_numeric_inputs() {
     use std::ffi::OsStr;
     use std::net::{TcpListener, TcpStream};
     use std::os::unix::ffi::OsStrExt;
     use std::time::{Duration, Instant};
 
-    let tmp = TempDir::new("nfp-r3-01-utf8");
+    let tmp = TempDir::new("nfp-utf8");
     let (hf, lb) = make_fixture(tmp.path(), 32, 64, 3, 32);
     let bin = env!("CARGO_BIN_EXE_augur-gemma4-infer");
     let non_utf8 = OsStr::from_bytes(b"\xff");
@@ -1856,8 +1856,8 @@ fn s2_03_wide_cli_roundtrip_and_legacy_index_bounds() {
 }
 
 #[test]
-fn q4nc_r3_exact_shortlist_parity() {
-    let tmp = TempDir::new("q4nc-r3-exact");
+fn q4nc_exact_shortlist_parity() {
+    let tmp = TempDir::new("q4-exact");
     let (hf, lb) = make_fixture(tmp.path(), 32, 64, 3, 32);
     let tok = Tokenizer::from_file(&hf.join("tokenizer.json"), Some(1), vec![2]).unwrap();
     let input = tok.encode("hello", true);
@@ -2001,12 +2001,12 @@ fn q4nc_r3_exact_shortlist_parity() {
 }
 
 #[test]
-fn q4nc_r3_early_exit_kv_rewind_parity() {
-    let tmp = TempDir::new("q4nc-r3-rewind");
+fn q4nc_early_exit_kv_rewind_parity() {
+    let tmp = TempDir::new("q4-rewind");
     let (hf, lb) = make_fixture(tmp.path(), 32, 64, 3, 32);
     let limit = augur_gemma4_infer::model::packed::LIMIT;
 
-    // 1. Fixed policy under packed Q4 (exact Seat 2 repro): pos 0 exits early (margin=0.1,
+    // 1. Fixed policy under packed Q4: pos 0 exits early (margin=0.1,
     // min_layer=1) via compact shortlist, pos 1 reaches full depth, truncate_to(1) restores layer lengths to [8, 8, 0].
     let ee_idx = Arc::new(NeuronIndex {
         num_layers: 3,
@@ -2115,8 +2115,8 @@ fn q4nc_r3_early_exit_kv_rewind_parity() {
 }
 
 #[test]
-fn q4nc_r3_packed_shared_double_width_profile_and_sparse() {
-    let tmp = TempDir::new("q4nc-r3-wide");
+fn q4nc_packed_shared_double_width_profile_and_sparse() {
+    let tmp = TempDir::new("q4-wide");
     let (hf, lb) = fixture_with_layout(tmp.path(), 32, 64, 3, 32, true, None);
     let limit = augur_gemma4_infer::model::packed::LIMIT;
     let load = || {
@@ -2328,7 +2328,7 @@ fn q8_kv_fixed_policy_rewind() {
 
 #[test]
 fn fastpath_hotfix_intermediate_early_exit_never_calls_full_head() {
-    let tmp = TempDir::new("fp-hotfix-ee");
+    let tmp = TempDir::new("fp-ee");
     let (hf, lb) = make_fixture(tmp.path(), 32, 64, 4, 32);
     let shortlist_idx = Arc::new(NeuronIndex {
         num_layers: 4,
@@ -2413,7 +2413,7 @@ fn fastpath_hotfix_intermediate_early_exit_never_calls_full_head() {
 
 #[test]
 fn fastpath_hotfix_default_early_exit_min_layer_two_thirds() {
-    let tmp = TempDir::new("fp-hotfix-min-layer");
+    let tmp = TempDir::new("fp-min-layer");
     // 3 layers => default min_layer = (3 * 2) / 3 = 2 (the final layer, so zero early exits).
     let (hf, lb) = make_fixture(tmp.path(), 32, 64, 3, 32);
     let idx_path = tmp.path().join("ee.nidx");

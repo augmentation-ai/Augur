@@ -3,7 +3,7 @@
 
 //! Pure-Rust `GptOssForCausalLM` sparse MoE streaming engine matching HuggingFace
 //! Transformers `GptOssForCausalLM`:
-//! - #30579 US/Western Apache-2.0 origin gate (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`)
+//! - Apache-2.0 model origin gate (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`)
 //! - Strict manifest & config validation (never fabricating missing license, finite positive bounds)
 //! - Learned attention sinks, optional Q/K/V/O/router/expert biases, per-layer sliding window / full causal attention
 //! - Exact YaRN + default RoPE scaling matching `_compute_yarn_parameters`
@@ -2407,7 +2407,7 @@ impl GptOssEngine {
     }
 
     /// Lossless deterministic speculative drafting via `MemoryTrie`, verified against exact
-    /// model logits so `token_ids` and `text` match `generate_with_options` 100% token-for-token.
+    /// model logits so `token_ids` and `text` match `generate_with_options` token-for-token.
     pub fn generate_speculative(
         &self,
         tokenizer: &Tokenizer,

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Pure-Rust KV-cached `Gemma4TextModel` / `Gemma4ForCausalLM` forward-pass engine over
-//! mmap'd SafeTensors + `augur-cpu-ripper` liquid bundles (`liquid_base_groups.bin` + `liquid_blocks.bin`).
+//! mmap'd SafeTensors + liquid bundles (`liquid_base_groups.bin` + `liquid_blocks.bin`).
 
 #[path = "kv_q8.rs"]
 mod kv_q8;
@@ -594,7 +594,7 @@ impl LiquidBundle {
         }
         verify_sha256sums_dir(&clean, &required)?;
 
-        // #30579 & layer-range validation on shard_manifest.json when present
+        // Origin and layer-range validation on shard_manifest.json when present
         if has_manifest {
             let m_raw = String::from_utf8(read_regular_nofollow_capped(&manifest_path, 4 * 1024 * 1024)?)
                 .map_err(|_| InferError::policy("manifest_utf8", "shard_manifest.json not UTF-8"))?;
@@ -682,7 +682,7 @@ impl LiquidBundle {
             if let Some(mid) = v.get("model_id").and_then(|x| x.as_str()) {
                 validate_model_origin_and_routes("liquid_blocks.model_id", mid)?;
             }
-            // Enforce #30579 on provenance (teacher_model required, source_model checked, quarantined refused)
+            // Check provenance (teacher_model required, source_model checked, quarantined refused)
             let prov = v.get("provenance").ok_or_else(|| {
                 InferError::policy("missing_provenance", "liquid_blocks row missing provenance")
             })?;

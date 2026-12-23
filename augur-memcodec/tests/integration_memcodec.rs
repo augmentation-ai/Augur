@@ -424,7 +424,7 @@ fn memory_trie_drafter_is_100_percent_lossless() {
 }
 
 #[test]
-fn registry_enforces_30579_allowlist_and_license_and_routes_deterministically() {
+fn registry_enforces_allowlist_and_license_and_routes_deterministically() {
     let mut reg = WeightRegistry::new();
     let packs = [
         ("gemma-4-e4b", "google/gemma-4-E4B-it", "gemma", "general", 3500, 2),
