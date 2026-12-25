@@ -86,16 +86,17 @@ jobs:
             cargo check --manifest-path "$manifest" --all-targets --locked
           done
 
-      - name: Cargo test --locked on self-contained Apache-2.0 crates
-        run: |
-          umask 022
-          for manifest in \
-            augur-embodiment-sdk/Cargo.toml \
-            augur-moe-mmap/Cargo.toml \
-            augur-neuron-index/Cargo.toml \
-            augur-liquid-core/Cargo.toml; do
-            cargo test --release --manifest-path "$manifest" --locked
-          done
+      - name: Test augur-embodiment-sdk (--release --locked)
+        run: umask 022 && cargo test --release --manifest-path augur-embodiment-sdk/Cargo.toml --locked
+
+      - name: Test augur-moe-mmap (--release --locked)
+        run: umask 022 && cargo test --release --manifest-path augur-moe-mmap/Cargo.toml --locked
+
+      - name: Test augur-neuron-index (--release --locked)
+        run: umask 022 && cargo test --release --manifest-path augur-neuron-index/Cargo.toml --locked
+
+      - name: Test augur-liquid-core (--release --locked)
+        run: umask 022 && cargo test --release --manifest-path augur-liquid-core/Cargo.toml --locked
 
   agpl-crown-jewels:
     name: Crown-Jewel Crates (AGPL-3.0-only, Offline & Clippy)
