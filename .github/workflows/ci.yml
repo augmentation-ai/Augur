@@ -93,7 +93,7 @@ jobs:
             augur-moe-mmap/Cargo.toml \
             augur-neuron-index/Cargo.toml \
             augur-liquid-core/Cargo.toml; do
-            cargo test --manifest-path "$manifest" --locked
+            cargo test --release --manifest-path "$manifest" --locked
           done
 
   agpl-crown-jewels:
