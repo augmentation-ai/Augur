@@ -1,0 +1,123 @@
+name: Augur CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  license-boundary-and-cleanroom:
+    name: License Boundary, Clean-Room Audit, Stage0, Scripts & Shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install ajv, ajv-cli, ajv-formats, and shellcheck
+        run: |
+          npm install -g ajv ajv-cli ajv-formats && echo "AUGUR_AJV2020_PATH=$(npm root -g)/ajv/dist/2020.js" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+
+      - name: Check Apache-2.0 / AGPL-3.0 license boundary
+        run: python3 -IB scripts/check_license_boundary.py --repo .
+
+      - name: Run license boundary negative unit tests
+        run: python3 -IB scripts/tests/test_check_license_boundary.py
+
+      - name: Run clean-room preship gate
+        run: bash scripts/preship-augur.sh --repo .
+
+      - name: Run scripts unit tests
+        run: |
+          python3 -IB scripts/tests/test_preship_augur.py
+          python3 -IB scripts/tests/test_bench_augur_unified.py
+
+      - name: Run stage0 deterministic unit tests
+        run: python3 -IB -m unittest discover -s stage0/tests -p 'test_*.py'
+
+      - name: Shellcheck top-level scripts
+        run: shellcheck -x -S style run-augur.sh scripts/bench-augur-unified.sh scripts/preship-augur.sh
+
+  rust-apache2-base:
+    name: Rust Base Crates (Apache-2.0)
+    runs-on: ubuntu-latest
+    needs: license-boundary-and-cleanroom
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Enforce license boundary before build
+        run: python3 -IB scripts/check_license_boundary.py --repo .
+
+      - name: Cargo check --all-targets --locked across Apache-2.0 workspace crates
+        run: |
+          for manifest in \
+            augur-embodiment-sdk/Cargo.toml \
+            augur-moe-mmap/Cargo.toml \
+            augur-neuron-index/Cargo.toml \
+            augur-liquid-core/Cargo.toml \
+            augur-memcodec/Cargo.toml \
+            augur-gemma4-infer/Cargo.toml \
+            augur-gemma4-moe-infer/Cargo.toml \
+            augur-gpt-oss-moe/Cargo.toml \
+            augur-nemotron-moe/Cargo.toml \
+            augur-mesh-bus/Cargo.toml \
+            augur-sleep-rsi/Cargo.toml \
+            augur-monolith/Cargo.toml \
+            augur-oracle/Cargo.toml; do
+            cargo check --manifest-path "$manifest" --all-targets --locked
+          done
+
+      - name: Cargo test --locked on self-contained Apache-2.0 crates
+        run: |
+          for manifest in \
+            augur-embodiment-sdk/Cargo.toml \
+            augur-moe-mmap/Cargo.toml \
+            augur-neuron-index/Cargo.toml \
+            augur-liquid-core/Cargo.toml; do
+            cargo test --manifest-path "$manifest" --locked
+          done
+
+  agpl-crown-jewels:
+    name: Crown-Jewel Crates (AGPL-3.0-only, Offline & Clippy)
+    runs-on: ubuntu-latest
+    needs: license-boundary-and-cleanroom
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Enforce license boundary before AGPL build
+        run: python3 -IB scripts/check_license_boundary.py --repo .
+
+      - name: Build, clippy (-D warnings), test, and selftest agpl-crates (offline --locked)
+        run: |
+          for manifest in \
+            agpl-crates/augur-ultra-compress/Cargo.toml \
+            agpl-crates/augur-distill-evolution/Cargo.toml; do
+            cargo check --manifest-path "$manifest" --all-targets --offline --locked
+            cargo clippy --manifest-path "$manifest" --all-targets --offline --locked -- -D warnings
+            cargo test --manifest-path "$manifest" --offline --locked
+            cargo run --manifest-path "$manifest" --offline --locked -- selftest
+          done

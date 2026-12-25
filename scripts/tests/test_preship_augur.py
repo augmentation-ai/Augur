@@ -303,6 +303,38 @@ class PreshipAugurTests(unittest.TestCase):
             self.assertIn("banned_binary_host_srv_aug", rules_hit)
             self.assertIn("banned_binary_host_cloudroom", rules_hit)
 
+    def test_dual_license_agpl_crates_and_one_way_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            t = _make_clean_tree(root / "dual_ok")
+            agpl_dir = t / "agpl-crates" / "augur-ultra-compress"
+            agpl_dir.mkdir(parents=True)
+            (agpl_dir / "Cargo.toml").write_text(
+                '[package]\nname = "augur-ultra-compress"\nversion = "0.6.0"\nedition = "2021"\nlicense = "AGPL-3.0-only"\n',
+                encoding="utf-8",
+            )
+            r_ok = _run_preship("--tree", str(t), "--json")
+            self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
+
+            # Apache-2.0 crate depending on AGPL-3.0-only crate must fail closed
+            t_bad = _make_clean_tree(root / "dual_leak")
+            with (t_bad / "Cargo.toml").open("a", encoding="utf-8") as fh:
+                fh.write('\n[dependencies]\naugur-ultra-compress = { path = "agpl-crates/augur-ultra-compress" }\n')
+            r_bad = _run_preship("--tree", str(t_bad), "--json")
+            self.assertEqual(r_bad.returncode, 1)
+            d_bad = json.loads(r_bad.stdout)
+            self.assertIn("manifest", d_bad["counts_by_category"])
+
+            # Non-agpl-crates Cargo.toml declaring AGPL-3.0-only must fail closed
+            t_misplaced = _make_clean_tree(root / "dual_misplaced")
+            (t_misplaced / "Cargo.toml").write_text(
+                '[package]\nname = "augur-sample"\nversion = "0.1.0"\nedition = "2021"\nlicense = "AGPL-3.0-only"\n',
+                encoding="utf-8",
+            )
+            r_mis = _run_preship("--tree", str(t_misplaced), "--json")
+            self.assertEqual(r_mis.returncode, 1)
+            self.assertIn("manifest", json.loads(r_mis.stdout)["counts_by_category"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

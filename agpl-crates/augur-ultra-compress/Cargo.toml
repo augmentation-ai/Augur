@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Augmentation AI
+#
+# Dual-licensed under GNU AGPL-3.0-only (../../LICENSE-AGPL-3.0) or a separate
+# commercial license from Augmentation AI (admin@augmentationai.com).
+
+[package]
+name = "augur-ultra-compress"
+version = "0.6.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+description = "Clean-room AGPL-3.0-only sub-2-bit Hadamard MoE compression (AWHT156), KIVI 2/4-bit asymmetric KV cache, and lossless speculative verifier primitives."
+repository = "https://github.com/augmentation-ai/Augur"
+
+[lib]
+name = "augur_ultra_compress"
+path = "src/lib.rs"
+
+[[bin]]
+name = "augur-ultra-compress"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints.clippy]
+needless_range_loop = "allow"

@@ -32,6 +32,14 @@ import unicodedata
 from typing import Any
 
 APACHE2_LICENSE_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+AGPL3_LICENSE_SHA256 = "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+_AGPL_CRATE_PREFIX = "agpl-crates/"
+_AGPL_KNOWN_PKGS = frozenset({
+    "augur-ultra-compress",
+    "augur_ultra_compress",
+    "augur-distill-evolution",
+    "augur_distill_evolution",
+})
 MAX_TEXT_BYTES = 8 * 1024 * 1024
 MAX_BIN_BYTES = 128 * 1024 * 1024
 
@@ -434,11 +442,38 @@ def _check_license_and_notice(root: Path, findings: list[dict[str, Any]]) -> dic
             findings.append({"file": "NOTICE", "line": 1, "category": "notice", "rule": "personal_name_disallowed_31941"})
         notice_ok = has_company_copyright and has_apache and not has_personal and not unexpected_holder
 
+    agpl_path = root / "LICENSE-AGPL-3.0"
+    if agpl_path.exists():
+        if agpl_path.is_symlink() or not agpl_path.is_file():
+            findings.append({"file": "LICENSE-AGPL-3.0", "line": 0, "category": "license", "rule": "invalid_agpl3_license"})
+        elif _sha256_bytes(agpl_path.read_bytes()) != AGPL3_LICENSE_SHA256:
+            findings.append({"file": "LICENSE-AGPL-3.0", "line": 1, "category": "license", "rule": "not_official_agpl3"})
+
     return {
         "license_apache2_sha256_ok": lic_ok,
         "license_sha256": lic_sha,
         "notice_company_only_ok": notice_ok,
     }
+
+
+def _iter_cargo_dep_entries(doc: dict[str, Any]) -> list[tuple[str, str, Any]]:
+    out: list[tuple[str, str, Any]] = []
+    for sec in ("dependencies", "dev-dependencies", "build-dependencies"):
+        tbl = doc.get(sec)
+        if isinstance(tbl, dict):
+            for k, v in tbl.items():
+                out.append((sec, str(k), v))
+    target_tbl = doc.get("target")
+    if isinstance(target_tbl, dict):
+        for tname, tcfg in target_tbl.items():
+            if not isinstance(tcfg, dict):
+                continue
+            for sec in ("dependencies", "dev-dependencies", "build-dependencies"):
+                tbl = tcfg.get(sec)
+                if isinstance(tbl, dict):
+                    for k, v in tbl.items():
+                        out.append((f"target.{tname}.{sec}", str(k), v))
+    return out
 
 
 def _check_cargo_manifest(rel: str, data: bytes, findings: list[dict[str, Any]]) -> None:
@@ -449,10 +484,27 @@ def _check_cargo_manifest(rel: str, data: bytes, findings: list[dict[str, Any]])
         return
     pkg = doc.get("package")
     if isinstance(pkg, dict):
+        if rel.startswith(_AGPL_CRATE_PREFIX):
+            if pkg.get("license") != "AGPL-3.0-only":
+                findings.append({"file": rel, "line": 1, "category": "manifest", "rule": "agpl_crate_license_not_agpl3"})
+            if "license-file" in pkg:
+                findings.append({"file": rel, "line": 1, "category": "manifest", "rule": "license_file_disallowed"})
+            return
         if pkg.get("license") != "Apache-2.0":
             findings.append({"file": rel, "line": 1, "category": "manifest", "rule": "package_license_not_apache2"})
         if "license-file" in pkg:
             findings.append({"file": rel, "line": 1, "category": "manifest", "rule": "license_file_disallowed"})
+        for sec, dep_key, dep_val in _iter_cargo_dep_entries(doc):
+            dep_norm = dep_key.replace("-", "_")
+            dep_pkg = dep_val.get("package") if isinstance(dep_val, dict) else None
+            dep_path = dep_val.get("path") if isinstance(dep_val, dict) else None
+            if (
+                dep_key in _AGPL_KNOWN_PKGS
+                or dep_norm in _AGPL_KNOWN_PKGS
+                or (isinstance(dep_pkg, str) and (dep_pkg in _AGPL_KNOWN_PKGS or dep_pkg.replace("-", "_") in _AGPL_KNOWN_PKGS))
+                or (isinstance(dep_path, str) and "agpl-crates" in dep_path.replace("\\", "/").split("/"))
+            ):
+                findings.append({"file": rel, "line": 1, "category": "manifest", "rule": f"apache2_depends_on_agpl3:{sec}:{dep_key}"})
 
 
 def _check_elf(path: Path, rel: str, data: bytes, findings: list[dict[str, Any]]) -> None:
