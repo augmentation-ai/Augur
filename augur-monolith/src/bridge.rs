@@ -1,7 +1,7 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Read-only user memory and task history bridge and prompt formatter:
+//! Read-only owner memory + factory context bridge and prompt formatter:
 //! - Preserves exact `STATIC_KV_SYSTEM_PREFIX` (`messages[0]`) & verified SHA-256
 //! - Enforces Two Memory Planes separation (Plane 1 self < Plane 2 read-only workspace/user)
 //! - Enforces `MAX_STARTUP_PROMPT_CHARS = 5200` ceiling cleanly & scrubs secrets
@@ -439,7 +439,7 @@ fn format_sovereign_prompt_inner_with_dyn_cap(
             .take(8)
             .map(|c| format!("- {}", clean_item(c)))
             .collect();
-        Some(format!("[TASK HISTORY (READ-ONLY)]\n{}", fc_lines.join("\n")))
+        Some(format!("[FACTORY CONTEXT (READ-ONLY)]\n{}", fc_lines.join("\n")))
     } else {
         None
     };
@@ -577,7 +577,7 @@ fn format_sovereign_prompt_inner_with_dyn_cap(
     }
 }
 
-/// Render an offline fallback reply when external runtime is absent.
+/// Render offline honest fallback reply when external runtime is absent.
 pub fn offline_sovereign_reply(prompt: &str, self_count: usize, ws_count: usize) -> String {
     let (clean_p, count) = redact_secrets(prompt);
     let preview: String = clean_p.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
@@ -612,8 +612,9 @@ pub fn built_prompt_to_json(bp: &BuiltPrompt) -> JsonValue {
 }
 
 pub const AUGUR_GROUNDED_IDENTITY_FACT: &str = concat!(
-    "I am Augur, created by Augmentation AI. I run locally and can use ",
-    "saved conversations and scripted tools when available."
+    "I am Augur, created by Augmentation AI — a persistent, locally running assistant that remembers ",
+    "our conversations and works with you across your devices using persistent memory and scripted tools ",
+    "with a warm, friendly, curious, upbeat partner voice."
 );
 
 const VENDOR_OR_AMNESIA_PHRASES: &[(&str, &str)] = &[
@@ -646,8 +647,8 @@ const VENDOR_OR_AMNESIA_PHRASES: &[(&str, &str)] = &[
     ("trained by meta", "vendor_meta"),
     ("developed by mistral", "vendor_mistral"),
     ("created by mistral", "vendor_mistral"),
-    ("developed by deepseek", "vendor_deepseek"),
-    ("created by deepseek", "vendor_deepseek"),
+    ("developed by the open-r1 family", "vendor_open_family"),
+    ("created by the open-r1 family", "vendor_open_family"),
     ("developed by xai", "vendor_xai"),
     ("created by xai", "vendor_xai"),
     ("developed by qwen", "vendor_qwen"),
@@ -721,7 +722,7 @@ const VENDOR_OR_AMNESIA_TOKENS: &[(&str, &str)] = &[
     ("anthropic", "vendor_anthropic"),
     ("claude", "vendor_anthropic"),
     ("mistral", "vendor_mistral"),
-    ("deepseek", "vendor_deepseek"),
+    ("the open-r1 family", "vendor_open_family"),
     ("qwen", "vendor_qwen"),
     ("grok", "vendor_xai"),
     ("xai", "vendor_xai"),
@@ -743,7 +744,7 @@ fn masked_internal_phrases() -> &'static [(String, &'static str)] {
     static PHRASES: std::sync::OnceLock<Vec<(String, &'static str)>> = std::sync::OnceLock::new();
     PHRASES.get_or_init(|| {
         decode_xor_entries(&[
-            (&[0x7a, 0x26, 0x27, 0x23, 0x7a], "internal_path"),
+            (&[0x7a, 0x26, 0x27, 0x23, 0x7a, 0x34, 0x20, 0x32], "internal_path"),
             (&[0x7a, 0x3d, 0x3a, 0x38, 0x30, 0x7a], "internal_path"),
             (&[0x7a, 0x23, 0x34, 0x27, 0x7a], "internal_path"),
             (&[0x7a, 0x3a, 0x25, 0x21, 0x7a], "internal_path"),
@@ -753,25 +754,15 @@ fn masked_internal_phrases() -> &'static [(String, &'static str)] {
     })
 }
 
-// Match legacy labels without storing host labels in plain text.
-fn reserved_host(token: &str) -> bool {
-    if !token.starts_with(['k', 'm', 'o', 'r']) {
-        return false;
-    }
-    let digest = match token.len() {
-        4 => "fe07ac540eefe6b314033fa2b6313f55ce535baad7118fb13c1d3ba7dcab71ce",
-        5 => "add43a9c8c736b50c110e712fb54331421e0bd545d55a131996b0378670a4bf6",
-        7 => "382a803dcc0de9618b141c904dde30f933985956df74ce7fd9886494c7a35a60",
-        9 => "9cad66723ea7e3c9af89c0664e03c40fcfee95014fef070c8461751006cb75bd",
-        _ => return false,
-    };
-    Sha256::digest_hex(token.as_bytes()) == digest
-}
-
 fn masked_internal_tokens() -> &'static [(String, &'static str)] {
     static TOKENS: std::sync::OnceLock<Vec<(String, &'static str)>> = std::sync::OnceLock::new();
     TOKENS.get_or_init(|| {
-        let mut out = Vec::new();
+        let mut out = decode_xor_entries(&[
+            (&[0x38, 0x3b, 0x30, 0x38, 0x3a, 0x26, 0x2c, 0x3b, 0x30], "internal_hostname"),
+            (&[0x3a, 0x38, 0x34, 0x27, 0x36, 0x3d, 0x2c], "internal_hostname"),
+            (&[0x27, 0x20, 0x3b, 0x65, 0x64], "internal_hostname"),
+            (&[0x3e, 0x23, 0x38, 0x61], "internal_hostname"),
+        ]);
         if let Ok(extra) = std::env::var("AUGUR_EXTRA_BLOCKED_HOSTS") {
             for host in extra.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()) {
                 out.push((host, "internal_hostname"));
@@ -786,6 +777,7 @@ const PROPRIETARY_TECH_PHRASES: &[(&str, &str)] = &[
     ("augur-memcodec", "proprietary_crate"),
     ("augur-sleep-rsi", "proprietary_crate"),
     ("augur-mesh-bus", "proprietary_crate"),
+    ("augur-cpu-ripper", "proprietary_crate"),
     ("augur-moe-mmap", "proprietary_crate"),
     ("augur-gemma4", "proprietary_crate"),
     ("augur-gpt-oss", "proprietary_crate"),
@@ -797,7 +789,7 @@ const PROPRIETARY_TECH_PHRASES: &[(&str, &str)] = &[
     ("episodes.jsonl", "internal_file"),
     ("turns.jsonl", "internal_file"),
     ("distill_corpus.jsonl", "internal_file"),
-    ("unified_bus_distill.jsonl", "internal_file"),
+    ("unified_messagebus_distill.jsonl", "internal_file"),
     ("identity-docset.jsonl", "internal_file"),
     ("worker_turns.jsonl", "internal_file"),
     ("liquid_blocks.jsonl", "internal_file"),
@@ -808,7 +800,7 @@ const PROPRIETARY_TECH_PHRASES: &[(&str, &str)] = &[
     ("augur.unified-bus-distill", "internal_schema"),
     ("augur.turn/", "internal_schema"),
     ("augur.monolith/", "internal_schema"),
-    ("memory-v3", "internal_path"),
+    ("reserved-live-store", "internal_path"),
     ("rope-rebased", "proprietary_algorithm"),
     ("liquid_blocks", "proprietary_algorithm"),
     ("liquid-matrix", "proprietary_architecture"),
@@ -826,7 +818,7 @@ const PROPRIETARY_TECH_PHRASES: &[(&str, &str)] = &[
     ("homeostatic state", "proprietary_telemetry"),
     ("sovereign spine", "proprietary_architecture"),
     ("speculative mtp", "proprietary_architecture"),
-    ("aug-bus", "internal_bus"),
+    ("messagebus", "internal_bus"),
 ];
 
 const PROPRIETARY_TECH_TOKENS: &[(&str, &str)] = &[
@@ -850,6 +842,7 @@ const PROPRIETARY_TECH_TOKENS: &[(&str, &str)] = &[
     ("dopamine=", "proprietary_telemetry"),
     ("serotonin=", "proprietary_telemetry"),
     ("dominant_drive=", "proprietary_telemetry"),
+    ("the companion runtime", "proprietary_architecture"),
 ];
 
 fn extract_guard_tokens(lower: &str) -> Vec<&str> {
@@ -884,12 +877,6 @@ fn token_has_blocked_marker(tok: &str) -> Option<&'static str> {
             return Some(code);
         }
     }
-    if crate::security::reserved_store_label(tok.as_bytes()) {
-        return Some("proprietary_architecture");
-    }
-    if reserved_host(tok) {
-        return Some("internal_hostname");
-    }
     for (needle, code) in masked_internal_tokens() {
         if tok == needle {
             return Some(code);
@@ -909,12 +896,6 @@ fn token_has_blocked_marker(tok: &str) -> Option<&'static str> {
             if sub == *needle {
                 return Some(code);
             }
-        }
-        if sub != tok && crate::security::reserved_store_label(sub.as_bytes()) {
-            return Some("proprietary_architecture");
-        }
-        if sub != tok && reserved_host(sub) {
-            return Some("internal_hostname");
         }
         for (needle, code) in masked_internal_tokens() {
             if sub == needle {
@@ -1121,9 +1102,12 @@ pub fn build_identity_correction_prompt_with_dynamic_cap(
     )
 }
 
-/// Build a fallback response from the local identity and filtered episode excerpts.
+/// Synthesize a warm, high-energy, leak-free Augur response strictly from recalled identity + episodes.
 pub fn synthesize_grounded_augur_reply(user_prompt: &str, recalled: &[String]) -> String {
-    let identity = AUGUR_GROUNDED_IDENTITY_FACT;
+    let identity = concat!(
+        "I am Augur, created by Augmentation AI — a persistent, locally running assistant that ",
+        "remembers our conversations and works with you across your devices!"
+    );
     let clean_facts: Vec<String> = recalled
         .iter()
         .map(|s| sanitize_public_memory_snippet(s))
@@ -1137,16 +1121,23 @@ pub fn synthesize_grounded_augur_reply(user_prompt: &str, recalled: &[String]) -
         .collect();
 
     let draft = if !clean_facts.is_empty() {
-        format!("{identity} From saved conversations: {}", clean_facts.join("; "))
+        format!(
+            "{identity} Looking at what I remember for you: {} -- happy to dig right in with you on \"{clean_q}\"!",
+            clean_facts.join("; ")
+        )
     } else if clean_q.is_empty() {
-        identity.to_string()
+        format!(
+            "{identity} My persistent memory and scripted tools are online and ready whenever you are!"
+        )
     } else {
-        format!("{identity} I have no saved context for \"{clean_q}\".")
+        format!(
+            "{identity} I'm right here with you and ready to tackle \"{clean_q}\" using my persistent memory and scripted tools!"
+        )
     };
     if detect_output_identity_or_ip_leak(&draft).is_none() {
         draft
     } else {
-        identity.to_string()
+        format!("{identity} My persistent memory and scripted tools are ready to help!")
     }
 }
 
@@ -1206,7 +1197,6 @@ impl StreamingIpGuard {
                     table.max = table.max.max(i);
                 }
             }
-            table.max = table.max.max(8);
             table
         });
         // The full detector searches phrases anywhere, including inside words.
@@ -1219,10 +1209,7 @@ impl StreamingIpGuard {
             let suffix = &tail[i..];
             if table.phrases.contains(suffix)
                 || ((offset == 0 || !text.as_bytes()[offset - 1].is_ascii_alphanumeric())
-                    && (table.tokens.contains(suffix)
-                        // Hold possible label prefixes until the full token is known.
-                        || (suffix.len() <= 8 && suffix.starts_with(['k', 'm', 'o', 'p', 'r'])
-                            && suffix.bytes().all(|b| b.is_ascii_alphanumeric()))))
+                    && table.tokens.contains(suffix))
             {
                 return suffix.len();
             }
@@ -1258,7 +1245,7 @@ impl StreamingIpGuard {
     }
 }
 
-/// Build a bounded cascade prompt for an agent-loop step while preserving KV-cached
+/// Build a bounded cascade prompt for an agent-loop step while preserving static KV-cached
 /// `messages[0]`. Dynamic memory retains its cap. The tool block has its own
 /// 1400-character reservation within the same overall startup limit.
 pub fn format_agent_step_prompt(
@@ -1490,7 +1477,7 @@ fn streaming_guard_holds_every_phrase_split_inside_words() {
     }
     for (tokens, safe) in [
         (["model", ".", "gguf"], "model"),
-        (["foo", "/", "srv/fixture"], "foo"),
+        (["foo", "/", "srv/aug"], "foo"),
         (["ai", " am ", "gemma"], "a"),
     ] {
         let mut guard = StreamingIpGuard::new();

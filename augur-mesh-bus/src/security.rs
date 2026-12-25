@@ -56,9 +56,9 @@ fn check_forbidden_external_targets(path: &Path) -> Result<()> {
         "035956cb9f7f07a1ade8d8e76882bd6e2b2c65b83d64000c96db7ee93a35c78b",
     ];
     for comp in &comp_strs {
-        if comp == "aug-bus" || comp == "board.jsonl" {
+        if comp == "messagebus" || comp == "board.jsonl" {
             return Err(MeshBusError::Validation(format!(
-                "path violates event log isolation boundary: {raw}"
+                "path violates messagebus/board.jsonl isolation boundary: {raw}"
             )));
         }
         let dig = encode_hex(&crate::crypto::sha256_bytes(comp.as_bytes()));

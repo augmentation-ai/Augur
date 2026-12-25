@@ -111,58 +111,58 @@ run_mutant \
   "python3 -IB stage0/tests/test_stage0.py"
 
 run_mutant \
-  "M10_tier_independent_next_turn_active_removed" \
+  "M10_p3_r2_1_tier_independent_next_turn_active_removed" \
   "spec/schemas/liquid-block.schema.json" \
   "\"properties\": { \"next_turn_active\": { \"const\": true } }" \
   "\"properties\": { \"next_turn_active\": { \"const\": \"disabled\" } }" \
   "node stage0/schema_validate.mjs"
 
 run_mutant \
-  "M11_gate2_zero_rss_exclusive_min_removed" \
+  "M11_p3_r2_2_gate2_zero_rss_exclusive_min_removed" \
   "spec/schemas/falsification-receipt.schema.json" \
   "\"x86_64_rss_mib\": { \"type\": \"number\", \"exclusiveMinimum\": 0.0, \"maximum\": 8192.0 }," \
   "\"x86_64_rss_mib\": { \"type\": \"number\", \"maximum\": 8192.0 }," \
   "node stage0/schema_validate.mjs"
 
 run_mutant \
-  "M12_gate3_inverted_panic_sign" \
+  "M12_p2_1_gate3_inverted_panic_sign" \
   "stage0/affect.py" \
   "\"panic\": 0.25," \
   "\"panic\": -0.25," \
   "python3 -IB stage0/tests/test_stage0.py"
 
 run_mutant \
-  "M13_gate3_intercept_mismatch_045" \
+  "M13_p2_1_gate3_intercept_mismatch_045" \
   "stage0/affect.py" \
   "abstain_threshold = _clamp(0.50 + 0.35" \
   "abstain_threshold = _clamp(0.45 + 0.35" \
   "python3 -IB stage0/tests/test_stage0.py"
 
 run_mutant \
-  "M14_gate4_broken_ray_aabb_solver" \
+  "M14_p2_2_gate4_broken_ray_aabb_solver" \
   "stage0/minds_eye.py" \
   "return 0.0 < tmin <= 1.0" \
   "return False" \
   "python3 -IB stage0/tests/test_stage0.py"
 
 run_mutant \
-  "M15_gate5_skips_owner_ed25519" \
+  "M15_p2_3_gate5_skips_owner_ed25519" \
   "stage0/soul_guard.py" \
   "if (!ownerOk) {" \
   "if (false) {" \
   "python3 -IB stage0/tests/test_stage0.py"
 
 run_mutant \
-  "M16_gate5_ignores_cipher_check" \
+  "M16_p2_3_gate5_ignores_cipher_check" \
   "stage0/soul_guard.py" \
   "if manifest.get(\"cipher\") != \"chacha20-poly1305\":" \
   "if False:" \
   "python3 -IB stage0/tests/test_stage0.py"
 
 run_mutant \
-  "M17_scripted_silent_hash_mismatch_fallback" \
-  "stage0/scripted_stats.py" \
-  "raise ScriptedReceiptError(f\"input hash mismatch for scripted tools" \
+  "M17_p2_4_scripted_tool_silent_hash_mismatch_fallback" \
+  "stage0/deterministic_stats.py" \
+  "raise StatsReceiptError(f\"scripted-tool input bundle hash mismatch" \
   "pass  # fallback disabled mutant:" \
   "python3 -IB stage0/tests/test_stage0.py"
 

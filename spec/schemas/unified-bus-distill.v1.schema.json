@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://augmentationai.com/schemas/augur/unified-bus-distill.v1.schema.json",
   "title": "AugurUnifiedBusDistillRecord",
-  "description": "Schema-validated, secret-free, deduplicated, hash-chained distillation record extracted read-only from Unified KV Bus, skills catalog, and review events.",
+  "description": "Schema-validated, secret-free, deduplicated, hash-chained distillation record extracted read-only from Unified KV Bus, skills catalog, and messagebus factory verdicts.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -46,7 +46,7 @@
         "s3_telemetry",
         "shadow_telemetry",
         "skill_md",
-        "aug_bus_board"
+        "message_bus_board"
       ]
     },
     "source_cursor": {

@@ -3,7 +3,7 @@ __all__ = [
     "affect",
     "cpu_floor",
     "criticality",
-    "scripted_stats",
+    "deterministic_stats",
     "minds_eye",
     "oracle",
     "soul_guard",

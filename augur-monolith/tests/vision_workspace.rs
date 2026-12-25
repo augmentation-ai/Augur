@@ -439,7 +439,7 @@ fn resident_canvas() {
             .env_clear()
             .env("HOME", &lab.0)
             .env("AUG_READONLY_GATE", "0")
-            .env("AUG_BUS_STATE_DIR", lab.0.join("board"))
+            .env("AUG_MESSAGEBUS_STATE_DIR", lab.0.join("board"))
             .args(["daemon", "start", "--tick-ms", "75", "--state-dir"])
             .arg(&state)
             .arg("--inference-socket")

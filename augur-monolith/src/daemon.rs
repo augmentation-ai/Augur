@@ -445,7 +445,7 @@ impl Default for ResidentDaemonConfig {
 pub const ENV_ENABLE_SLEEP_RSI: &str = "AUGUR_ENABLE_SLEEP_RSI";
 pub const ENV_SLEEP_RSI_BOARD_PATH: &str = "AUGUR_SLEEP_RSI_BOARD_PATH";
 
-/// Config-gated, non-overlapping, zero-LLM continual-learning tick (the event log -> `augur-sleep-rsi`).
+/// Config-gated, non-overlapping, zero-LLM continual-learning tick (`messagebus` -> `augur-sleep-rsi`).
 /// OFF by default; fails closed under `AUG_READONLY_GATE=1`.
 pub fn run_sleep_rsi_daemon_tick(
     cfg: &ResidentDaemonConfig,
@@ -482,7 +482,7 @@ pub fn run_sleep_rsi_daemon_tick(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| clean_state.join("aug_bus.jsonl")),
+            .unwrap_or_else(|| clean_state.join("message_bus.jsonl")),
     };
     let bounded_limit = cfg.sleep_rsi_limit.clamp(1, 200);
     let outcome = run_spine_learning_cycle(&SpineCycleConfig {
@@ -900,7 +900,7 @@ pub(crate) fn reflex_context(dir: &Path) -> Result<crate::liquid_reflex::Context
     require(row.get("archived") == Some(&J::Bool(false)))?;
     let payload = row.get("payload").ok_or_else(invalid)?;
     require(payload.get("allow_paid_api").is_none_or(|v| v.as_bool() == Some(false))
-        && payload.get("owner_memory_ro").is_none_or(|v| v.as_bool() == Some(true)))?;
+        && payload.get("owner_context_ro").is_none_or(|v| v.as_bool() == Some(true)))?;
     readings(payload, "panksepp", DRIVES)?;
     let drive = string(payload, "dominant_drive")?;
     let dominant_drive = DRIVES.iter().position(|v| *v == drive).ok_or_else(invalid)? as u8;
@@ -1048,7 +1048,7 @@ pub(crate) fn feeling(dir: &Path) -> Result<Option<String>> {
          %: {} {}\n{felt}. idle_thoughts={count} last plan={next}. Speak naturally. Keep private.\
          {CHAT_GUIDANCE}criticality={sig:.3} dominant_drive={drive} (LUST means affinity). \
          Felt tone: {tone}. Idle cognition={online}. Keep telemetry private. \
-         Ground continuity with the active user across memory, networking, shell tasks and Augur. \
+         Ground continuity with the active user across the memory store, VPQN, AugShell and Augur. \
          Never use canned pep talks or stock closers.",
         list(&HORMONES, &h, false), list(&DRIVES, &d, true)
     );
@@ -2015,7 +2015,7 @@ fn maybe_dispatch_idle_outreach(
 // increments an epoch so a wake cannot be lost when the condition is cleared.
 fn idle_policy() -> bool {
     !is_readonly_gated()
-        && std::env::var_os("AUGUR_OWNER_MEMORY_RO").is_none_or(|v| v == "1" || v == "true")
+        && std::env::var_os("AUGUR_OWNER_CONTEXT_RO").is_none_or(|v| v == "1" || v == "true")
         && std::env::var_os("AUGUR_ALLOW_PAID_API").is_none_or(|v| v == "0" || v == "false")
 }
 

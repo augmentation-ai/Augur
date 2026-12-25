@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Zero-dependency native Rust MoE GGUF v3 parser, POSIX mmap/madvise expert frustum
-//! streamer (supporting server host & Android Pixel 7 8GB / S25 Ultra 12GB budgets),
+//! streamer (supporting server host & Android mid-range mobile 8GB / a high-memory mobile handset 12GB budgets),
 //! additive Pass-1B/LoRA delta overlay, and zero-copy KV-cache snapshot loader.
 
 #[expect(clippy::useless_conversion, clippy::unnecessary_cast, reason = "existing expert zip and phase cast in pinned frustum")]
@@ -27,10 +27,10 @@ pub const RECALL_K: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceRamProfile {
-    /// Android Pixel 7 (8 GB total RAM): strict 2.5 GiB MoE expert budget + 640 MiB pinned spine.
-    Pixel7,
-    /// Android S25 Ultra (12 GB total RAM + UFS 4.0): strict 4.5 GiB MoE expert budget + 1.2 GiB pinned spine.
-    S25Ultra,
+    /// Android mid-range mobile (8 GB total RAM): strict 2.5 GiB MoE expert budget + 640 MiB pinned spine.
+    MidRangeMobile,
+    /// Android a high-memory mobile handset (12 GB total RAM + UFS 4.0): strict 4.5 GiB MoE expert budget + 1.2 GiB pinned spine.
+    HighMemoryMobile,
     /// Desktop/Server host profile: 8.0 GiB expert cache + 4.0 GiB pinned spine.
     Server8G,
     /// Custom bounded RAM budget.
@@ -44,8 +44,8 @@ pub enum DeviceRamProfile {
 impl DeviceRamProfile {
     pub fn name(&self) -> &'static str {
         match self {
-            DeviceRamProfile::Pixel7 => "pixel7_8gb",
-            DeviceRamProfile::S25Ultra => "s25_ultra_12gb",
+            DeviceRamProfile::MidRangeMobile => "midrange_8gb",
+            DeviceRamProfile::HighMemoryMobile => "high_memory_mobile_12gb",
             DeviceRamProfile::Server8G => "server_8g",
             DeviceRamProfile::Custom { .. } => "custom",
         }
@@ -53,8 +53,8 @@ impl DeviceRamProfile {
 
     pub fn max_expert_bytes(&self) -> usize {
         match self {
-            DeviceRamProfile::Pixel7 => 2_684_354_560,        // 2.5 GiB
-            DeviceRamProfile::S25Ultra => 4_831_838_208,      // 4.5 GiB
+            DeviceRamProfile::MidRangeMobile => 2_684_354_560,        // 2.5 GiB
+            DeviceRamProfile::HighMemoryMobile => 4_831_838_208,      // 4.5 GiB
             DeviceRamProfile::Server8G => 8 * 1024 * 1024 * 1024, // 8.0 GiB
             DeviceRamProfile::Custom { max_expert_bytes, .. } => *max_expert_bytes,
         }
@@ -62,8 +62,8 @@ impl DeviceRamProfile {
 
     pub fn max_pinned_bytes(&self) -> usize {
         match self {
-            DeviceRamProfile::Pixel7 => 640 * 1024 * 1024,
-            DeviceRamProfile::S25Ultra => 1228 * 1024 * 1024,
+            DeviceRamProfile::MidRangeMobile => 640 * 1024 * 1024,
+            DeviceRamProfile::HighMemoryMobile => 1228 * 1024 * 1024,
             DeviceRamProfile::Server8G => 4 * 1024 * 1024 * 1024,
             DeviceRamProfile::Custom { max_pinned_bytes, .. } => *max_pinned_bytes,
         }
@@ -71,8 +71,8 @@ impl DeviceRamProfile {
 
     pub fn prefetch_top_k(&self) -> usize {
         match self {
-            DeviceRamProfile::Pixel7 => 4,
-            DeviceRamProfile::S25Ultra => 8,
+            DeviceRamProfile::MidRangeMobile => 4,
+            DeviceRamProfile::HighMemoryMobile => 8,
             DeviceRamProfile::Server8G => 16,
             DeviceRamProfile::Custom { prefetch_top_k, .. } => *prefetch_top_k,
         }

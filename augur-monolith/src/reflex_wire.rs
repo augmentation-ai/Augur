@@ -19,8 +19,8 @@ fn refused() -> MonolithError {
     MonolithError::policy_blocked("reflex unavailable")
 }
 fn policy(mut c: Context) -> Context {
-    c.owner_memory_ro =
-        std::env::var_os("AUGUR_OWNER_MEMORY_RO").is_none_or(|v| v == "1" || v == "true");
+    c.owner_context_ro =
+        std::env::var_os("AUGUR_OWNER_CONTEXT_RO").is_none_or(|v| v == "1" || v == "true");
     c.allow_paid_api =
         std::env::var_os("AUGUR_ALLOW_PAID_API").is_some_and(|v| v != "0" && v != "false");
     c
@@ -129,7 +129,7 @@ impl Resident {
                 }
                 "provider" => v.as_str() == Some("augur"),
                 "heavy" | "allow_paid_api" => v.as_bool() == Some(false),
-                "owner_memory_ro" => v.as_bool() == Some(true),
+                "owner_context_ro" => v.as_bool() == Some(true),
                 _ => false,
             })
         {

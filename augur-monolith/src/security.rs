@@ -7,7 +7,7 @@
 //! - Pure-Rust FIPS 180-4 SHA-256
 //! - Deterministic strict JSON parser/encoder (duplicate object keys refused fail-closed)
 //! - POSIX `flock` + atomic `0600` temp+rename persistence
-//! - Credential scrubbing (`redact_secrets`) + route and SSRF endpoint validator
+//! - Credential scrubbing (`redact_secrets`) + banned-host & SSRF endpoint validator
 
 use crate::{MonolithError, Result};
 use std::collections::BTreeMap;
@@ -32,14 +32,14 @@ extern "C" {
     fn flock(fd: i32, operation: i32) -> i32;
 }
 
-// Keep legacy store names out of diagnostics and release strings.
-pub(crate) fn reserved_store_label(label: &[u8]) -> bool {
-    label.len() == 7 && label[0] == b'p'
-        && Sha256::digest_hex(label) == "b93d1d4b19afbe7d80d0d8fc433d9ca907413336978eac4c3032fcb45c0e019e"
-}
-
-// Cryptographic SHA-256 digests of normalized path components and 2-component segments
-// so Plane 1 store isolation blocks live/shared stores without embedding raw names in source or binaries.
+// Cryptographic SHA-256 digests of forbidden store-name fragments and normalized path
+// components so Plane 1 store isolation blocks live/shared stores without embedding
+// raw names in source or binaries.
+const FORBIDDEN_STORE_FRAGMENT_SHA256: &[&str] = &[
+    "b93d1d4b19afbe7d80d0d8fc433d9ca907413336978eac4c3032fcb45c0e019e",
+    "c989edf18246e9c8cdd647369a4835f7dd9a0f47b8e755d37b16431fc5035981",
+    "aaddd172b882261d05fb791a8854b98c20149f19d26334fa95818f73256201b0",
+];
 const FORBIDDEN_STORE_SEGMENT_SHA256: &[&str] = &[
     "59896a3d5e2de546e513a2714bafeaf58b4d8deaa8c9ecf0a86cc0db63ef9ed2",
     "20c356ce2998c3afcb135ef6d8de07ca01c1b4cf6a05936a063798203e529d34",
@@ -132,8 +132,22 @@ pub fn assert_isolated_store_path(raw: impl AsRef<Path>) -> Result<PathBuf> {
 
     let check_frags = |txt: &str| -> Result<()> {
         let low = txt.to_ascii_lowercase().replace('\\', "/");
-        if low.as_bytes().windows(7).any(reserved_store_label) {
-            return Err(MonolithError::isolation_blocked("protected store path refused"));
+        // Hashed substring scan: for every offset, hash the next up-to-16 bytes
+        // and compare against the forbidden-fragment digests. Zero plaintext
+        // forbidden names appear in source or binaries.
+        let bytes = low.as_bytes();
+        for start in 0..bytes.len() {
+            for len in 1..=16usize {
+                if start + len > bytes.len() {
+                    break;
+                }
+                let dig = Sha256::digest_hex(&bytes[start..start + len]);
+                if FORBIDDEN_STORE_FRAGMENT_SHA256.contains(&dig.as_str()) {
+                    return Err(MonolithError::isolation_blocked(
+                        "forbidden shared/live store fragment refused",
+                    ));
+                }
+            }
         }
         if let Ok(extra) = std::env::var("AUGUR_EXTRA_FORBIDDEN_STORE_FRAGMENTS") {
             for pat in extra.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()) {
@@ -494,7 +508,7 @@ pub fn redact_secrets(text: &str) -> (String, usize) {
         .collect();
 
     while i < bytes.len() {
-        if bytes.len() - i >= 11 && bytes[i..i + 11].iter().zip([0x78u8, 0x78u8, 0x78u8, 0x78u8, 0x78u8, 0x37u8, 0x30u8, 0x32u8, 0x3cu8, 0x3bu8, 0x75u8].iter()).all(|(a, e)| a.to_ascii_lowercase() == (*e ^ std::hint::black_box(0x55u8))) {
+        if bytes.len() - i >= 11 && bytes[i..i + 11].eq_ignore_ascii_case(b"-----begin ") {
             let tail_low = text[i..].to_ascii_lowercase();
             if let Some(end_rel) = tail_low.find("-----end ") {
                 let after = i + end_rel;
@@ -511,7 +525,7 @@ pub fn redact_secrets(text: &str) -> (String, usize) {
             count += 1;
             break;
         }
-        if bytes.len() - i >= 7 && bytes[i..i + 7].iter().zip([0x37u8, 0x30u8, 0x34u8, 0x27u8, 0x30u8, 0x27u8, 0x75u8].iter()).all(|(a, e)| a.to_ascii_lowercase() == (*e ^ std::hint::black_box(0x55u8))) {
+        if bytes.len() - i >= 7 && bytes[i..i + 7].eq_ignore_ascii_case(b"bearer ") {
             let mut j = i + 7;
             while j < bytes.len() && bytes[j] == b' ' {
                 j += 1;
@@ -588,7 +602,7 @@ pub fn redact_secrets(text: &str) -> (String, usize) {
     (out, count)
 }
 
-/// Validate endpoint URL/host against blocked hosts and SSRF rules
+/// Validate endpoint URL/host against the internal banned-host list and SSRF rules
 /// (blocks non-loopback IPv4-mapped IPv6, NAT64 well-known prefix, IPv6 zone IDs, and WAN targets when `allow_paid_api=false`).
 pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<String> {
     let trimmed = url.trim();
@@ -604,13 +618,13 @@ pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<St
     for banned in BANNED_PAID_MARKERS {
         if low.contains(banned) {
             return Err(MonolithError::policy_blocked(format!(
-                "route refused by policy: {banned}"
+                "banned endpoint host refused: {banned}"
             )));
         }
     }
     if contains_banned_route_hash(&low) {
         return Err(MonolithError::policy_blocked(
-            "route refused by policy",
+            "banned endpoint host refused",
         ));
     }
     if !allow_paid_api {
@@ -711,7 +725,7 @@ pub fn validate_endpoint_ssrf_safe(url: &str, allow_paid_api: bool) -> Result<St
     Ok(trimmed.to_string())
 }
 
-/// Validate local/configured model identifier against blocked/external paid markers.
+/// Validate local/configured model identifier against the banned/external paid marker list.
 pub fn validate_model_identifier_policy_safe(model: &str) -> Result<String> {
     let trimmed = model.trim();
     if trimmed.is_empty()
@@ -729,13 +743,13 @@ pub fn validate_model_identifier_policy_safe(model: &str) -> Result<String> {
     for banned in BANNED_PAID_MARKERS {
         if low.contains(banned) {
             return Err(MonolithError::policy_blocked(format!(
-                "model route refused by policy: {banned}"
+                "banned model route refused: {banned}"
             )));
         }
     }
     if contains_banned_route_hash(&low) {
         return Err(MonolithError::policy_blocked(
-            "model route refused by policy",
+            "banned model route refused",
         ));
     }
     for paid in EXTERNAL_PAID_API_MARKERS {
@@ -762,7 +776,7 @@ pub fn validate_ip_addr(ip: IpAddr) -> Result<()> {
     }
 }
 
-fn is_cgnat_v4(v4: Ipv4Addr) -> bool {
+fn is_vpqn_cgnat_v4(v4: Ipv4Addr) -> bool {
     let oct = v4.octets();
     oct[0] == 100
         && (oct[1] & 0xC0) == 64
@@ -776,10 +790,10 @@ fn validate_v4(v4: Ipv4Addr) -> Result<()> {
             "disallowed IPv4 range: {v4}"
         )));
     }
-    if v4.is_loopback() || is_cgnat_v4(v4) {
+    if v4.is_loopback() || is_vpqn_cgnat_v4(v4) {
         return Ok(());
     }
-    // The remaining permitted IPv4 range is the private 172.16/12 block.
+    // Private-network rail: permit loopback, CGNAT, and configured private bridge subnets.
     let o = v4.octets();
     if o[0] == 172 && (16..=31).contains(&o[1]) {
         return Ok(());

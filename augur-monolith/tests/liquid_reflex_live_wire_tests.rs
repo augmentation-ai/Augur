@@ -105,7 +105,7 @@ impl Lab {
         write(
             &voice,
             format!(
-                r#"{{"url":"http://{}","owner_memory_ro":true,"allow_paid_api":false,"max_steps":5}}"#,
+                r#"{{"url":"http://{}","owner_context_ro":true,"allow_paid_api":false,"max_steps":5}}"#,
                 self.model.local_addr().unwrap()
             ),
             0o600,
@@ -286,7 +286,7 @@ fn bypass() {
         r#","attachments":["photo"]"#,
         r#","task_plan":{}"#,
         r#","allow_paid_api":true"#,
-        r#","owner_memory_ro":false"#,
+        r#","owner_context_ro":false"#,
     ] {
         l.slow(&turn(Q, x));
     }
@@ -426,7 +426,7 @@ fn env_policy() {
     l.train();
     l.active("care", 1);
     for env in [
-        [("AUGUR_OWNER_MEMORY_RO", "0")],
+        [("AUGUR_OWNER_CONTEXT_RO", "0")],
         [("AUGUR_ALLOW_PAID_API", "1")],
         [("AUGUR_ALLOW_PAID_API", "bad")],
     ] {
@@ -436,7 +436,7 @@ fn env_policy() {
         .worker(
             "",
             &[
-                ("AUGUR_OWNER_MEMORY_RO", "1"),
+                ("AUGUR_OWNER_CONTEXT_RO", "1"),
                 ("AUGUR_ALLOW_PAID_API", "0")
             ]
         )

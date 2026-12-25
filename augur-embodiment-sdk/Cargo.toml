@@ -1,0 +1,17 @@
+# Copyright 2026 Augmentation AI
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "augur-embodiment-sdk"
+version = "0.5.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Open, game-agnostic embodiment SDK for Augur: bridge/1 wire protocol, egocentric sight encoding, spatial hazard learning, and bounded STT relay."
+repository = "https://github.com/augmentation-ai/Augur"
+
+[dependencies]
+
+[lib]
+name = "augur_embodiment_sdk"
+path = "src/lib.rs"

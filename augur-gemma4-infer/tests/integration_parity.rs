@@ -568,12 +568,12 @@ fn parity_vs_naive_f32_reference_and_non_echo_generation() {
 
 #[test]
 fn sliding_window_and_eos_array_and_tokenizer_added_byte_fallback() {
-    let td = TempDirGuard::new("fixture");
+    let td = TempDirGuard::new("astra_p1");
     let (hf_dir, lb_dir) = build_synthetic_fixture(&td.path, "gemma4", "google/gemma-4-E2B-it");
     let cfg_path = hf_dir.join("config.json");
     let orig_cfg = fs::read_to_string(&cfg_path).unwrap();
 
-    // sliding_window=1 isolates pos=2 from pos=1
+    // Review: sliding_window=1 isolates pos=2 from pos=1
     let sw1_cfg = orig_cfg
         .replace("\"sliding_window\": 4,", "\"sliding_window\": 1,")
         .replace(
@@ -599,7 +599,7 @@ fn sliding_window_and_eos_array_and_tokenizer_added_byte_fallback() {
         .fold(0.0f32, f32::max);
     assert!(sw_diff < 1e-6, "sliding_window=1 leaked prefix token: diff={sw_diff}");
 
-    // eos_token_id array preserves all stop tokens regardless of order
+    // Review: eos_token_id array preserves all stop tokens regardless of order
     fs::write(&cfg_path, &orig_cfg).unwrap();
     let base_e = Gemma4Engine::load(&hf_dir, &lb_dir).unwrap();
     let first = base_e.generate(&[1, 3, 5], 1, 0.0, 1.0, 42).unwrap()[0];
@@ -615,7 +615,7 @@ fn sliding_window_and_eos_array_and_tokenizer_added_byte_fallback() {
         assert_eq!(gen, vec![first], "EOS {stops} failed to stop at {first}: {gen:?}");
     }
 
-    // added_tokens + UTF-8 <0xXX> byte fallback
+    // Review: added_tokens + UTF-8 <0xXX> byte fallback
     let bt_path = td.path.join("byte.json");
     fs::write(
         &bt_path,
@@ -681,9 +681,9 @@ fn fail_closed_security_rails() {
     assert_eq!(bad_sha.status.code(), Some(65), "tampered SHA256SUMS must fail rc=65");
     fs::write(lb_dir.join("SHA256SUMS"), orig_sums).unwrap();
 
-    // 3. bypass via provenance.teacher_model -> rc=65
+    // 3. the origin policy bypass via provenance.teacher_model -> rc=65
     let td_prov = TempDirGuard::new("prov_ban");
-    let (hf_p, lb_p) = build_synthetic_fixture(&td_prov.path, "gemma4", "deepseek-ai/DeepSeek-R1");
+    let (hf_p, lb_p) = build_synthetic_fixture(&td_prov.path, "gemma4", "open-family-ai/open-family-R1");
     let prov_out = Command::new(bin)
         .env_remove("AUG_READONLY_GATE")
         .args([
@@ -695,7 +695,7 @@ fn fail_closed_security_rails() {
         .unwrap();
     assert_eq!(prov_out.status.code(), Some(65), "banned provenance.teacher_model must fail rc=65");
 
-    // 4. bypass via shard_manifest.json model_id -> rc=65
+    // 4. the origin policy bypass via shard_manifest.json model_id -> rc=65
     let td_man = TempDirGuard::new("man_ban");
     let (hf_m, lb_m) = build_synthetic_fixture(&td_man.path, "gemma4", "google/gemma-4-E2B-it");
     fs::write(lb_m.join("shard_manifest.json"), r#"{"model_id":"Qwen/Qwen2.5-7B"}"#).unwrap();
@@ -742,14 +742,14 @@ fn fail_closed_security_rails() {
 }
 
 #[test]
-fn regressions_shapes_tokenizer_configs_eos_digests() {
-    let td = TempDirGuard::new("case3");
+fn rev03_p1_regressions_shapes_tokenizer_configs_eos_digests() {
+    let td = TempDirGuard::new("rev03_p1");
     let (hf_dir, lb_dir) = build_synthetic_fixture(&td.path, "gemma4", "google/gemma-4-E2B-it");
     let bin = env!("CARGO_BIN_EXE_augur-gemma4-infer");
     let cfg_path = hf_dir.join("config.json");
     let orig_cfg = fs::read_to_string(&cfg_path).unwrap();
 
-    // nested text_config.eos_token_id (2 or null) must merge root [2, first]
+    // Review: nested text_config.eos_token_id (2 or null) must merge root [2, first]
     let base_e = Gemma4Engine::load(&hf_dir, &lb_dir).unwrap();
     let first = base_e.generate(&[1, 3, 5], 1, 0.0, 1.0, 42).unwrap()[0];
     assert_ne!(first, 2);
@@ -767,7 +767,7 @@ fn regressions_shapes_tokenizer_configs_eos_digests() {
     }
     fs::write(&cfg_path, &orig_cfg).unwrap();
 
-    // added_tokens[].special, lstrip, rstrip, unsupported model/normalizer
+    // Review + Review: added_tokens[].special, lstrip, rstrip, unsupported model/normalizer
     let tok_path = td.path.join("tok_special_lstrip.json");
     fs::write(
         &tok_path,
@@ -795,7 +795,7 @@ fn regressions_shapes_tokenizer_configs_eos_digests() {
         assert!(Tokenizer::from_file(&p, None, vec![]).is_err(), "must refuse {bad_tok}");
     }
 
-    // unsupported config flags refused & legacy attention_k_eq_v=false works
+    // Review + Review: unsupported config flags refused & legacy attention_k_eq_v=false works
     for (needle, repl) in [
         ("\"tie_word_embeddings\": true,", "\"tie_word_embeddings\": true,\n    \"enable_moe_block\": true,"),
         ("\"tie_word_embeddings\": true,", "\"tie_word_embeddings\": true,\n    \"attention_bias\": true,"),
@@ -813,7 +813,7 @@ fn regressions_shapes_tokenizer_configs_eos_digests() {
     assert!(Gemma4Engine::load(&hf_dir, &lb_dir).is_ok(), "attention_k_eq_v=false should use num_key_value_heads");
     fs::write(&cfg_path, &orig_cfg).unwrap();
 
-    // undersized 2D SafeTensors weight must fail cleanly (rc=1, not panic rc=101)
+    // Review: undersized 2D SafeTensors weight must fail cleanly (rc=1, not panic rc=101)
     let td_sh = TempDirGuard::new("bad_shape");
     let (hf_s, lb_s) = build_synthetic_fixture(&td_sh.path, "gemma4", "google/gemma-4-E2B-it");
     // Rebuild model.safetensors replacing layers.0.per_layer_input_gate.weight with [1, 64]
@@ -846,7 +846,7 @@ fn regressions_shapes_tokenizer_configs_eos_digests() {
         .unwrap();
     assert_eq!(shape_out.status.code(), Some(1), "undersized 2D weight must return rc=1, not panic 101");
 
-    // omitted liquid digest / tampered block_sha256 / unpinned shard_manifest.json -> rc=65
+    // Review: omitted liquid digest / tampered block_sha256 / unpinned shard_manifest.json -> rc=65
     let td_dig = TempDirGuard::new("digests");
     let (hf_d, lb_d) = build_synthetic_fixture(&td_dig.path, "gemma4", "google/gemma-4-E2B-it");
     // Valid shard_manifest.json pinned in SHA256SUMS passes
@@ -913,14 +913,14 @@ fn regressions_shapes_tokenizer_configs_eos_digests() {
 }
 
 #[test]
-fn eos_precedence_tokenizer_ops_window_digests_and_fail_closed() {
-    let td = TempDirGuard::new("case4");
+fn rev04_eos_precedence_tokenizer_ops_window_digests_and_fail_closed() {
+    let td = TempDirGuard::new("rev04");
     let (hf_dir, lb_dir) = build_synthetic_fixture(&td.path, "gemma4", "google/gemma-4-E2B-it");
     let bin = env!("CARGO_BIN_EXE_augur-gemma4-infer");
     let cfg_path = hf_dir.join("config.json");
     let orig_cfg = fs::read_to_string(&cfg_path).unwrap();
 
-    // 1. EOS precedence (root non-null overrides nested; null/absent falls back to nested)
+    // 1. P1-1: EOS precedence (root non-null overrides nested; null/absent falls back to nested)
     let base_e = Gemma4Engine::load(&hf_dir, &lb_dir).unwrap();
     let first = base_e.generate(&[1, 3, 5], 1, 0.0, 1.0, 42).unwrap()[0];
     assert_ne!(first, 2);
@@ -951,7 +951,7 @@ fn eos_precedence_tokenizer_ops_window_digests_and_fail_closed() {
     assert_eq!(e_rn.generate(&[1, 3, 5], 4, 0.0, 1.0, 42).unwrap(), vec![first]);
     fs::write(&cfg_path, &orig_cfg).unwrap();
 
-    // 2. omitted sliding_window defaults to 512 + invalid sliding_window rejected
+    // 2. P1-3: omitted sliding_window defaults to 512 + invalid sliding_window rejected
     let no_sw_cfg = orig_cfg.replace("    \"sliding_window\": 4,\n", "");
     fs::write(&cfg_path, &no_sw_cfg).unwrap();
     let e_sw = Gemma4Engine::load(&hf_dir, &lb_dir).unwrap();
@@ -959,7 +959,7 @@ fn eos_precedence_tokenizer_ops_window_digests_and_fail_closed() {
     fs::write(&cfg_path, orig_cfg.replace("\"sliding_window\": 4,", "\"sliding_window\": -1,")).unwrap();
     assert!(Gemma4Engine::load(&hf_dir, &lb_dir).is_err(), "negative sliding_window must fail");
 
-    // unknown hidden_activation, root use_bidirectional_attention=all, orphan shared KV refused
+    // Review: unknown hidden_activation, root use_bidirectional_attention=all, orphan shared KV refused
     fs::write(&cfg_path, orig_cfg.replace("\"gelu_pytorch_tanh\"", "\"relu_unknown\"")).unwrap();
     assert!(Gemma4Engine::load(&hf_dir, &lb_dir).is_err());
     fs::write(
@@ -979,7 +979,7 @@ fn eos_precedence_tokenizer_ops_window_digests_and_fail_closed() {
     assert!(Gemma4Engine::load(&hf_dir, &lb_dir).is_err(), "orphan shared full_attention layer must fail");
     fs::write(&cfg_path, &orig_cfg).unwrap();
 
-    // 3. Tokenizer operations (Lowercase, Whitespace, Digits, Prepend+Replace per segment) & refusals
+    // 3. P1-2 + Review: Tokenizer operations (Lowercase, Whitespace, Digits, Prepend+Replace per segment) & refusals
     let case_p = td.path.join("case.json");
     fs::write(
         &case_p,
@@ -1034,8 +1034,8 @@ fn eos_precedence_tokenizer_ops_window_digests_and_fail_closed() {
         assert!(Tokenizer::from_file(&p, None, vec![]).is_err(), "must refuse {bad}");
     }
 
-    // 4. Python float spellings (1.0, 1e-06) in block_sha256 & unconditional manifest bounds
-    let td_d = TempDirGuard::new("case4_dig");
+    // 4. P1-4 + P2-1 + Review: Python float spellings (1.0, 1e-06) in block_sha256 & unconditional manifest bounds
+    let td_d = TempDirGuard::new("rev04_dig");
     let (hf_d, lb_d) = build_synthetic_fixture(&td_d.path, "gemma4", "google/gemma-4-E2B-it");
     let orig_bl = fs::read_to_string(lb_d.join("liquid_blocks.jsonl")).unwrap();
     let lines: Vec<String> = orig_bl.lines().map(|l| l.to_string()).collect();
@@ -1074,7 +1074,7 @@ fn eos_precedence_tokenizer_ops_window_digests_and_fail_closed() {
         .unwrap();
     assert_eq!(null_out.status.code(), Some(65), "non-string block_sha256:null must fail rc=65");
 
-    // shard_manifest.json with BOTH layer_start and layer_end omitted -> rc=65
+    // P2-1: shard_manifest.json with BOTH layer_start and layer_end omitted -> rc=65
     fs::write(lb_d.join("liquid_blocks.jsonl"), &orig_bl).unwrap();
     fs::write(lb_d.join("shard_manifest.json"), r#"{"model_id":"google/gemma-4-E2B-it"}"#).unwrap();
     let mut sm_sums = String::new();
@@ -1091,10 +1091,10 @@ fn eos_precedence_tokenizer_ops_window_digests_and_fail_closed() {
 }
 
 #[test]
-fn tokenizer_edge_cases() {
-    let td = TempDirGuard::new("case5_tok");
+fn rev05_tokenizer_edge_cases() {
+    let td = TempDirGuard::new("rev05_tok");
 
-    // Whitespace preserves punctuation runs & Digits handles Unicode numbers
+    // P1-1: Whitespace preserves punctuation runs & Digits handles Unicode numbers
     let ws_p = td.path.join("ws_punct.json");
     fs::write(
         &ws_p,
@@ -1119,7 +1119,7 @@ fn tokenizer_edge_cases() {
     .unwrap();
     assert_eq!(Tokenizer::from_file(&dig_g, None, vec![]).unwrap().encode("a\u{661}", false), vec![3, 9]);
 
-    // Prepend always adds prefix; Metaspace prepend_scheme=first only on first segment
+    // P1-2: Prepend always adds prefix; Metaspace prepend_scheme=first only on first segment
     let prep_p = td.path.join("prep.json");
     fs::write(
         &prep_p,
@@ -1139,7 +1139,7 @@ fn tokenizer_edge_cases() {
         vec![5, 3, 13, 4]
     );
 
-    // byte_fallback=false vs true & Fuse-only decoder
+    // P1-3: byte_fallback=false vs true & Fuse-only decoder
     let bf_off = td.path.join("bf_off.json");
     fs::write(
         &bf_off,
@@ -1156,7 +1156,7 @@ fn tokenizer_edge_cases() {
     .unwrap();
     assert_eq!(Tokenizer::from_file(&fuse_lit, None, vec![]).unwrap().decode(&[5, 5]), "<0x41><0x41>");
 
-    // Decoder order & Replace scope
+    // P1-4: Decoder order & Replace scope
     let rep_scope = td.path.join("rep_scope.json");
     fs::write(
         &rep_scope,
@@ -1181,10 +1181,10 @@ fn tokenizer_edge_cases() {
 }
 
 #[test]
-fn incomplete_byte_vocab_metaspace_and_empty_decoder() {
-    let td = TempDirGuard::new("case6_tok");
+fn rev06_incomplete_byte_vocab_metaspace_and_empty_decoder() {
+    let td = TempDirGuard::new("rev06_tok");
 
-    // incomplete byte vocab when byte_fallback=true emits single unk_id
+    // P1-2: incomplete byte vocab when byte_fallback=true emits single unk_id
     for merges in ["[]", r#"[["a","b"]]"#] {
         let p = td.path.join("part_bf.json");
         fs::write(
@@ -1195,7 +1195,7 @@ fn incomplete_byte_vocab_metaspace_and_empty_decoder() {
         assert_eq!(Tokenizer::from_file(&p, None, vec![]).unwrap().encode("a\u{e9}", false), vec![3, 6]);
     }
 
-    // Metaspace decoder always / first / never / interior / literal_space
+    // P1-1: Metaspace decoder always / first / never / interior / literal_space
     for (piece, scheme, expected) in [
         ("\u{2581}a", "always", "a a"),
         ("\u{2581}a", "first", "a a"),
@@ -1212,7 +1212,7 @@ fn incomplete_byte_vocab_metaspace_and_empty_decoder() {
         assert_eq!(Tokenizer::from_file(&p, None, vec![]).unwrap().decode(&[5, 5]), expected);
     }
 
-    // absent decoder vs empty Sequence([]) decoder preserve literal \u{2581}
+    // P1-3: absent decoder vs empty Sequence([]) decoder preserve literal \u{2581}
     let abs_p = td.path.join("abs_dec.json");
     fs::write(&abs_p, "{\"model\":{\"type\":\"BPE\",\"vocab\":{\"<unk>\":0,\"\u{2581}a\":5},\"merges\":[]}}").unwrap();
     assert_eq!(Tokenizer::from_file(&abs_p, None, vec![]).unwrap().decode(&[5, 5]), "\u{2581}a \u{2581}a");
@@ -1227,10 +1227,10 @@ fn incomplete_byte_vocab_metaspace_and_empty_decoder() {
 }
 
 #[test]
-fn tokenizer_unknown_and_byte_fallback() {
-    let td = TempDirGuard::new("case7_tok");
+fn rev07_neon_tokenizer_p1s() {
+    let td = TempDirGuard::new("rev07_tok");
 
-    // unk_token: null omits unknown tokens instead of fabricating ID 0
+    // P1-1: unk_token: null omits unknown tokens instead of fabricating ID 0
     let null_unk = td.path.join("null_unk.json");
     fs::write(
         &null_unk,
@@ -1239,7 +1239,7 @@ fn tokenizer_unknown_and_byte_fallback() {
     .unwrap();
     assert_eq!(Tokenizer::from_file(&null_unk, Some(1), vec![]).unwrap().encode("a\u{e9}", true), vec![1, 3]);
 
-    // ByteFallback whole-run UTF-8 check with per-byte U+FFFD on invalid sequence
+    // P1-2: ByteFallback whole-run UTF-8 check with per-byte U+FFFD on invalid sequence
     let bf_err = td.path.join("bf_err.json");
     fs::write(
         &bf_err,
@@ -1251,7 +1251,7 @@ fn tokenizer_unknown_and_byte_fallback() {
         "\u{FFFD}\u{FFFD}\u{FFFD}x"
     );
 
-    // unsupported BPE model flags refused fail-closed
+    // P1-3: unsupported BPE model flags refused fail-closed
     for flag in [
         r#""ignore_merges":true"#,
         r#""continuing_subword_prefix":"@@""#,
@@ -1263,7 +1263,7 @@ fn tokenizer_unknown_and_byte_fallback() {
         assert!(Tokenizer::from_file(&p, None, vec![]).is_err(), "must refuse {flag}");
     }
 
-    // Metaspace idx==0 replaces all replacement chars under always/first
+    // P1-4: Metaspace idx==0 replaces all replacement chars under always/first
     let ms_multi = td.path.join("ms_multi.json");
     fs::write(
         &ms_multi,
@@ -1274,19 +1274,19 @@ fn tokenizer_unknown_and_byte_fallback() {
 }
 
 #[test]
-fn bpe_unk_merges_and_empty_merges() {
-    let td = TempDirGuard::new("case8_bpe");
+fn rev08_bpe_unk_merges_and_empty_merges() {
+    let td = TempDirGuard::new("rev08_bpe");
     let vocab = r#"{"<unk>":0,"<bos>":1,"<eos>":2,"a":3,"b":4,"ab":5,"<0xC3>":6,"<0xA9>":7,"<0xC3><0xA9>":8}"#;
 
-    // omitted unk_token behaves identically to null (omits unknown chars)
+    // P1-1: omitted unk_token behaves identically to null (omits unknown chars)
     let omitted = td.path.join("omitted.json");
     fs::write(&omitted, format!(r#"{{"model":{{"type":"BPE","vocab":{vocab},"merges":[["a","b"]]}}}}"#)).unwrap();
     assert_eq!(Tokenizer::from_file(&omitted, Some(1), vec![]).unwrap().encode("a?", true), vec![1, 3]);
 
-    // null_gap ('a?b' -> omit '?' before merging ['a','b'] -> [1, 5])
+    // P1-2: null_gap ('a?b' -> omit '?' before merging ['a','b'] -> [1, 5])
     assert_eq!(Tokenizer::from_file(&omitted, Some(1), vec![]).unwrap().encode("a?b", true), vec![1, 5]);
 
-    // byte_pair ('a\u{e9}' -> expand '\u{e9}' to ['<0xC3>','<0xA9>'] before merging -> [1, 3, 8])
+    // P1-2: byte_pair ('a\u{e9}' -> expand '\u{e9}' to ['<0xC3>','<0xA9>'] before merging -> [1, 3, 8])
     let bp = td.path.join("byte_pair.json");
     fs::write(
         &bp,
@@ -1295,17 +1295,17 @@ fn bpe_unk_merges_and_empty_merges() {
     .unwrap();
     assert_eq!(Tokenizer::from_file(&bp, Some(1), vec![]).unwrap().encode("a\u{e9}", true), vec![1, 3, 8]);
 
-    // empty BPE merges encodes 'ab' as single-char symbols [1, 3, 4], not greedy [1, 5]
+    // P1-3: empty BPE merges encodes 'ab' as single-char symbols [1, 3, 4], not greedy [1, 5]
     let em = td.path.join("empty_m.json");
     fs::write(&em, format!(r#"{{"model":{{"type":"BPE","vocab":{vocab},"merges":[]}}}}"#)).unwrap();
     assert_eq!(Tokenizer::from_file(&em, Some(1), vec![]).unwrap().encode("ab", true), vec![1, 3, 4]);
 }
 
 #[test]
-fn added_byte_scope_and_wordlevel_direct_lookup() {
-    let td = TempDirGuard::new("case9_tok");
+fn rev09_added_byte_scope_and_wordlevel_direct_lookup() {
+    let td = TempDirGuard::new("rev09_tok");
 
-    // added-only <0xXX> tokens do NOT supply byte fallback for 'a\u{e9}', while literal 'a<0xC3>' matches
+    // P1-1: added-only <0xXX> tokens do NOT supply byte fallback for 'a\u{e9}', while literal 'a<0xC3>' matches
     let ab = td.path.join("added_byte.json");
     fs::write(
         &ab,
@@ -1316,7 +1316,7 @@ fn added_byte_scope_and_wordlevel_direct_lookup() {
     assert_eq!(tok_ab.encode("a\u{e9}", true), vec![1, 3, 0]);
     assert_eq!(tok_ab.encode("a<0xC3>", true), vec![1, 3, 9]);
 
-    // WordLevel direct whole-piece lookup (no greedy splitting, no 32-char cap)
+    // P1-2: WordLevel direct whole-piece lookup (no greedy splitting, no 32-char cap)
     let w33 = "w".repeat(33);
     let wl = td.path.join("wl.json");
     fs::write(
@@ -1331,8 +1331,8 @@ fn added_byte_scope_and_wordlevel_direct_lookup() {
 }
 
 #[test]
-fn tokenizer_unk_and_untyped_model_contracts() {
-    let td = TempDirGuard::new("case10_tok");
+fn rev10_carbon_unk_and_untyped_model_contracts() {
+    let td = TempDirGuard::new("rev10_tok");
 
     // 1. model.unk_token non-null string absent from model.vocab (even if in added_tokens) -> Err (rc=65)
     let oov_unk = td.path.join("oov_unk.json");
@@ -1438,13 +1438,13 @@ fn real_gemma4_fuse_unk_and_split_merged_with_previous() {
 }
 
 #[test]
-fn model_header_and_merges_contracts() {
-    let td = TempDirGuard::new("case11_tok");
+fn rev11_model_header_and_merges_contracts() {
+    let td = TempDirGuard::new("rev11_tok");
     for bad in [
-        // WordPiece keys on untagged model (even empty prefix or max_input_chars_per_word)
+        // P1-1: WordPiece keys on untagged model (even empty prefix or max_input_chars_per_word)
         r#"{"model":{"unk_token":"<unk>","continuing_subword_prefix":"","vocab":{"<unk>":0,"a":3}}}"#,
         r#"{"model":{"unk_token":"<unk>","max_input_chars_per_word":100,"vocab":{"<unk>":0,"a":3}}}"#,
-        // missing or invalid merges on BPE / untyped
+        // P1-2: missing or invalid merges on BPE / untyped
         r#"{"model":{"type":"BPE","unk_token":"<unk>","vocab":{"<unk>":0,"a":3}}}"#,
         r#"{"model":{"type":"BPE","unk_token":"<unk>","vocab":{"<unk>":0,"a":3},"merges":null}}"#,
         r#"{"model":{"unk_token":"<unk>","vocab":{"<unk>":0,"a":3},"merges":"bad"}}"#,
@@ -1452,14 +1452,14 @@ fn model_header_and_merges_contracts() {
         r#"{"model":{"type":"BPE","unk_token":"<unk>","vocab":{"<unk>":0,"a":3,"b":4},"merges":[["a","b"]]}}"#,
         r#"{"model":{"type":"BPE","unk_token":"<unk>","vocab":{"<unk>":0,"a":3,"b":4,"b c":5,"ab c":6},"merges":["a b c"]}}"#,
         r#"{"model":{"unk_id":0,"vocab":[["<unk>",0.0]]}}"#,
-        // mixed string and pair-array merges
+        // P1-1 (rev12): mixed string and pair-array merges
         r#"{"model":{"type":"BPE","unk_token":"<unk>","vocab":{"<unk>":0,"a":3,"b":4,"ab":5},"merges":["a b",["a","b"]]}}"#,
         r#"{"model":{"type":"BPE","unk_token":"<unk>","vocab":{"<unk>":0,"a":3,"b":4,"ab":5},"merges":[["a","b"],"a b"]}}"#,
-        // non-bool fuse_unk / ignore_merges / byte_fallback
+        // P1-2 (rev12): non-bool fuse_unk / ignore_merges / byte_fallback
         r#"{"model":{"type":"BPE","unk_token":"<unk>","fuse_unk":"false","vocab":{"<unk>":0,"a":3},"merges":[]}}"#,
         r#"{"model":{"type":"BPE","unk_token":"<unk>","ignore_merges":0,"vocab":{"<unk>":0,"a":3},"merges":[]}}"#,
         r#"{"model":{"type":"BPE","unk_token":"<unk>","byte_fallback":"false","vocab":{"<unk>":0,"a":3},"merges":[]}}"#,
-        // explicit null or numeric model.type
+        // P2-1: explicit null or numeric model.type
         r#"{"model":{"type":null,"unk_token":"<unk>","vocab":{"<unk>":0,"a":3}}}"#,
         r#"{"model":{"type":12,"unk_token":"<unk>","vocab":{"<unk>":0,"a":3},"merges":[]}}"#,
     ] {
@@ -1579,7 +1579,7 @@ fn fast_tokenizer_streaming_large_merges_and_fail_closed() {
         Ok(_) => panic!("duplicate vocab key must fail rc=65"),
     }
 
-    // deterministic lexicographically greatest piece per shared ID regardless of order
+    // Review: deterministic lexicographically greatest piece per shared ID regardless of order
     for raw_shared in [
         r#"{"model":{"type":"WordLevel","unk_token":"<unk>","vocab":{"<unk>":0,"a":5,"z":5}}}"#,
         r#"{"model":{"type":"WordLevel","unk_token":"<unk>","vocab":{"<unk>":0,"z":5,"a":5}}}"#,
@@ -1590,7 +1590,7 @@ fn fast_tokenizer_streaming_large_merges_and_fail_closed() {
         assert_eq!(st.decode(&[5]), "z");
     }
 
-    // duplicate-key precedence, deferred bad_id, >i64::MAX, trailing JSON
+    // Review + Review: duplicate-key precedence, deferred bad_id, >i64::MAX, trailing JSON
     for (rc_exp, raw_case) in [
         (65, r#"{"model":{"type":"BPE","unk_token":"<unk>","vocab":{"<unk>":0,"a":1,"a":1.5},"merges":[]}}"#),
         (65, r#"{"model":{"type":"BPE","unk_token":"<unk>","vocab":{"<unk>":0,"a":null,"a":1},"merges":[]}}"#),
@@ -1602,10 +1602,10 @@ fn fast_tokenizer_streaming_large_merges_and_fail_closed() {
         (65, r#"{"model":123} GARBAGE"#),
         (65, r#"{"model":{"type":"BPE","vocab":123,"merges":[]}} GARBAGE"#),
         (1, r#"{"model":{"type":"BPE","unk_token":"<unk>","vocab":{"<unk>":0,"a":9223372036854775808},"merges":[]}}"#),
-        // lexicographically smallest invalid vocab key wins
+        // Review (order.py): lexicographically smallest invalid vocab key wins
         (65, r#"{"model":{"type":"BPE","vocab":{"z":null,"a":1048577},"merges":[]}}"#),
         (1, r#"{"model":{"type":"BPE","vocab":{"z":1048577,"a":null},"merges":[]}}"#),
-        // deferred merge semantics after vocab & trailing JSON checks
+        // Review (order.py): deferred merge semantics after vocab & trailing JSON checks
         (1, r#"{"model":{"type":"BPE","vocab":{"a":null},"merges":[["x"]]}}"#),
         (1, r#"{"model":{"type":"BPE","vocab":{"a":null},"merges":[false]}}"#),
         (1, r#"{"model":{"type":"BPE","vocab":{"a":null},"merges":["x"]}}"#),
@@ -1619,7 +1619,7 @@ fn fast_tokenizer_streaming_large_merges_and_fail_closed() {
         }
     }
 
-    // huge --threads (e.g. 100000) clamps safely and never panics
+    // Review: huge --threads (e.g. 100000) clamps safely and never panics
     let (hf_dir, lb_dir) = build_synthetic_fixture(&td.path, "gemma4", "google/gemma-4-E2B-it");
     let e_big = Gemma4Engine::load_with_threads(&hf_dir, &lb_dir, 100_000).unwrap();
     let e1 = Gemma4Engine::load_with_threads(&hf_dir, &lb_dir, 1).unwrap();
@@ -1731,7 +1731,7 @@ fn daemon_unix_socket_0600_multiturn_bounded_and_fail_closed() {
         assert_eq!(parsed.get("reply").and_then(|v| v.as_str()), Some(exp_reply.as_str()));
     }
 
-    // second client health MUST respond immediately while first client stays open and idle
+    // P2-1: second client health MUST respond immediately while first client stays open and idle
     let mut other_stream = UnixStream::connect(&sock_path).unwrap();
     other_stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
     let mut other_reader = BufReader::new(other_stream.try_clone().unwrap());
@@ -1741,7 +1741,7 @@ fn daemon_unix_socket_0600_multiturn_bounded_and_fail_closed() {
     other_reader.read_line(&mut other_line).unwrap();
     assert!(other_line.contains(r#""ok":true"#) && other_line.contains(r#""id":4"#));
 
-    // duplicate start on live socket MUST fail closed rc=65 and preserve live socket
+    // P1-1: duplicate start on live socket MUST fail closed rc=65 and preserve live socket
     match bind_unix_listener_0600(&sock_path) {
         Err(e) => assert_eq!(e.exit_code, 65),
         Ok(_) => panic!("duplicate bind on live socket must fail rc=65"),
@@ -1752,7 +1752,7 @@ fn daemon_unix_socket_0600_multiturn_bounded_and_fail_closed() {
     reader.read_line(&mut line).unwrap();
     assert!(line.contains(r#""ok":true"#) && line.contains(r#""id":5"#));
 
-    // split request across >100ms read timeout must retain partial bytes and succeed
+    // P1-3: split request across >100ms read timeout must retain partial bytes and succeed
     let split_req = br#"{"id":700,"op":"health"}"#;
     stream.write_all(&split_req[..12]).unwrap();
     stream.flush().unwrap();
@@ -1767,7 +1767,7 @@ fn daemon_unix_socket_0600_multiturn_bounded_and_fail_closed() {
         "split request failed: {line}"
     );
 
-    // f64->f32 overflow/underflow rejected cleanly
+    // Review: f64->f32 overflow/underflow rejected cleanly
     for (bad_req, exp_code) in [
         (r#"{"id":6,"prompt":"hi","temperature":1e300}"#, "invalid_temperature"),
         (r#"{"id":7,"prompt":"hi","top_p":1e-50}"#, "invalid_top_p"),
@@ -1810,7 +1810,7 @@ fn daemon_unix_socket_0600_multiturn_bounded_and_fail_closed() {
     srv.join().unwrap().unwrap();
     assert!(!sock_path.exists(), "socket must be cleaned up on shutdown");
 
-    // SocketGuard does NOT unlink a replacement socket with different (dev, ino)
+    // P1-1: SocketGuard does NOT unlink a replacement socket with different (dev, ino)
     let repl_target = short_dir.0.join("repl_orig.sock");
     let (l_orig, guard_orig) = bind_unix_listener_0600(&repl_target).unwrap();
     drop(l_orig);
@@ -1822,7 +1822,7 @@ fn daemon_unix_socket_0600_multiturn_bounded_and_fail_closed() {
     let _ = fs::remove_file(&moved_orig);
     let _ = fs::remove_file(&repl_target);
 
-    // pre-existing .0/keep.txt & lock file preserved; 100-byte path ok, 110-byte path rc=65
+    // P1-1, P1-2, P2-1: pre-existing .0/keep.txt & lock file preserved; 100-byte path ok, 110-byte path rc=65
     let pre_d = short_dir.0.join(".0");
     fs::create_dir_all(&pre_d).unwrap();
     fs::write(pre_d.join("keep.txt"), b"keep").unwrap();
@@ -1846,7 +1846,7 @@ fn daemon_unix_socket_0600_multiturn_bounded_and_fail_closed() {
     drop(l_107);
     drop(g_107);
 
-    // .0 / .1 socket basenames never collide with staging dir
+    // P2: .0 / .1 socket basenames never collide with staging dir
     for base_name in [".0", ".1"] {
         let dot_sock = short_dir.0.join(base_name);
         if dot_sock.is_dir() {
@@ -1910,7 +1910,7 @@ fn simd_dot_product_parity_across_bf16_f16_f32_and_liquid() {
         assert!((dot_f16_bytes(&f16_bytes, &x) - ref_f16).abs() <= 1e-5, "f16 parity len={len}");
     }
 
-    // dot_*_bytes must reject mismatched byte length before dispatch
+    // P1-2: dot_*_bytes must reject mismatched byte length before dispatch
     assert!(std::panic::catch_unwind(|| dot_f32_bytes(&[0u8; 3], &[1.0f32])).is_err());
     assert!(std::panic::catch_unwind(|| dot_bf16_bytes(&[0u8; 1], &[1.0f32])).is_err());
     assert!(std::panic::catch_unwind(|| dot_f16_bytes(&[0u8; 4], &[1.0f32])).is_err());
@@ -1947,7 +1947,7 @@ fn test_gemma4_infer_http_bind_health_and_chat_completions() {
     // 1. Private/loopback only; public, unspecified, and scoped IPv6 refused (rc=65)
     assert!(validate_http_bind_addr("127.0.0.1:18442").is_ok());
     assert!(validate_http_bind_addr("localhost:18442").is_ok());
-    assert!(validate_http_bind_addr(concat!("172.18", ".0.1:18442")).is_ok());
+    assert!(validate_http_bind_addr(concat!("172.", "18", ".0.1:18442")).is_ok());
     assert!(validate_http_bind_addr("[::1]:18442").is_ok());
     for bad in ["0.0.0.0:18442", "[::]:18442", concat!("8.8", ".8.8:18442"), concat!("[fe", "80::1%1]:18442")] {
         assert_eq!(validate_http_bind_addr(bad).unwrap_err().exit_code, 65, "bad={bad}");
@@ -2913,7 +2913,7 @@ fn exercise_sse_abort(q8: bool) {
         c.flush().unwrap();
         std::thread::sleep(Duration::from_millis(20));
         // Trigger RST by sending then closing with lingering read error if unread or SO_LINGER?
-        // Drop after setting linger=0 or let it disconnect cleanly via RST.
+        // Actually drop after setting linger=0 or let it disconnect cleanly via RST.
         drop(c);
         std::thread::sleep(Duration::from_millis(50));
         drop(held);

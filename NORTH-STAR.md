@@ -1,10 +1,12 @@
-# Augur design goals
+# Augur -- North Star (`augur-core`)
 
-Augur aims to run inference and task automation on local CPUs within a predictable memory budget. The project explores how to reuse verified corrections, reduce unnecessary computation and test whether a change helps on unseen tasks.
+> Add-only living document. Changes are dated additions; nothing is deleted.
 
-- Keep data local by default. Require authorization for exports or external actions.
-- Compare proposed optimizations with a reproducible baseline. Report memory, speed and output quality separately.
-- Separate synthetic calibration from hardware measurements. Record the input, settings and outcome for each evaluation.
-- Make changes reversible. Keep unverified inputs out of active model state.
+## 2026-12-08 (Founding Vision -- Augmentation AI, Decisions of 2026-12-08, `charter-principles`, `sovereign spine swap decision`)
+**One-sentence goal:** **Augur** ("since he will interpret god", paired with **the companion runtime**) is a sovereign, CPU-first, memory-native mind that re-engineers the transformer around Augmentation AI's liquid memory (`memory store`) — replacing giant frozen weight matrices with dynamically looked-up liquid memory matrices, combining every cutting-edge CPU & continual-learning method to achieve Qwen-class intelligence with instant online learning, a human-like visual thinking scratchpad, all working affective/fear/criticality systems from the companion runtime lineage (with an intrinsic emotional drive to learn), and full integration with our internal Skills and 4 RSI layers.
 
-See the [roadmap](ROADMAP.md) and [architecture decisions](docs/adr/README.md).
+## Hard Planning Rules (`2026-12-08`)
+- **Zero code / zero building** until the entire Auto-Build Blueprint (all structured design review rounds, ADRs, exact math/data contracts, and deterministic acceptance gates) is settled and explicitly approved by the maintainer.
+- **Read-only toward the companion runtime** during planning and Stage 1; never touch the companion runtime's live store.
+- **No LLM organizes memory:** memory organization stays deterministic (scripted tools, hooks, FSRS/learnloop, scheduled passes).
+- **Hard-grounded honesty:** every affective, criticality, or benchmark readout must reflect real measured signals (zero fake metrics like October's broken `sigma` internal review notes).

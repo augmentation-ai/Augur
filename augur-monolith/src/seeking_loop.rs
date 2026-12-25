@@ -97,7 +97,7 @@ fn allowed(s: &str) -> bool {
 #[derive(Clone)]
 pub struct SeekingPolicy {
     pub allow_paid_api: bool,
-    pub owner_memory_ro: bool,
+    pub owner_context_ro: bool,
     pub endpoint: Option<String>,
     pub credential: Option<String>,
     pub max_steps: usize,
@@ -108,7 +108,7 @@ impl Default for SeekingPolicy {
     fn default() -> Self {
         Self {
             allow_paid_api: false,
-            owner_memory_ro: true,
+            owner_context_ro: true,
             endpoint: None,
             credential: None,
             max_steps: 2,
@@ -121,7 +121,7 @@ impl SeekingPolicy {
     fn validate(&self) -> Result<()> {
         check(
             !self.allow_paid_api
-                && self.owner_memory_ro
+                && self.owner_context_ro
                 && self.endpoint.is_none()
                 && self.credential.is_none(),
         )?;
@@ -156,7 +156,7 @@ impl SeekingPolicy {
                     || key == "HF_TOKEN"
                     || (key == "AUGUR_ALLOW_PAID_API"
                         && !matches!(std::env::var(&key).as_deref(), Ok("0" | "false")))
-                    || (key == "AUGUR_OWNER_MEMORY_RO"
+                    || (key == "AUGUR_OWNER_CONTEXT_RO"
                         && !matches!(std::env::var(&key).as_deref(), Ok("1" | "true")))
                     || (provider
                         && [
@@ -370,11 +370,12 @@ unsafe extern "C" {
 struct Dir(File);
 impl Dir {
     fn private(raw: &Path) -> Result<Self> {
-        check(
-            cfg!(all(target_os = "linux", target_pointer_width = "64"))
-                && raw.is_absolute()
-                && allowed(raw.to_str().ok_or_else(deny)?),
-        )?;
+        // Filesystem paths must NOT pass through the message/identifier
+        // deny-list (`allowed`): legitimate temp dirs (TMPDIR) and store
+        // roots may incidentally contain deny-listed substrings. Path safety
+        // is enforced by `assert_isolated_store_path` + the nofollow walk
+        // below instead.
+        check(cfg!(all(target_os = "linux", target_pointer_width = "64")) && raw.is_absolute())?;
         assert_isolated_store_path(raw)?;
         let mut dir = Self(File::open("/")?);
         for part in raw.components() {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://augmentationai.com/schemas/augur/cognitive-tick.schema.json",
   "title": "AugurCognitiveTick",
-  "description": "Variable-depth surprise-driven recurrent cognitive loop trace + Beggs-Plenz criticality check (ADR 0003). Records observed idle_writes_per_min >= 0.0 (including high write rates for Gate 3 rejection).",
+  "description": "Variable-depth surprise-driven recurrent cognitive loop trace + Beggs-Plenz criticality check (ADR 0003). Records honest observed idle_writes_per_min >= 0.0 (including an October memory regression bloat traces for Gate 3 rejection).",
   "type": "object",
   "additionalProperties": false,
   "required": [

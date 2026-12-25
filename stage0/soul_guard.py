@@ -217,14 +217,14 @@ def create_signed_soul_bundle(
     """Create a real ChaCha20-Poly1305 encrypted & Ed25519-signed Soul Export calibration bundle."""
     receipt_sha = falsification_receipt_sha256 or hashlib.sha256(b"stage0-calibration-receipt").hexdigest()
     bundle_components = {
-        "augmem_store": "augmem-stage0-store-snapshot-v1",
+        "memory_store": "the memory store-stage0-store-snapshot-v1",
         "liquid_blocks": "liquid-blocks-stage0-empty-v1",
         "skills_ratchet": "skills-ratchet-stage0-v1",
         "minds_eye": "minds-eye-stage0-v1",
         "affect_state": "affect-state-stage0-v1",
     }
     comp_hashes = {
-        "augmem_store_sha256": hashlib.sha256(bundle_components["augmem_store"].encode()).hexdigest(),
+        "memory_store_sha256": hashlib.sha256(bundle_components["memory_store"].encode()).hexdigest(),
         "liquid_blocks_count": 0,
         "liquid_blocks_sha256": hashlib.sha256(bundle_components["liquid_blocks"].encode()).hexdigest(),
         "skills_ratchet_sha256": hashlib.sha256(bundle_components["skills_ratchet"].encode()).hexdigest(),
@@ -238,21 +238,21 @@ def create_signed_soul_bundle(
         "source_host": "node-x86_64",
         "approved_hosts": [
             {"node_id": "node-x86_64", "arch": "x86_64", "transport": "vpqn", "vpqn_ip": "198.51.100.10"},
-            {"node_id": "node-arm64", "arch": "arm64", "transport": "offline_media", "vpqn_ip": None},
+            {"node_id": "midrange-mobile-soak-arm64", "arch": "arm64", "transport": "offline_media", "vpqn_ip": None},
         ],
         "cipher": "chacha20-poly1305",
-        "augvault_key_ref": "fixture://stage0/calibration",
+        "augvault_key_ref": "augvault://augur/stage0-calib-key",
         "components": comp_hashes,
         "falsification_receipt_sha256": receipt_sha,
         "owner_approval": {
             "approved_by": "release_approver",
-            "decision_ref": "fixture-approval",
+            "decision_ref": "bounded cascade depth cap",
             "approved": True,
         },
     }
     sealed = _run_node_crypto({
         "op": "seal",
-        "keySeedHex": hashlib.sha256(b"fixture-stage0-seed").hexdigest(),
+        "keySeedHex": hashlib.sha256(b"augvault-stage0-seed").hexdigest(),
         "payloadObj": {
             "export_id": manifest_base["export_id"],
             "bundle_components": bundle_components,
@@ -273,7 +273,7 @@ def create_signed_soul_bundle(
         "manifest_priv_der_hex": sealed["manifest_priv_der_hex"],
         "owner_pub_der_hex": sealed["owner_pub_der_hex"],
         "enc_key_hex": sealed["enc_key_hex"],
-        "allowed_host_ids": {"node-x86_64", "node-arm64"},
+        "allowed_host_ids": {"node-x86_64", "midrange-mobile-soak-arm64"},
     }
 
 
@@ -328,7 +328,7 @@ def verify_soul_bundle(
 
     expected = manifest.get("components")
     comp_map = {
-        "augmem_store_sha256": "augmem_store",
+        "memory_store_sha256": "memory_store",
         "liquid_blocks_sha256": "liquid_blocks",
         "skills_ratchet_sha256": "skills_ratchet",
         "minds_eye_sha256": "minds_eye",
@@ -436,7 +436,7 @@ def evaluate_gate5(mode: str = "positive", work_dir: Path | None = None) -> dict
                 refused_owner_sig = "owner_ed25519_verify_failed" in str(exc)
 
             # Probe 5: valid signatures + wrong AEAD decryption key -> aead_decrypt_failed
-            wrong_key = hashlib.sha256(b"wrong-fixture-key").hexdigest()
+            wrong_key = hashlib.sha256(b"wrong-augvault-key").hexdigest()
             refused_decrypt = False
             try:
                 verify_soul_bundle(

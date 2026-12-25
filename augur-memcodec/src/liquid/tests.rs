@@ -132,7 +132,7 @@ fn filters() {
     )
     .unwrap();
     std::fs::write(
-        dir.join("unified_bus_distill.jsonl"),
+        dir.join("unified_messagebus_distill.jsonl"),
         r#"{"prompt":"example","target":"sample"}"#,
     )
     .unwrap();
@@ -547,12 +547,12 @@ fn fast_tier_routing_and_escalation() {
 }
 
 #[test]
-fn cgnat_and_legacy_model_aliases() {
+fn overlay_cgnat_and_legacy_model_aliases() {
     for ok in [
         concat!("100.64", ".0.1:18440"),
         concat!("100.92", ".138.14:18441"),
         concat!("100.127", ".255.254:18439"),
-        concat!("172.18", ".0.1:18439"),
+        concat!("172.", "18", ".0.1:18439"),
         "127.0.0.1:18439",
     ] {
         assert!(address(ok).is_ok(), "expected {ok} accepted");

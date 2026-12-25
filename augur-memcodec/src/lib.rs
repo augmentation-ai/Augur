@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! augur-memcodec: Pure-Rust Virtual Context MMU, Compile-Once KV-Page Store,
-//! RoPE-Rebased KV-Page Stitcher, Memory-Trie Speculative Drafter, and Weight Registry.
+//! RoPE-Rebased KV-Page Stitcher, Memory-Trie Speculative Drafter, and the origin policy Weight Registry.
 
 pub mod kv_store;
 pub mod mmu;

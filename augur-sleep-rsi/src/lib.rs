@@ -1,7 +1,7 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Zero-dependency native Rust crate bridging read-only offline consolidation,
+//! Zero-dependency native Rust crate bridging proven the companion runtime read-only sleep,
 //! consolidation, SRS, shadow, coherence, and lineage invariants into Augur.
 
 pub mod consolidator;
@@ -221,8 +221,8 @@ pub fn run_continual_sleep_bridge_cycle(
         )],
         "nightly_lora_synthesizer_v1",
         "frozen_rsi_oracle_v1",
-        "gemini",
-        "claude",
+        "synthesizer_family",
+        "oracle_family",
         true,
         "heldout_rsi_v1",
         0.0,

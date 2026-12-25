@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Memory-Trie Speculative Drafter: deterministic zero-retrain N-gram / token-span trie
-//! built over paged memories, libraries, and active prompt, with target-model verification.
+//! built over paged memories, libraries, and active prompt, with 100% lossless verification.
 
 use std::collections::BTreeMap;
 
@@ -125,7 +125,7 @@ impl MemoryTrieDrafter {
         draft
     }
 
-    /// Exact verification hook: guarantees emitted tokens are identical to
+    /// Exact verification hook: guarantees emitted tokens are 100% identical to
     /// calling `target_next_token` autoregressively step-by-step.
     pub fn verify_draft<F>(
         &self,

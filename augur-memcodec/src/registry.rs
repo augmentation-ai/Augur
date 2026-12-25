@@ -1,7 +1,7 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Instant Multi-Weight / Multi-Model Registry & Router enforcing model provenance
+//! Instant Multi-Weight / Multi-Model Registry & Router enforcing the origin policy
 //! Western-only origin allowlist, verified license provenance, and canonical manifest hashing.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,7 +34,7 @@ const VERIFIED_LICENSES: &[&str] = &[
 ];
 
 const BANNED_MODEL_ROUTE_TOKENS: &[&str] = &[
-    "deepseek",
+    "open-family",
     "qwen",
     "alibaba",
     "01-ai",
@@ -129,14 +129,14 @@ fn validate_origin(origin: &str) -> Result<(String, String)> {
     {
         return Err(MemCodecError::policy(
             "invalid_origin_repo",
-            format!("Model policy: invalid/empty model segment in origin {origin:?}"),
+            format!("the origin policy refusal: invalid/empty model segment in origin {origin:?}"),
         ));
     }
     let org_lower = org.to_ascii_lowercase();
     if !WESTERN_ORGS.contains(&org_lower.as_str()) {
         return Err(MemCodecError::policy(
             "non_western_origin_refused",
-            format!("Model policy: origin {origin:?} is not in approved provider list"),
+            format!("the origin policy refusal: origin {origin:?} is not in Western-only allowlist"),
         ));
     }
     let repo_lower = repo.to_ascii_lowercase();
@@ -147,7 +147,7 @@ fn validate_origin(origin: &str) -> Result<(String, String)> {
     {
         return Err(MemCodecError::policy(
             "banned_origin_model_token",
-            format!("Model policy: origin {origin:?} contains banned model/route token"),
+            format!("the origin policy refusal: origin {origin:?} contains banned model/route token"),
         ));
     }
     Ok((org_lower, repo_lower))
@@ -173,7 +173,7 @@ fn validate_license(license: &str, org: &str, repo: &str, pack_id: &str) -> Resu
     if trimmed != license || trimmed.is_empty() {
         return Err(MemCodecError::policy(
             "missing_or_fabricated_license",
-            format!("Model policy: pack '{pack_id}' empty license"),
+            format!("the origin policy refusal: pack '{pack_id}' empty license"),
         ));
     }
     let lower = trimmed.to_ascii_lowercase();
@@ -182,26 +182,26 @@ fn validate_license(license: &str, org: &str, repo: &str, pack_id: &str) -> Resu
     {
         return Err(MemCodecError::policy(
             "non_string_license",
-            format!("Model policy: pack '{pack_id}' non-string license {license:?}"),
+            format!("the origin policy refusal: pack '{pack_id}' non-string license {license:?}"),
         ));
     }
     if !VERIFIED_LICENSES.contains(&lower.as_str()) {
         return Err(MemCodecError::policy(
             "unverified_license",
-            format!("Model policy: pack '{pack_id}' unrecognized license {license:?}"),
+            format!("the origin policy refusal: pack '{pack_id}' unrecognized license {license:?}"),
         ));
     }
     let expected = expected_license_for_known_origin(org, repo).ok_or_else(|| {
         MemCodecError::policy(
             "unknown_model_provenance",
-            format!("Model policy: pack '{pack_id}' ({org}/{repo}) has no trusted provenance binding"),
+            format!("the origin policy refusal: pack '{pack_id}' ({org}/{repo}) has no trusted provenance binding"),
         )
     })?;
     if lower != expected {
         return Err(MemCodecError::policy(
             "license_provenance_mismatch",
             format!(
-                "Model policy: pack '{pack_id}' ({org}/{repo}) requires license '{expected}', got {license:?}"
+                "the origin policy refusal: pack '{pack_id}' ({org}/{repo}) requires license '{expected}', got {license:?}"
             ),
         ));
     }
@@ -224,7 +224,7 @@ fn validate_clean_token(val: &str, field: &str) -> Result<()> {
     {
         return Err(MemCodecError::policy(
             "banned_pack_token",
-            format!("Model policy: {field} contains banned model/route token"),
+            format!("the origin policy refusal: {field} contains banned model/route token"),
         ));
     }
     Ok(())
@@ -301,7 +301,7 @@ impl WeightRegistry {
                 return Err(MemCodecError::policy(
                     "conflicting_license_for_weights",
                     format!(
-                        "Model policy: weights_sha256 {} already bound to license '{prev_lic}', got '{lic_lower}'",
+                        "the origin policy refusal: weights_sha256 {} already bound to license '{prev_lic}', got '{lic_lower}'",
                         pack.weights_sha256
                     ),
                 ));

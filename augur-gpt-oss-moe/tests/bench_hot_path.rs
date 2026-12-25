@@ -80,7 +80,7 @@ fn build_o1_bundle(dir: &Path, model_id: &str, vocab_size: usize, hidden_size: u
             1 => "hello".to_string(),
             2 => "world".to_string(),
             3 => "liquid".to_string(),
-            4 => "cube".to_string(),
+            4 => "shard".to_string(),
             _ => format!("t{i}"),
         };
         tok_vocab.push_str(&format!("{sep}\"{tok}\":{i}"));
@@ -162,7 +162,7 @@ fn bench_o1_o1_vnni_slice_parity_and_cold_warm_ttft() {
     assert_eq!(logits_l.len(), SHORTLIST_VOCAB_BUDGET * 2);
     assert!(active_l <= active_s + vocab_large.centroids.byte_size() + 4096);
 
-    // 1b. Reserve EOS rows before shortlist cutoff even when final EOS cluster is lowest-ranked.
+    // 1b. P1-2: Reserve EOS rows before shortlist cutoff even when final EOS cluster is lowest-ranked.
     let eos_vocab = 8192usize;
     let eos_row = eos_vocab - 1;
     let mut eos_bytes = Vec::with_capacity(eos_vocab * h * 4);
@@ -188,7 +188,7 @@ fn bench_o1_o1_vnni_slice_parity_and_cold_warm_ttft() {
         eos_logits[eos_row]
     );
 
-    // 1c. Verify persistent WorkerPoolQ8 reuses OS worker ThreadIds across consecutive calls.
+    // 1c. P2-2: Verify persistent WorkerPoolQ8 reuses OS worker ThreadIds across consecutive calls.
     let seen_a = std::sync::Mutex::new(std::collections::HashSet::new());
     let seen_b = std::sync::Mutex::new(std::collections::HashSet::new());
     pool.parallel_for(256, 8, |_, _| {
@@ -204,7 +204,7 @@ fn bench_o1_o1_vnni_slice_parity_and_cold_warm_ttft() {
         "persistent WorkerPoolQ8 must reuse worker threads"
     );
 
-    // 1d. Worker panic must unwind cleanly without hanging and pool must remain reusable.
+    // 1d. P1-5: Worker panic must unwind cleanly without hanging and pool must remain reusable.
     let panic_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         pool.parallel_for(256, 8, |start, _| {
             if start > 0 {

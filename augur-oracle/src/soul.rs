@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 const HOSTS: [&str; 2] = ["fixture-x86_64", "fixture-arm64"];
 fn sample() -> Value {
-    json!({"augmem_store":"augmem-stage0-store-snapshot-v1","liquid_blocks":"liquid-blocks-stage0-empty-v1",
+    json!({"memory_store":"the memory store-stage0-store-snapshot-v1","liquid_blocks":"liquid-blocks-stage0-empty-v1",
     "skills_ratchet":"skills-ratchet-stage0-v1","minds_eye":"minds-eye-stage0-v1","affect_state":"affect-state-stage0-v1"})
 }
 fn hashes(c: &Value) -> Value {

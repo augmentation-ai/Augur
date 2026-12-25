@@ -3,7 +3,7 @@
 
 //! MoE Expert Frustum Streamer: pins small shared spine/attention/router tensors in RAM,
 //! routes top-k experts per layer, streams active expert spans via POSIX mmap + MADV_WILLNEED,
-//! and enforces strict Android Pixel 7 (2.5 GiB) / S25 Ultra (4.5 GiB) / server RAM ceilings
+//! and enforces strict Android mid-range mobile (2.5 GiB) / a high-memory mobile handset (4.5 GiB) / server RAM ceilings
 //! via LRU eviction with page-aligned MADV_DONTNEED.
 
 use crate::gguf::{eval_tensor_matvec, GgufModelFile, GgmlType, TensorRole};

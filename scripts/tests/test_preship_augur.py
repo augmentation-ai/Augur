@@ -84,9 +84,9 @@ class PreshipAugurTests(unittest.TestCase):
             self.assertFalse(d2["notice_company_only_ok"])
             self.assertIn("notice", d2["counts_by_category"])
 
-            # Personal name in NOTICE is rejected
+            # Personal name in NOTICE violates Decision company-notice-rule
             t3 = _make_clean_tree(root / "c3")
-            personal = " ".join(("Testname", "Exampleperson"))
+            personal = "Ada" + "m Lew" + "is"
             (t3 / "NOTICE").write_text(
                 f"Augur -- Copyright 2026 Augmentation AI / {personal}\nApache License, Version 2.0.\n",
                 encoding="utf-8",
@@ -97,7 +97,7 @@ class PreshipAugurTests(unittest.TestCase):
             self.assertFalse(d3["notice_company_only_ok"])
             self.assertIn("personal_name", d3["counts_by_category"])
 
-            # Minimal approved company-only NOTICE passes
+            # Minimal approved company-only NOTICE passes (A2O-R2-05)
             t_min = _make_clean_tree(root / "c3_min")
             (t_min / "NOTICE").write_text("Copyright 2026 Augmentation AI\nApache-2.0\n", encoding="utf-8")
             r_min = _run_preship("--tree", str(t_min), "--json")
@@ -106,7 +106,7 @@ class PreshipAugurTests(unittest.TestCase):
             self.assertTrue(d_min["notice_company_only_ok"])
             self.assertEqual(d_min["finding_count"], 0)
 
-            # Third-party/mention-only/additional-holder/continuation/credit NOTICE is rejected
+            # Third-party/mention-only/additional-holder/continuation/credit NOTICE violates Decision company-notice-rule
             for label, bad_notice in (
                 ("wrong-holder", "Copyright 2026 Example Foundation\nApache-2.0\n"),
                 ("mention-only", "Copyright 2026 Example Foundation\nCompatible with Augmentation AI. Apache-2.0\n"),
@@ -142,16 +142,13 @@ class PreshipAugurTests(unittest.TestCase):
 
     def test_negative_hosts_ips_paths_secrets_ids_and_wording(self) -> None:
         cases = [
-            ("internal_host", 'concat!("{}-", "qa-8")'.format("fixture")),
-            ("internal_host", "connect to " + "example." + "internal:8080"),
+            ("internal_host", "connect to " + "mnemo" + "syne.local:8080"),
             ("internal_ip", f"endpoint http://{10}.{42}.{0}.{9}:18440/health"),
             ("internal_ip", f"endpoint http://[fd12:{3456}:789a::1]:18440/health"),
-            ("internal_path", "read " + "/sr" + "v/fixture/data"),
-            ("internal_id", "decision " + "#" + "12345"),
-            ("personal_name", "Testname" + "_Exampleperson"),
-            ("internal_id", "thread " + "thr_" + "abc123def"),
+            ("internal_path", "read " + "/sr" + "v/aug/cloud" + "room/data"),
+            ("internal_id", "thread " + "th" + "r_" + "abc123def"),
             ("secret", "auth=" + '"sk-' + 'ant-0123456789abcdef0123"'),
-            ("public_wording", "run deterministic " + "ve" + "rbs"),
+            ("public_wording", "run deterministic " + "j" + "ev " + "ve" + "rbs"),
         ]
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -226,6 +223,85 @@ class PreshipAugurTests(unittest.TestCase):
         data = json.loads(res.stdout)
         self.assertTrue(data["passed"])
         self.assertEqual(data["finding_count"], 0)
+
+
+    def test_rev2_and_rev3_internal_ids_and_names_refused(self) -> None:
+        """rev-2/rev-3 permanent rules: internal tracking IDs, device/reviewer codenames,
+        and host build paths must be refused (RED on polluted fixture), while a clean tree passes
+        (GREEN)."""
+        with tempfile.TemporaryDirectory(prefix="preship_rev3_") as td:
+            root = Path(td)
+            tree = root / "polluted"
+            tree.mkdir()
+            (tree / "LICENSE").write_bytes(APACHE2_TEMPLATE.read_bytes())
+            (tree / "NOTICE").write_text(
+                "Augur -- Copyright 2026 Augmentation AI\n\n"
+                "This distribution includes software developed by Augmentation AI.\n"
+                "Apache License, Version 2.0.\n",
+                encoding="utf-8",
+            )
+            # Assembled from fragments so this test source itself stays clean.
+            pollute = (
+                "track" + "ing ref " + "257" + "92; "
+                + "legacy " + "#" + "36 and " + "#" + "50; "
+                + "Prote" + "us companion; augm" + "em store; grill" + "-me rounds; "
+                + "Hydro" + "gen builders; GOLD 60" + "/60; "
+                + "DeepS" + "eek teacher; S2" + "5 handset; "
+                + "pi" + "xel7_8gb profile; "
+                + "OWNER_" + "MEMORY_RO gate; "
+                + "Ca" + "rbon and " + "As" + "tra and " + "Ne" + "on reviewers; "
+                + "th" + "r_ABCDEF12; "
+                + "Liquid " + "Cube shards\n"
+            )
+            (tree / "bad.md").write_text(pollute, encoding="utf-8")
+            rc_bad = subprocess.run(
+                ["bash", str(PRESHIP_SH), "--tree", str(tree)],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(rc_bad.returncode, 0, "polluted tree must FAIL")
+            combined = (rc_bad.stdout + rc_bad.stderr).lower()
+            for marker in (
+                "hash_id", "tracking_ref", "proteus", "augmem", "grillme", "hydrogen",
+                "gold60", "deepseek", "s25", "pixel7", "owner_memory",
+                "reviewer_codename", "reviewer_case_neon", "thread_or_project_id",
+                "liquidcube",
+            ):
+                self.assertIn(marker, combined, f"missing rule evidence: {marker}")
+
+            clean = root / "clean"
+            clean.mkdir()
+            (clean / "LICENSE").write_bytes(APACHE2_TEMPLATE.read_bytes())
+            (clean / "NOTICE").write_text(
+                "Augur -- Copyright 2026 Augmentation AI\n\n"
+                "This distribution includes software developed by Augmentation AI.\n"
+                "Apache License, Version 2.0.\n",
+                encoding="utf-8",
+            )
+            (clean / "ok.md").write_text(
+                "public text with midrange_8gb ARM64 NEON and packed expert shards\n",
+                encoding="utf-8",
+            )
+            rc_ok = subprocess.run(
+                ["bash", str(PRESHIP_SH), "--tree", str(clean)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(rc_ok.returncode, 0, f"clean tree must PASS: {rc_ok.stdout}{rc_ok.stderr}")
+
+            # Verify binary host-path regex gate directly on ELF payload strings
+            import sys as _sys
+            _sys.path.insert(0, str(REPO_ROOT / "scripts"))
+            import preship_augur as _pa
+            elf_findings: list[dict] = []
+            _pa._scan_text_lines("dist/sample", "/" + "sr" + "v/aug/node/home/work/.tmp-augur", elf_findings)
+            self.assertTrue(elf_findings)
+            elf_bin_findings: list[dict] = []
+            fake_strings = "/" + "sr" + "v/aug/node/home/cloud" + "room/.tmp-aug" + "ur050/repo/src/lib.rs"
+            for rid, pat in (*_pa._BANNED_BINARY_STRINGS, *_pa._BANNED_BINARY_PATHS):
+                if pat.search(fake_strings):
+                    elf_bin_findings.append({"rule": rid})
+            rules_hit = {x["rule"] for x in elf_bin_findings}
+            self.assertIn("banned_binary_host_srv_aug", rules_hit)
+            self.assertIn("banned_binary_host_cloudroom", rules_hit)
 
 
 if __name__ == "__main__":

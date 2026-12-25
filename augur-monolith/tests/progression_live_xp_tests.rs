@@ -1,6 +1,6 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
-// Regression tests for progression live xp.
+// Integration & RED->GREEN tests for augur-progression-live-xp-01-20261220.
 
 use augur::daemon::progression::{
     domain_min_xp, format_utc_rfc3339, level_min_xp, progress_card, record_event,
@@ -520,7 +520,7 @@ fn worker_live_tool_xp_end_to_end_and_prompt_reflection() {
     let c4 = lab.read_card();
     assert_eq!((num(&c4, "level"), num(&c4, "total_xp")), (2, 150));
 
-    // Turn 5: Re-run same test via both python3 AND python alias -> 0 extra XP.
+    // Turn 5: Re-run same test via both python3 AND python alias -> 0 extra XP (XP-01).
     let (_, prompts5) = lab.turn(
         "Run same passing test again.",
         &[
@@ -539,9 +539,9 @@ fn worker_live_tool_xp_end_to_end_and_prompt_reflection() {
     let c5 = lab.read_card();
     assert_eq!((num(&c5, "level"), num(&c5, "total_xp")), (2, 150));
 
-    // Turn 6: verified memory_search with 2 distinct queries returning the same verified record -> 1 lesson (+15 + 50 two_plane_memory = 215 XP -> Lv 3),
-    // then task_plan completing s1 (+25 reasoning = 240 XP), duplicate title s2 (+0),
-    // renumbered s9 same title (+0), then distinct s2 "Run tests" (+25 reasoning = 265 XP, Lv 3).
+    // Turn 6: verified memory_search with 2 distinct queries returning the SAME verified record -> 1 lesson (+15 + 50 two_plane_memory = 215 XP -> Lv 3, XP-02),
+    // then task_plan completing s1 (+25 reasoning = 240 XP), duplicate title s2 (+0, XP-03),
+    // renumbered s9 same title (+0, XP-03), then distinct s2 "Run tests" (+25 reasoning = 265 XP, Lv 3).
     let (ev6, _) = lab.turn(
         "Recall verified memory and finish plan.",
         &[
@@ -566,7 +566,7 @@ fn worker_live_tool_xp_end_to_end_and_prompt_reflection() {
     );
     assert!(voice_block.len() <= 740);
 
-    // Ensure non-empty memory_search under AUG_READONLY_GATE=1/unset/empty/whitespace succeeds gracefully with zero writes.
+    // Ensure non-empty memory_search under AUG_READONLY_GATE=1/unset/empty/whitespace succeeds gracefully with zero writes (XP-04).
     for g in ["1", "unset", "", " 0"] {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         cmd.args(["--exact", "worker_ro_gate_no_xp_writes"])
@@ -592,7 +592,7 @@ fn first_passing_test_is_75xp_lv1_and_stale_snapshot_repairs_on_retry() {
     ) {
         return;
     }
-    // Single real passing test on a fresh state dir awards 75 XP / Lv 1 (NOT 125 XP / Lv 2).
+    // XP-01: Single real passing test on a fresh state dir awards 75 XP / Lv 1 (NOT 125 XP / Lv 2).
     let lab = Lab::new("single");
     lab.init_daemon_state();
     fs::write(
@@ -615,7 +615,7 @@ fn first_passing_test_is_75xp_lv1_and_stale_snapshot_repairs_on_retry() {
     assert!(ledger.contains("sandbox_verified"));
     assert!(!ledger.contains("awakened"));
 
-    // Stale valid snapshot is repaired on duplicate retry without adding receipts.
+    // XP-06: Stale valid snapshot is repaired on duplicate retry without adding receipts.
     let lab2 = Lab::new("stale");
     lab2.init_daemon_state();
     let dir = lab2.0.join("state");
@@ -696,16 +696,16 @@ fn feeling_block_fits_740_bytes_at_max_levels() {
 }
 
 #[test]
-fn xp_regression_skipped_flags_memory_and_verbose_suites() {
+fn xp_r2_regression_skipped_flags_memory_and_verbose_suites() {
     if isolated(
-        "xp_regression_skipped_flags_memory_and_verbose_suites",
+        "xp_r2_regression_skipped_flags_memory_and_verbose_suites",
         "0",
         &[],
     ) {
         return;
     }
 
-    // 1. Entirely skipped unittest awards 0 XP; mixed (1 skipped + 1 passed) awards 75 XP.
+    // 1. XP-R2-02: Entirely skipped unittest awards 0 XP; mixed (1 skipped + 1 passed) awards 75 XP.
     let skip_lab = Lab::new("r2skip");
     skip_lab.init_daemon_state();
     fs::write(
@@ -740,7 +740,7 @@ fn xp_regression_skipped_flags_memory_and_verbose_suites() {
     );
     assert_eq!((num(&skip_lab.read_card(), "level"), num(&skip_lab.read_card(), "total_xp")), (1, 75));
 
-    // 2. Verbose unittest (-v) earns 75 XP once; -q / plain / --verbose repeats earn 0 XP; distinct selector earns +50 XP.
+    // 2. XP-R2-03 & XP-R2-05: Verbose unittest (-v) earns 75 XP once; -q / plain / --verbose repeats earn 0 XP; distinct selector earns +50 XP.
     let flag_lab = Lab::new("r2flags");
     flag_lab.init_daemon_state();
     fs::write(
@@ -783,7 +783,7 @@ fn xp_regression_skipped_flags_memory_and_verbose_suites() {
     );
     assert_eq!(num(&flag_lab.read_card(), "total_xp"), 150);
 
-    // 3. Cargo crate with empty lib unit suite + passing integration test earns 75 XP once (repeat with --nocapture earns 0).
+    // 3. XP-R2-05: Cargo crate with empty lib unit suite + passing integration test earns 75 XP once (repeat with --nocapture earns 0).
     let cargo_lab = Lab::new("r2cargo");
     cargo_lab.init_daemon_state();
     fs::create_dir(cargo_lab.0.join("box/src")).unwrap();
@@ -820,7 +820,7 @@ fn xp_regression_skipped_flags_memory_and_verbose_suites() {
     );
     assert_eq!(num(&cargo_lab.read_card(), "total_xp"), 75);
 
-    // 4. Duplicate text records & ambiguous 220-char truncated snippets mint AT MOST one lesson receipt per returned hit.
+    // 4. XP-R2-04: Duplicate text records & ambiguous 220-char truncated snippets mint AT MOST one lesson receipt per returned hit.
     let mem_lab = Lab::new("r2mem");
     mem_lab.init_daemon_state();
     let ds_dup = mem_lab.0.join("dup.jsonl");
@@ -875,16 +875,16 @@ fn xp_regression_skipped_flags_memory_and_verbose_suites() {
 }
 
 #[test]
-fn xp_regression_flag_canonicalization_and_long_verbose_summary() {
+fn xp_r3_regression_flag_canonicalization_and_long_verbose_summary() {
     if isolated(
-        "xp_regression_flag_canonicalization_and_long_verbose_summary",
+        "xp_r3_regression_flag_canonicalization_and_long_verbose_summary",
         "0",
         &[],
     ) {
         return;
     }
 
-    // 1. Python unittest equivalent flags/spellings/clusters must leave XP=75 and rows=2.
+    // 1. XP-R3-01: Python unittest equivalent flags/spellings/clusters must leave XP=75 and rows=2.
     let py_lab = Lab::new("r3py");
     py_lab.init_daemon_state();
     fs::write(
@@ -954,7 +954,7 @@ fn xp_regression_flag_canonicalization_and_long_verbose_summary() {
     assert_eq!(num(&py_lab.read_card(), "total_xp"), 150);
     assert_eq!(verify_ledger(&py_state).unwrap().len(), 4);
 
-    // 2. Cargo test equivalent flags/aliases/features must leave XP=75 and rows=2.
+    // 2. XP-R3-01: Cargo test equivalent flags/aliases/features must leave XP=75 and rows=2.
     let cargo_lab = Lab::new("r3cargo");
     cargo_lab.init_daemon_state();
     fs::create_dir(cargo_lab.0.join("box/src")).unwrap();
@@ -1023,7 +1023,7 @@ fn xp_regression_flag_canonicalization_and_long_verbose_summary() {
     assert_eq!(num(&cargo_lab.read_card(), "total_xp"), 150);
     assert_eq!(verify_ledger(&cargo_state).unwrap().len(), cargo_rows_after_feat);
 
-    // 3. 96-test verbose unittest suite whose displayed output is clipped at 4096 chars
+    // 3. XP-R3-02: 96-test verbose unittest suite whose displayed output is clipped at 4096 chars
     // must STILL earn 75 XP / 2 rows on verbose-first run, 0 extra XP on quiet replay,
     // and 0 XP for all-skipped or failing 96-test verbose runs.
     let long_lab = Lab::new("r3long");
@@ -1103,9 +1103,9 @@ fn xp_regression_flag_canonicalization_and_long_verbose_summary() {
 }
 
 #[test]
-fn xp_regression_cargo_feature_union_and_python_attached_selectors() {
+fn xp_r4_regression_cargo_feature_union_and_python_attached_selectors() {
     if isolated(
-        "xp_regression_cargo_feature_union_and_python_attached_selectors",
+        "xp_r4_regression_cargo_feature_union_and_python_attached_selectors",
         "0",
         &[],
     ) {
@@ -1222,9 +1222,9 @@ fn run_color_selection_series(name: &str, variants: &[&str], other: &str) {
 }
 
 #[test]
-fn xp_regression_python_clusters_and_discover_positionals() {
+fn xp_r5_regression_python_clusters_and_discover_positionals() {
     if isolated(
-        "xp_regression_python_clusters_and_discover_positionals",
+        "xp_r5_regression_python_clusters_and_discover_positionals",
         "0",
         &[],
     ) {
@@ -1257,16 +1257,16 @@ fn xp_regression_python_clusters_and_discover_positionals() {
 }
 
 #[test]
-fn xp_regression_discover_defaults_and_mixed_slots() {
+fn xp_r6_regression_discover_defaults_and_mixed_slots() {
     if isolated(
-        "xp_regression_discover_defaults_and_mixed_slots",
+        "xp_r6_regression_discover_defaults_and_mixed_slots",
         "0",
         &[],
     ) {
         return;
     }
 
-    // 1. explicit default top-level-dir, root defaults, implicit discovery, case, abbrevs, and tests/.
+    // 1. XP-R6-01: explicit default top-level-dir, root defaults, implicit discovery, case, abbrevs, and tests/.
     let run_series = |label: &str, subset: bool, specs: &[&str]| {
         let lab = Lab::new(label);
         lab.init_daemon_state();
@@ -1324,7 +1324,7 @@ fn xp_regression_discover_defaults_and_mixed_slots() {
         ],
     );
 
-    // 2. mixed positional + named discovery args assign left-to-right (matching Python argparse).
+    // 2. XP-R6-02: mixed positional + named discovery args assign left-to-right (matching Python argparse).
     let run_mixed = |label: &str, cases: &[(&str, &str)]| {
         let lab = Lab::new(label);
         lab.init_daemon_state();
@@ -1380,9 +1380,9 @@ fn xp_regression_discover_defaults_and_mixed_slots() {
 }
 
 #[test]
-fn xp_regression_unittest_argparse_table_sep_and_k_glob() {
+fn xp_r7_regression_unittest_argparse_table_sep_and_k_glob() {
     if isolated(
-        "xp_regression_unittest_argparse_table_sep_and_k_glob",
+        "xp_r7_regression_unittest_argparse_table_sep_and_k_glob",
         "0",
         &[],
     ) {
@@ -1471,9 +1471,9 @@ fn xp_regression_unittest_argparse_table_sep_and_k_glob() {
 }
 
 #[test]
-fn xp_regression_unittest_exact_table_and_star_collapse() {
+fn xp_r8_regression_unittest_exact_table_and_star_collapse() {
     if isolated(
-        "xp_regression_unittest_exact_table_and_star_collapse",
+        "xp_r8_regression_unittest_exact_table_and_star_collapse",
         "0",
         &[],
     ) {
@@ -1544,9 +1544,9 @@ fn xp_regression_unittest_exact_table_and_star_collapse() {
 }
 
 #[test]
-fn xp_regression_discovery_filename_wildcards() {
+fn xp_r9_regression_discovery_filename_wildcards() {
     if isolated(
-        "xp_regression_discovery_filename_wildcards",
+        "xp_r9_regression_discovery_filename_wildcards",
         "0",
         &[],
     ) {

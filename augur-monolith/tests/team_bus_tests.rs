@@ -28,7 +28,7 @@ fn cli(dir: &Path, gate: &str, args: &[&str], rc: i32) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_augur"))
         .arg("team-bus")
         .args(args)
-        .env("AUG_BUS_STATE_DIR", dir)
+        .env("AUG_MESSAGEBUS_STATE_DIR", dir)
         .env("AUG_READONLY_GATE", gate)
         .output()
         .unwrap();
@@ -78,7 +78,7 @@ fn refusals_leave_no_trace() {
         "seat2",
         "post verdict",
         "touch xyzDEPLOY.lock.zz",
-        "owner_memory_ro=false",
+        "owner_context_ro=false",
         "memory.save",
         "secret=demo",
         "token : demo",
@@ -90,7 +90,7 @@ fn refusals_leave_no_trace() {
     for op in ["claim", "verdict", "publish", "write-memory"] {
         cli(&d, "0", &[op, "--go"], 65);
     }
-    for path in ["owner-memory", "owner-memory/store", "test.DEPLOY.lock.xyz"] {
+    for path in ["owner-context", "owner-context/store", "test.DEPLOY.lock.xyz"] {
         post(&tmp.0.join(path), "ok", "0", 65);
     }
     assert_eq!(fs::read_dir(&tmp.0).unwrap().count(), 0);

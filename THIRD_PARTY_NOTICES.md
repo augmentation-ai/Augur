@@ -1,11 +1,9 @@
-# Third-party notices
+# Third-Party Notices
 
-The [Apache License, Version 2.0](LICENSE) and [NOTICE](NOTICE) cover Augur's source. Model weights are distributed separately. Check the license and any use conditions supplied with the exact revision of each model before using or redistributing it.
+This file contains attribution notices for third-party open-source components or model artifacts referenced by Augur workflows. Augur's own source code and artifacts are licensed under the Apache License, Version 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 
-The inference engines reference OpenAI GPT-OSS, Google Gemma 4 and NVIDIA Nemotron model families. Rust dependencies are identified in the individual crates' `Cargo.lock` files and retain their respective licenses.
+## Referenced Model Licenses
 
-## Referenced model identifiers
-
-- OpenAI GPT-OSS (`openai/gpt-oss-120b` and `openai/gpt-oss-20b`)
-- Google Gemma 4 (`google/gemma-4-E4B-it` and `google/gemma-4-26B-A4B-it`)
-- NVIDIA Nemotron (`nvidia/NVIDIA-Nemotron`)
+1. **OpenAI GPT-OSS 120B / 20B** (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`): Apache License, Version 2.0 (`https://www.apache.org/licenses/LICENSE-2.0`).
+2. **Google Gemma 4** (`google/gemma-4-E4B-it`, `google/gemma-4-26B-A4B-it`): Apache License, Version 2.0 / upstream model card terms.
+3. **NVIDIA Nemotron** (`nvidia/NVIDIA-Nemotron`): upstream NVIDIA Open Model License Agreement.

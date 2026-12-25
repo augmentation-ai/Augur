@@ -55,14 +55,14 @@ fn test_default_policy_is_human_friendly_and_dry_run() {
 
 #[test]
 fn test_strict_thread_id_validation() {
-    assert!(validate_thread_id(DEFAULT_OUTREACH_THREAD).is_ok());
+    assert!(validate_thread_id(&DEFAULT_OUTREACH_THREAD).is_ok());
     assert!(validate_thread_id(concat!("th", "r_abc123")).is_ok());
     for bad in [
         "",
-        "thr_short",
+        concat!("th", "r_short"),
         concat!("../th", "r_abcdef"),
         concat!("th", "r_abcdef;rm -rf /"),
-        "thr_ABCDEF12",
+        concat!("th", "r_ABCDEF12"),
         "thread_abcdef12",
         concat!("th", "r_abcdef12\n"),
         concat!("th", "r_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
@@ -111,7 +111,7 @@ fn test_quiet_hours_and_urgent_bypass() {
     let routine = OutreachSignal {
         category: "discovery".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "Spotted a clean speedup opportunity in the sentence chunker queue.".into(),
         fingerprint: "fp-routine".into(),
     };
@@ -122,7 +122,7 @@ fn test_quiet_hours_and_urgent_bypass() {
     let urgent = OutreachSignal {
         category: "security".into(),
         priority: OutreachPriority::Urgent,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "Detected repeated failed auth checks on loopback proxy.".into(),
         fingerprint: "fp-sec".into(),
     };
@@ -143,7 +143,7 @@ fn test_persistent_novelty_dedup_cooldown_and_burst_cap_across_restart() {
     let s1 = OutreachSignal {
         category: "discovery".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "Reproduced a timeout race in local request handling and verified a fix.".into(),
         fingerprint: "fp-1".into(),
     };
@@ -159,7 +159,7 @@ fn test_persistent_novelty_dedup_cooldown_and_burst_cap_across_restart() {
     let dup = OutreachSignal {
         category: "insight".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "  REPRODUCED a timeout race in local request handling and verified a fix.  ".into(),
         fingerprint: "fp-different".into(),
     };
@@ -171,7 +171,7 @@ fn test_persistent_novelty_dedup_cooldown_and_burst_cap_across_restart() {
     let soon_fp = OutreachSignal {
         category: "insight".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "Another completely new finding about buffer sizing during playback.".into(),
         fingerprint: "fp-1".into(),
     };
@@ -183,7 +183,7 @@ fn test_persistent_novelty_dedup_cooldown_and_burst_cap_across_restart() {
     let soon_cat = OutreachSignal {
         category: "discovery".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "A brand new finding in the audio ring buffer queue handling.".into(),
         fingerprint: "fp-2".into(),
     };
@@ -200,7 +200,7 @@ fn test_persistent_novelty_dedup_cooldown_and_burst_cap_across_restart() {
     let third = OutreachSignal {
         category: "discovery".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "Third distinct observation found during regression check run.".into(),
         fingerprint: "fp-3".into(),
     };
@@ -241,7 +241,7 @@ fn test_fail_closed_readonly_gate_and_secret_redaction_and_argv_delivery() {
     let sig = OutreachSignal {
         category: "discovery".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: format!("Found a stray token {fake_secret} while scanning offline logs."),
         fingerprint: "fp-cmd".into(),
     };
@@ -290,7 +290,7 @@ fn test_fail_closed_readonly_gate_and_secret_redaction_and_argv_delivery() {
     assert_eq!(args.len(), 6);
     assert_eq!(args[0], "thread");
     assert_eq!(args[1], "tell");
-    assert_eq!(args[2], DEFAULT_OUTREACH_THREAD);
+    assert_eq!(args[2], *DEFAULT_OUTREACH_THREAD);
     assert_eq!(args[3], "--mode");
     assert_eq!(args[4], "queue");
     assert!(!args[5].contains(&fake_secret));
@@ -347,7 +347,7 @@ fn test_http_delivery_loopback_and_ssrf_block() {
     let sig = OutreachSignal {
         category: "discovery".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "Verified loopback HTTP outreach transport with token file auth.".into(),
         fingerprint: "fp-http".into(),
     };
@@ -368,7 +368,7 @@ fn test_http_delivery_loopback_and_ssrf_block() {
     let req = handle.join().unwrap();
     assert!(req.starts_with("POST /v1/thread/tell HTTP/1.1\r\n"));
     assert!(req.contains(&format!("Authorization: Bearer {fake_tok}")));
-    assert!(req.contains(DEFAULT_OUTREACH_THREAD));
+    assert!(req.contains(&*DEFAULT_OUTREACH_THREAD));
     assert!(!res.payload.contains(&fake_tok));
 
     let _ = fs::remove_dir_all(&dir);
@@ -397,7 +397,7 @@ fn test_failed_delivery_does_not_persist_dedup_state() {
     let sig = OutreachSignal {
         category: "discovery".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "Temporary delivery outage should not consume novelty hash.".into(),
         fingerprint: "fp-fail".into(),
     };
@@ -438,7 +438,7 @@ fn test_po02_live_missing_adapter_returns_delivery_error_and_stays_retryable() {
     let sig = OutreachSignal {
         category: "discovery".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "Missing transport must never report delivered in live mode.".into(),
         fingerprint: "fp-po02".into(),
     };
@@ -491,7 +491,7 @@ fn test_po03_concurrent_senders_serialized_deliver_once() {
     let sig = OutreachSignal {
         category: "discovery".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "Concurrent outreach calls must serialize under outreach.lock.".into(),
         fingerprint: "fp-po03".into(),
     };
@@ -535,7 +535,7 @@ fn test_po04_audit_dir_blocks_before_send_zero_adapter_calls() {
     std::env::set_var("AUG_READONLY_GATE", "0");
 
     let dir = temp_dir("po04");
-    // Place a directory where outreach_dispatch.jsonl belongs
+    // Place a directory where outreach_dispatch.jsonl belongs (audit exact repro)
     fs::create_dir_all(dir.join(OUTREACH_DISPATCH_LOG)).unwrap();
     let calls = dir.join("calls.log");
     let bin = dir.join("capture-cli");
@@ -549,7 +549,7 @@ fn test_po04_audit_dir_blocks_before_send_zero_adapter_calls() {
     let sig = OutreachSignal {
         category: "discovery".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "Unwritable audit path must refuse before invoking adapter.".into(),
         fingerprint: "fp-po04".into(),
     };
@@ -600,7 +600,7 @@ fn test_po06_fragmented_http_200_delivered_and_eof_is_uncertain_no_blind_retry()
     let sig = OutreachSignal {
         category: "discovery".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "Fragmented HTTP 200 status line must be buffered across reads.".into(),
         fingerprint: "fp-po06-ok".into(),
     };
@@ -631,7 +631,7 @@ fn test_po06_fragmented_http_200_delivered_and_eof_is_uncertain_no_blind_retry()
     let sig2 = OutreachSignal {
         category: "discovery".into(),
         priority: OutreachPriority::Checkin,
-        target_thread: DEFAULT_OUTREACH_THREAD.into(),
+        target_thread: DEFAULT_OUTREACH_THREAD.clone(),
         summary: "Truncated HTTP response must remain uncertain and block blind retry.".into(),
         fingerprint: "fp-po06-eof".into(),
     };

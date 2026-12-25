@@ -226,7 +226,7 @@ fn policy() {
     let mut e = l.hot();
     for c in [
         Context {
-            owner_memory_ro: false,
+            owner_context_ro: false,
             ..ctx()
         },
         Context {

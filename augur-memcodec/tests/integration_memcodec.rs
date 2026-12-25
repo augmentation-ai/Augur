@@ -424,7 +424,7 @@ fn memory_trie_drafter_is_100_percent_lossless() {
 }
 
 #[test]
-fn registry_enforces_allowlist_and_license_and_routes_deterministically() {
+fn registry_enforces_30579_allowlist_and_license_and_routes_deterministically() {
     let mut reg = WeightRegistry::new();
     let packs = [
         ("gemma-4-e4b", "google/gemma-4-E4B-it", "gemma", "general", 3500, 2),
@@ -473,7 +473,7 @@ fn registry_enforces_allowlist_and_license_and_routes_deterministically() {
     assert_ne!(WeightRegistry::new().register(diff_tier).unwrap(), h_base);
 
     for (field, val) in [
-        ("origin", "deepseek-ai/DeepSeek-R1"),
+        ("origin", "open-family-ai/open-family-R1"),
         ("origin", "foreign-org/custom-model"),
         ("origin", "google/gemma-4-"),
         ("origin", "meta-llama/llama-30-fixture"),
@@ -481,7 +481,7 @@ fn registry_enforces_allowlist_and_license_and_routes_deterministically() {
         ("origin", "augmentation-ai/fixture-unlisted-model"),
         ("origin", "openai/fixture-unlisted-model"),
         ("origin", "meta-llama/fixture-unlisted-model"),
-        ("origin", "huggingface/deepseek-r1"),
+        ("origin", "huggingface/open-family-r1"),
         ("origin", "google/vertex-pack"),
         ("origin", "openai/"),
         ("license", "unknown"),
@@ -552,17 +552,17 @@ fn registry_enforces_allowlist_and_license_and_routes_deterministically() {
 #[test]
 fn isolated_store_and_symlink_and_hardlink_guards_fail_closed() {
     for protected in [
-        "aug-bus/kv",
-        "/tmp/aug-bus/events.jsonl",
+        "messagebus/kv",
+        "/tmp/messagebus/events.jsonl",
         "/tmp/work/board.jsonl",
-        "/tmp/aug-bus/live-store/data.db",
+        "/tmp/messagebus/live-store/data.db",
     ] {
         let err = check_isolated_store_path(&PathBuf::from(protected)).unwrap_err();
         assert_eq!(err.exit_code, 65);
         assert_eq!(err.code, "isolated_store_refusal");
     }
     assert_eq!(
-        KvPageStore::open_or_create("aug-bus/kv").unwrap_err().exit_code,
+        KvPageStore::open_or_create("messagebus/kv").unwrap_err().exit_code,
         65
     );
 

@@ -1,0 +1,7 @@
+{
+  "schema": "augur.embodiment-bridge/1",
+  "type": "motion_intent",
+  "dir": [0.6, -0.8],
+  "speed_m_s": 1.2,
+  "burst_assist": true
+}

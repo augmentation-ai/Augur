@@ -3,7 +3,7 @@
 
 //! Pure-Rust `GptOssForCausalLM` sparse MoE streaming engine matching HuggingFace
 //! Transformers `GptOssForCausalLM`:
-//! - Apache-2.0 model origin gate (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`)
+//! - the origin policy US/Western Apache-2.0 origin gate (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`)
 //! - Strict manifest & config validation (never fabricating missing license, finite positive bounds)
 //! - Learned attention sinks, optional Q/K/V/O/router/expert biases, per-layer sliding window / full causal attention
 //! - Exact YaRN + default RoPE scaling matching `_compute_yarn_parameters`
@@ -1856,7 +1856,7 @@ impl GptOssEngine {
         self.forward_step_cached_inner(token_id, cache, threads, self.config.hidden_size >= 64, None, &mut || true)
     }
 
-    /// Single-token incremental forward pass forcing the Q8 VNNI O(1) VNNI slice + shortlist vocab cube path.
+    /// Single-token incremental forward pass forcing the Q8 VNNI O(1) VNNI slice + shortlist vocab shard path.
     pub fn forward_step_liquid_o1(
         &self,
         token_id: u32,
@@ -2407,7 +2407,7 @@ impl GptOssEngine {
     }
 
     /// Lossless deterministic speculative drafting via `MemoryTrie`, verified against exact
-    /// model logits so `token_ids` and `text` match `generate_with_options` token-for-token.
+    /// model logits so `token_ids` and `text` match `generate_with_options` 100% token-for-token.
     pub fn generate_speculative(
         &self,
         tokenizer: &Tokenizer,

@@ -316,7 +316,7 @@ fn fresh_plan_and_tool_progress() {
 #[test]
 fn voice_guard() {
     let lab = Lab::saved();
-    let token = format!("{}{}", concat!("gh", "p_"), "X".repeat(36));
+    let token = format!("{}{}", "ghp_", "X".repeat(36));
     let msg = format!("I'm locked in. The script is ready and the local token was {token}.");
     for request in ["Continue", "Any news?"] {
         let (e, _) = lab.run(request, &[&msg, &msg, &msg], 8, false);

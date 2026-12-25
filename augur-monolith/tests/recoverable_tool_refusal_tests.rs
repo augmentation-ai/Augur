@@ -209,10 +209,10 @@ fn refusal_feedback() {
         "../escape",
         "/etc/passwd",
         "linked/x",
-        "owner-memory",
+        "owner-context",
         "DEPLOY.lock",
-        "aug-bus",
-        "memory-v3",
+        "messagebus",
+        "reserved-live-store",
         "https://example.com",
         "--file=/etc/passwd",
     ] {

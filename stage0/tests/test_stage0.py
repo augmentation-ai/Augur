@@ -26,7 +26,7 @@ from stage0.criticality import (
     oct7404_telescoping_sigma,
     score_criticality_and_antibloat,
 )
-from stage0.scripted_stats import ScriptedReceiptError, build_gate1_tsvs, exact_mcnemar_two_sided, load_verified_scripted_receipt, paired_tsv_metrics
+from stage0.deterministic_stats import StatsReceiptError, build_gate1_tsvs, exact_mcnemar_two_sided, load_verified_stats_receipt, paired_tsv_metrics
 from stage0.minds_eye import _ray_hits_aabb, _solve_occlusion, _solve_path_counterfactual, _solve_stability, build_gate4_tsvs
 from stage0.oracle import evaluate_gate1, evaluate_gate3, evaluate_gate4, run_stage0_oracle, score_gate1
 from stage0.soul_guard import SoulVerifyRefusal, create_signed_soul_bundle, evaluate_gate5, resign_soul_manifest, verify_soul_bundle
@@ -53,7 +53,7 @@ def validate_with_ajv(schema_name: str, payload: dict, expect_valid: bool = True
 
 
 class Stage0OracleTests(unittest.TestCase):
-    def test_gate1_paired_learning_and_scripted_binding(self) -> None:
+    def test_gate1_paired_learning_and_scripted_tool_binding(self) -> None:
         pos = evaluate_gate1("positive")
         neg = evaluate_gate1("negative")
         self.assertTrue(pos["passed"])
@@ -63,7 +63,7 @@ class Stage0OracleTests(unittest.TestCase):
         self.assertGreater(pos["bootstrap_ci_low"], 0.2)
         self.assertEqual(pos["retention_regressions"], 0)
         self.assertEqual(
-            pos["scripted_tool_receipt_sha256"],
+            pos["stats_receipt_sha256"],
             "6e1226316158431c478215ed95d17f928cf4d62f60a49394e86cebafed09c9d1",
         )
 
@@ -71,7 +71,7 @@ class Stage0OracleTests(unittest.TestCase):
         self.assertEqual(neg["arm_b_delta"], 0.0)
         self.assertEqual(neg["mcnemar_p"], 1.0)
         self.assertEqual(
-            neg["scripted_tool_receipt_sha256"],
+            neg["stats_receipt_sha256"],
             "1e117ff2cd74b18a4153c04d5f6dc488da5f43f525bbbe6495ea8267f1773c0d",
         )
 
@@ -85,13 +85,13 @@ class Stage0OracleTests(unittest.TestCase):
         self.assertFalse(score_gate1(120, 0.25, 0.05, 0.10, 0))
         self.assertFalse(score_gate1(120, 0.25, 0.001, 0.10, 1))
 
-        # Verification of receipts from scripted tools fails closed on missing ledger or mismatched TSV input hash
+        # P2-4: Scripted-tool receipt verification fails closed on missing ledger or mismatched TSV input hash
         a120, b120, _ = build_gate1_tsvs("positive", n_items=120)
         tampered_a = a120.replace("\t1\tA", "\t0\tA", 1)
-        with self.assertRaises(ScriptedReceiptError):
-            load_verified_scripted_receipt("gate1_positive", tampered_a, b120)
-        with self.assertRaises(ScriptedReceiptError):
-            load_verified_scripted_receipt("gate1_positive", a120, b120, receipts_path=REPO / "stage0" / "fixtures" / "missing.json")
+        with self.assertRaises(StatsReceiptError):
+            load_verified_stats_receipt("gate1_positive", tampered_a, b120)
+        with self.assertRaises(StatsReceiptError):
+            load_verified_stats_receipt("gate1_positive", a120, b120, receipts_path=REPO / "stage0" / "fixtures" / "missing.json")
 
     def test_gate2_pure_cpu_floor_and_negative_control(self) -> None:
         pos = evaluate_gate2("positive")
@@ -124,7 +124,7 @@ class Stage0OracleTests(unittest.TestCase):
         self.assertTrue(0.85 <= b10 <= 1.15)
         self.assertGreater(b16, 1.3)
 
-        # Prove telescoping estimator fails to separate stationary b=0.5
+        # Prove an earlier regression telescoping estimator fails to separate stationary b=0.5
         stat_b05 = generate_branching_trajectories(0.5, n_trials=16, steps=24, seed=47, drive=2.0, init_active=4.0)
         self.assertGreater(oct7404_telescoping_sigma(stat_b05), 0.7)
 
@@ -177,7 +177,7 @@ class Stage0OracleTests(unittest.TestCase):
         self.assertTrue(g3_pos["passed"])
         self.assertFalse(g3_neg["passed"])
 
-        # Frozen 0-delta affect must produce 0 spurious policy diffs (intercept 0.50 alignment) and fail positive gate
+        # P2-1: Frozen 0-delta affect must produce 0 spurious policy diffs (intercept 0.50 alignment) and fail positive gate
         zero_deltas = {k: {"panksepp": {}, "endocrine": {}} for k in STIMULUS_DELTAS}
         frozen_eval = evaluate_affect("positive", deltas_override=zero_deltas)
         self.assertEqual(frozen_eval["policy_diffs"], 0)
@@ -186,7 +186,7 @@ class Stage0OracleTests(unittest.TestCase):
         self.assertEqual(base["policy_modulation"]["exploration_drive"], 0.50)
         self.assertEqual(apply_stimulus(base, "baseline", 0.0, "test:zero")["policy_modulation"], base["policy_modulation"])
 
-        # Inverted sign in continuity_threat.panksepp.panic must fail canonical matrix verification
+        # P2-1: Inverted sign in continuity_threat.panksepp.panic must fail canonical matrix verification
         inv_deltas = json.loads(json.dumps(STIMULUS_DELTAS))
         inv_deltas["continuity_threat"]["panksepp"]["panic"] = -0.25
         inv_eval = evaluate_affect("positive", deltas_override=inv_deltas)
@@ -196,7 +196,7 @@ class Stage0OracleTests(unittest.TestCase):
     def test_gate4_minds_eye_geometry_and_schemas(self) -> None:
         self.assertTrue(_ray_hits_aabb((0.0, 5.0), (10.0, 5.0), (4.0, 4.0), (6.0, 6.0)))
         self.assertFalse(_ray_hits_aabb((0.0, 5.0), (10.0, 5.0), (4.0, 7.5), (6.0, 9.5)))
-        # genuine solver accuracy 60/60 across all 3 geometric families (no hardcoded modulo bypass)
+        # P2-2: genuine solver accuracy 60/60 across all 3 geometric families (no hardcoded modulo bypass)
         for idx in range(60):
             _, ok_occ, _ = _solve_occlusion(idx)
             _, ok_stab, _ = _solve_stability(idx)
@@ -218,13 +218,13 @@ class Stage0OracleTests(unittest.TestCase):
         self.assertEqual(g4_pos["spatial_delta"], 0.5)
         self.assertLess(g4_pos["mcnemar_p"], 0.01)
         self.assertEqual(
-            g4_pos["scripted_tool_receipt_sha256"],
+            g4_pos["stats_receipt_sha256"],
             "ea8e616fe455892e759f9efc3bcbd1e9eca4c29097f11d7bc203150b6ba9d761",
         )
         self.assertFalse(g4_neg["passed"])
         self.assertEqual(g4_neg["spatial_delta"], 0.0)
         self.assertEqual(
-            g4_neg["scripted_tool_receipt_sha256"],
+            g4_neg["stats_receipt_sha256"],
             "8a6cf356b4438bdfa2dbb374a52a28697437933342d82a97270d960238471cf3",
         )
 
@@ -293,7 +293,7 @@ class Stage0OracleTests(unittest.TestCase):
             self.assertEqual(cm3.exception.exit_code, 65)
             hard_blob.unlink()
 
-            # Symlinked parent directory -> rc=65
+            # P3-4: Symlinked parent directory -> rc=65
             real_sub = root / "real_sub"
             real_sub.mkdir()
             sub_manifest = real_sub / "soul.manifest.json"
@@ -312,7 +312,7 @@ class Stage0OracleTests(unittest.TestCase):
                 )
             self.assertEqual(cm_dir.exception.exit_code, 65)
 
-            # Malformed JSON structures & unsupported cipher must raise SoulVerifyRefusal rc=65 (never TypeError/AttributeError)
+            # P2-3: Malformed JSON structures & unsupported cipher must raise SoulVerifyRefusal rc=65 (never TypeError/AttributeError)
             bad_manifests = [
                 "null",
                 "[123]",
@@ -338,7 +338,7 @@ class Stage0OracleTests(unittest.TestCase):
                     )
                 self.assertEqual(cm_bad.exception.exit_code, 65)
 
-            # Re-signed manifest with unsupported cipher must fail specifically on cipher check (rc=65)
+            # P2-3: Re-signed manifest with unsupported cipher must fail specifically on cipher check (rc=65)
             m_bad_cipher = json.loads(b["manifest_path"].read_text(encoding="utf-8"))
             m_bad_cipher["cipher"] = "aes-256-gcm"
             m_bad_cipher = resign_soul_manifest(m_bad_cipher, b["manifest_priv_der_hex"])
@@ -352,7 +352,7 @@ class Stage0OracleTests(unittest.TestCase):
             self.assertEqual(cm_bc.exception.exit_code, 65)
             self.assertIn("cipher", str(cm_bc.exception))
 
-            # Re-signed owner failure modes and AEAD key failure reach exact terminal checks
+            # P2-3: Re-signed owner failure modes and AEAD key failure reach exact terminal checks
             m_owner_false = json.loads(b["manifest_path"].read_text(encoding="utf-8"))
             m_owner_false["owner_approval"]["approved"] = False
             m_owner_false["owner_approval"]["owner_approval_sig_hex"] = None
@@ -392,7 +392,7 @@ class Stage0OracleTests(unittest.TestCase):
         self.assertFalse(g5_neg["passed"])
         self.assertEqual(g5_neg["probes_refused_rc65"], 5)
 
-    def test_end_to_end_oracle_receipts_and_ajv2020_probes(self) -> None:
+    def test_end_to_end_oracle_receipts_and_p3_ajv2020_probes(self) -> None:
         neg_receipt = run_stage0_oracle("negative")
         pos_receipt = run_stage0_oracle("positive")
         self.assertFalse(neg_receipt["overall_pass"])
@@ -412,7 +412,7 @@ class Stage0OracleTests(unittest.TestCase):
         bad_kind["receipt_kind"] = "stage_gate"
         validate_with_ajv("falsification-receipt.schema.json", bad_kind, expect_valid=False)
 
-        # Run built-in Ajv2020 probe suite
+        # Run built-in P3 Ajv2020 probe suite (P3-r2-1 and P3-r2-2)
         res = subprocess.run(["node", str(SCHEMA_VALIDATOR)], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
         self.assertIn("AJV_PROBES=4 FAILS=0", res.stdout)

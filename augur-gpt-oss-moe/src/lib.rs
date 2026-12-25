@@ -1627,27 +1627,27 @@ pub mod pack_hf {
                             });
                             if ready {
                                 let done = pending_experts.remove(&(l_idx, e_idx)).unwrap();
-                                let mut cube = Vec::with_capacity(expected_exp_len);
-                                cube.extend_from_slice(EXPERT_PACK_MAGIC);
-                                cube.extend_from_slice(done.gate.as_deref().unwrap_or(&[]));
-                                cube.extend_from_slice(done.up.as_deref().unwrap_or(&[]));
-                                cube.extend_from_slice(done.down.as_deref().unwrap_or(&[]));
+                                let mut shard = Vec::with_capacity(expected_exp_len);
+                                shard.extend_from_slice(EXPERT_PACK_MAGIC);
+                                shard.extend_from_slice(done.gate.as_deref().unwrap_or(&[]));
+                                shard.extend_from_slice(done.up.as_deref().unwrap_or(&[]));
+                                shard.extend_from_slice(done.down.as_deref().unwrap_or(&[]));
                                 if config.expert_bias {
-                                    cube.extend_from_slice(done.gate_bias.as_deref().unwrap_or(&[]));
-                                    cube.extend_from_slice(done.up_bias.as_deref().unwrap_or(&[]));
-                                    cube.extend_from_slice(done.down_bias.as_deref().unwrap_or(&[]));
+                                    shard.extend_from_slice(done.gate_bias.as_deref().unwrap_or(&[]));
+                                    shard.extend_from_slice(done.up_bias.as_deref().unwrap_or(&[]));
+                                    shard.extend_from_slice(done.down_bias.as_deref().unwrap_or(&[]));
                                 }
-                                if cube.len() != expected_exp_len {
+                                if shard.len() != expected_exp_len {
                                     return Err(InferError::policy(
                                         "expert_pack_size_mismatch",
-                                        format!("expert ({l_idx},{e_idx}) cube len {} != {expected_exp_len}", cube.len()),
+                                        format!("expert ({l_idx},{e_idx}) shard len {} != {expected_exp_len}", shard.len()),
                                     ));
                                 }
                                 let rel = format!("expert_{l_idx}_{e_idx}.bin");
                                 let exp_out_path = stage_dir.join(&rel);
-                                atomic_write_nofollow(&exp_out_path, &cube)?;
-                                let cube_hex = sha256_bytes(&cube);
-                                written_experts.insert((l_idx, e_idx), (rel, cube_hex));
+                                atomic_write_nofollow(&exp_out_path, &shard)?;
+                                let shard_hex = sha256_bytes(&shard);
+                                written_experts.insert((l_idx, e_idx), (rel, shard_hex));
                             }
                         }
                         continue;
@@ -1727,27 +1727,27 @@ pub mod pack_hf {
                                     && entry.down_bias.is_some()));
                         if ready {
                             let done = pending_experts.remove(&(l_idx, e_idx)).unwrap();
-                            let mut cube = Vec::with_capacity(expected_exp_len);
-                            cube.extend_from_slice(EXPERT_PACK_MAGIC);
-                            cube.extend_from_slice(done.gate.as_deref().unwrap_or(&[]));
-                            cube.extend_from_slice(done.up.as_deref().unwrap_or(&[]));
-                            cube.extend_from_slice(done.down.as_deref().unwrap_or(&[]));
+                            let mut shard = Vec::with_capacity(expected_exp_len);
+                            shard.extend_from_slice(EXPERT_PACK_MAGIC);
+                            shard.extend_from_slice(done.gate.as_deref().unwrap_or(&[]));
+                            shard.extend_from_slice(done.up.as_deref().unwrap_or(&[]));
+                            shard.extend_from_slice(done.down.as_deref().unwrap_or(&[]));
                             if config.expert_bias {
-                                cube.extend_from_slice(done.gate_bias.as_deref().unwrap_or(&[]));
-                                cube.extend_from_slice(done.up_bias.as_deref().unwrap_or(&[]));
-                                cube.extend_from_slice(done.down_bias.as_deref().unwrap_or(&[]));
+                                shard.extend_from_slice(done.gate_bias.as_deref().unwrap_or(&[]));
+                                shard.extend_from_slice(done.up_bias.as_deref().unwrap_or(&[]));
+                                shard.extend_from_slice(done.down_bias.as_deref().unwrap_or(&[]));
                             }
-                            if cube.len() != expected_exp_len {
+                            if shard.len() != expected_exp_len {
                                 return Err(InferError::policy(
                                     "expert_pack_size_mismatch",
-                                    format!("expert ({l_idx},{e_idx}) cube len {} != {expected_exp_len}", cube.len()),
+                                    format!("expert ({l_idx},{e_idx}) shard len {} != {expected_exp_len}", shard.len()),
                                 ));
                             }
                             let rel = format!("expert_{l_idx}_{e_idx}.bin");
                             let exp_out_path = stage_dir.join(&rel);
-                            atomic_write_nofollow(&exp_out_path, &cube)?;
-                            let cube_hex = sha256_bytes(&cube);
-                            written_experts.insert((l_idx, e_idx), (rel, cube_hex));
+                            atomic_write_nofollow(&exp_out_path, &shard)?;
+                            let shard_hex = sha256_bytes(&shard);
+                            written_experts.insert((l_idx, e_idx), (rel, shard_hex));
                         }
                         continue;
                     }
@@ -1862,7 +1862,7 @@ pub mod pack_hf {
             let on_disk_hex = sha256_file(&stage_dir.join(rel))?;
             if &on_disk_hex != hex {
                 return Err(InferError::policy(
-                    "pack_cube_verify_failed",
+                    "pack_shard_verify_failed",
                     format!("post-write SHA-256 verification failed for {rel}"),
                 ));
             }

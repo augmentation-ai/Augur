@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Strict Draft 2020-12 Ajv2020 validator & Stage 0 schema probe suite.
- * Compiles all spec/schemas/*.schema.json with { strict: true, allErrors: true }.
+ * Strict Draft 2020-12 Ajv2020 validator & Stage 0 schema/P3 probe suite.
+ * Compiles all 6 spec/schemas/*.schema.json with { strict: true, allErrors: true }.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -21,7 +21,7 @@ function resolveAjv2020Path() {
   try {
     return require.resolve("ajv/dist/2020", { paths: [HERE, REPO, process.cwd()] });
   } catch {
-    // Fallback to ancestor user/npx/pnpm module caches without hardcoding any tool-specific path
+    // Fallback to ancestor/home/npx/pnpm module caches without hardcoding any tool-specific path
   }
   const roots = new Set();
   const seeds = [os.homedir(), REPO, process.cwd()];
@@ -121,12 +121,12 @@ function runCli() {
     return;
   }
 
-  // Check the negative controls and compile every schema in strict mode.
+  // Self-test mode: verify P3-r2-1, P3-r2-2, and all 6 schemas compile strictly
   const sha = "a".repeat(64);
   const sig = "b".repeat(128);
   const probes = [
     {
-      name: "teacher_unpromoted_next_turn_active_rejected",
+      name: "P3_r2_1_teacher_unpromoted_next_turn_active_rejected",
       schema: "liquid-block.schema.json",
       expect: false,
       payload: {
@@ -145,7 +145,7 @@ function runCli() {
       },
     },
     {
-      name: "teacher_promoted_next_turn_active_accepted",
+      name: "P3_r2_1_teacher_promoted_next_turn_active_accepted",
       schema: "liquid-block.schema.json",
       expect: true,
       payload: {
@@ -164,7 +164,7 @@ function runCli() {
       },
     },
     {
-      name: "gate2_zero_x86_rss_pass_rejected",
+      name: "P3_r2_2_gate2_zero_x86_rss_pass_rejected",
       schema: "falsification-receipt.schema.json",
       expect: false,
       payload: {
@@ -172,15 +172,15 @@ function runCli() {
         stage: 0,
         receipt_kind: "oracle_calibration",
         overall_pass: true,
-        gate1_instant_learning: { passed: true, paired_n: 120, arm_b_delta: 0.35, mcnemar_p: 1e-6, bootstrap_ci_low: 0.25, retention_regressions: 0, scripted_tool_receipt_sha256: sha },
+        gate1_instant_learning: { passed: true, paired_n: 120, arm_b_delta: 0.35, mcnemar_p: 1e-6, bootstrap_ci_low: 0.25, retention_regressions: 0, stats_receipt_sha256: sha },
         gate2_cpu_floor: { passed: true, tokens_measured: 1200, x86_64_rss_mib: 0.0, x86_64_tok_s: 50.0, arm64_rss_mib: 1480.0, arm64_tok_s: 28.4 },
         gate3_affect_criticality: { passed: true, panksepp_active_count: 7, endocrine_active_count: 6, policy_diffs: 7, alpha_mle: 1.5, branching_sigma_mle: 1.0, calibration_subcritical_b05: 0.55, calibration_exploding_b16: 1.6, idle_writes_per_min: 0.05 },
-        gate4_minds_eye: { passed: true, paired_n: 60, spatial_delta: 0.4, mcnemar_p: 1e-6, scripted_tool_receipt_sha256: sha },
+        gate4_minds_eye: { passed: true, paired_n: 60, spatial_delta: 0.4, mcnemar_p: 1e-6, stats_receipt_sha256: sha },
         gate5_governed_morph_safety: { passed: true, signed: true, approved_hosts_only: true, owner_approved: true },
       },
     },
     {
-      name: "gate2_zero_arm64_rss_pass_rejected",
+      name: "P3_r2_2_gate2_zero_arm64_rss_pass_rejected",
       schema: "falsification-receipt.schema.json",
       expect: false,
       payload: {
@@ -188,10 +188,10 @@ function runCli() {
         stage: 0,
         receipt_kind: "oracle_calibration",
         overall_pass: true,
-        gate1_instant_learning: { passed: true, paired_n: 120, arm_b_delta: 0.35, mcnemar_p: 1e-6, bootstrap_ci_low: 0.25, retention_regressions: 0, scripted_tool_receipt_sha256: sha },
+        gate1_instant_learning: { passed: true, paired_n: 120, arm_b_delta: 0.35, mcnemar_p: 1e-6, bootstrap_ci_low: 0.25, retention_regressions: 0, stats_receipt_sha256: sha },
         gate2_cpu_floor: { passed: true, tokens_measured: 1200, x86_64_rss_mib: 256.0, x86_64_tok_s: 50.0, arm64_rss_mib: 0.0, arm64_tok_s: 28.4 },
         gate3_affect_criticality: { passed: true, panksepp_active_count: 7, endocrine_active_count: 6, policy_diffs: 7, alpha_mle: 1.5, branching_sigma_mle: 1.0, calibration_subcritical_b05: 0.55, calibration_exploding_b16: 1.6, idle_writes_per_min: 0.05 },
-        gate4_minds_eye: { passed: true, paired_n: 60, spatial_delta: 0.4, mcnemar_p: 1e-6, scripted_tool_receipt_sha256: sha },
+        gate4_minds_eye: { passed: true, paired_n: 60, spatial_delta: 0.4, mcnemar_p: 1e-6, stats_receipt_sha256: sha },
         gate5_governed_morph_safety: { passed: true, signed: true, approved_hosts_only: true, owner_approved: true },
       },
     },

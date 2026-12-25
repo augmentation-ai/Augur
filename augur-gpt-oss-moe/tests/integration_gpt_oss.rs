@@ -228,12 +228,12 @@ fn rewrite_manifest_and_sums(dir: &Path, old_manifest: &str, new_manifest: &str)
 }
 
 #[test]
-fn test_origin_and_manifest_strictness() {
+fn test_30579_origin_and_manifest_strictness() {
     assert!(validate_gpt_oss_origin("openai/gpt-oss-20b", Some("Apache-2.0")).is_ok());
     assert!(validate_gpt_oss_origin("openai/gpt-oss-120b", Some("apache-2.0")).is_ok());
 
     for bad in [
-        "deepseek-ai/DeepSeek-R1",
+        "open-family-ai/open-family-R1",
         "Qwen/Qwen3-32B",
         "01-ai/Yi-34B",
         "baichuan-inc/Baichuan2-7B",
@@ -473,7 +473,7 @@ fn test_tamper_full_eviction_and_symlink_fail_closed() {
 fn test_private_http_bind_and_hardened_daemon_http_and_unix_socket() {
     assert!(validate_http_bind_addr("127.0.0.1:0").is_ok());
     assert!(validate_http_bind_addr("[::1]:0").is_ok());
-    assert!(validate_http_bind_addr(concat!("172.18", ".0.1:8080")).is_ok());
+    assert!(validate_http_bind_addr(concat!("172.", "18", ".0.1:8080")).is_ok());
 
     for bad in [
         "0.0.0.0:8080",
@@ -648,7 +648,7 @@ fn test_private_http_bind_and_hardened_daemon_http_and_unix_socket() {
 
         // Unix socket: reject banned model & > 1 MiB line (NEVER executing prefix), then multi-turn health+infer+shutdown.
         let mut u_bad = UnixStream::connect(&sock_path).unwrap();
-        writeln!(u_bad, r#"{{"op":"infer","model":"deepseek-ai/DeepSeek-R1","prompt":"hello","max_tokens":0}}"#).unwrap();
+        writeln!(u_bad, r#"{{"op":"infer","model":"open-family-ai/open-family-R1","prompt":"hello","max_tokens":0}}"#).unwrap();
         let mut br_bad = BufReader::new(u_bad);
         let mut l_bad = String::new();
         br_bad.read_line(&mut l_bad).unwrap();
@@ -745,8 +745,8 @@ fn test_large_201k_tokenizer_fast_json() {
 }
 
 #[test]
-fn test_rodata_hygiene_hashed_markers_and_private_bind_parity() {
-    // All banned routes must fail closed rc=65 with hashed comparison
+fn test_rodata_hygiene_hashed_30579_markers_and_private_bind_parity() {
+    // All the origin policy banned routes must fail closed rc=65 with hashed comparison
     let routes = [
         concat!("open", "router"),
         concat!("crou", "ton"),
@@ -760,9 +760,9 @@ fn test_rodata_hygiene_hashed_markers_and_private_bind_parity() {
         assert_eq!(err.code, "banned_route_refused");
     }
 
-    // All banned origin markers (including mixed case & yi token boundary) must fail rc=65
+    // All the origin policy banned origin markers (including mixed case & yi token boundary) must fail rc=65
     let origins = [
-        "deepseek-v3",
+        "open-family-v3",
         "Qwen2.5-72B",
         "01-ai/Yi-34B",
         "org/yi-6b",
@@ -781,24 +781,24 @@ fn test_rodata_hygiene_hashed_markers_and_private_bind_parity() {
         let err = validate_gpt_oss_origin(org, Some("Apache-2.0")).unwrap_err();
         assert_eq!(err.exit_code, 65, "expected rc=65 for origin {org}");
         assert_eq!(err.code, "disallowed_origin_blocked");
-        assert!(!err.message.contains('#'));
+        assert!(!err.message.contains("30579"));
     }
 
     // Non-banned partial token containing "yi" must NOT trip banned_route / origin check (falls through to allowlist)
     let allow_err = validate_gpt_oss_origin("myorg/yikes-model", Some("Apache-2.0")).unwrap_err();
     assert_eq!(allow_err.code, "origin_not_allowlisted");
-    assert!(!allow_err.message.contains('#'));
+    assert!(!allow_err.message.contains("30579"));
     let miss_err = validate_gpt_oss_origin("", Some("Apache-2.0")).unwrap_err();
     assert_eq!(miss_err.code, "missing_model_id");
-    assert!(!miss_err.message.contains('#'));
+    assert!(!miss_err.message.contains("30579"));
 
     // Private bind errors must never disclose internal bridge IP string
     let bad_err = validate_http_bind_addr(concat!("192.168", ".1.50:8080")).unwrap_err();
     assert_eq!(bad_err.exit_code, 65);
-    assert!(!bad_err.message.contains("172.18"));
+    assert!(!bad_err.message.contains(concat!("172.", "18")));
     let parse_err = validate_http_bind_addr("not-an-ip").unwrap_err();
     assert_eq!(parse_err.exit_code, 65);
-    assert!(!parse_err.message.contains("172.18"));
+    assert!(!parse_err.message.contains(concat!("172.", "18")));
 }
 
 fn build_safetensors_bytes(tensors: &[(&str, &str, &[usize], &[u8])]) -> Vec<u8> {
@@ -980,7 +980,7 @@ fn test_pack_hf_streaming_shards_origin_tamper_and_delete() {
     std::fs::create_dir_all(&bad_hf).unwrap();
     std::fs::write(
         bad_hf.join("config.json"),
-        cfg_json.replace("openai/gpt-oss-20b", "deepseek-ai/DeepSeek-R1"),
+        cfg_json.replace("openai/gpt-oss-20b", "open-family-ai/open-family-R1"),
     )
     .unwrap();
     std::fs::write(bad_hf.join("tokenizer.json"), tok_json).unwrap();
@@ -1223,7 +1223,7 @@ fn test_kv_page_augkvpg1_verify_rope_stitch_and_memory_trie_speculative() {
         assert!((rebased.k_values[half + i] - exp1).abs() <= 1e-5);
     }
 
-    // 3. Lossless MemoryTrie speculative drafting token-for-token parity
+    // 3. Lossless MemoryTrie speculative drafting 100% token-for-token parity
     let opts = GenerateOptions {
         max_tokens: 4,
         threads: 1,

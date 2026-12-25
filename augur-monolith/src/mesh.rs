@@ -1,7 +1,7 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Elastic N-node network, KV cache and shell capability card registry,
+//! Elastic N-node VPQN / KV Bus / AugShell capability card registry,
 //! contributor vs viewer_only role enforcement, and SSRF endpoint verification.
 
 use crate::security::{redact_secrets, validate_endpoint_ssrf_safe, JsonValue};
@@ -41,7 +41,7 @@ pub struct MeshRegistry {
 }
 
 impl MeshRegistry {
-    /// Register a peer card enforcing endpoint restrictions, secret scrubbing, and strict viewer_only isolation.
+    /// Register a peer card enforcing private-mesh-rails SSRF rails, secret scrubbing, and strict viewer_only isolation.
     pub fn register_card(
         &mut self,
         node_id: &str,
