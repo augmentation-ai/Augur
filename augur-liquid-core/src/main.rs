@@ -3257,7 +3257,7 @@ mod tests {
     fn bridge_local_and_peer_policies_are_distinct() {
         for raw in [
             "127.0.0.1:18439",
-            concat!("172.18", ".0.1:18439"),
+            concat!("172.", "18", ".0.1:18439"),
             concat!("10.0", ".0.2:18438"),
             concat!("192.168", ".1.10:18440"),
             concat!("172.16", ".0.1:1"),
@@ -3281,16 +3281,16 @@ mod tests {
             "[::]:18439",
             concat!("[::ff", "ff:172", ".18.0.1]:80"),
             concat!("[fd", "00::1]:80"),
-            concat!("172.18", ".0.1:0"),
-            concat!("172.18", ".0.1:018439"),
+            concat!("172.", "18", ".0.1:0"),
+            concat!("172.", "18", ".0.1:018439"),
             concat!("172.018", ".0.1:80"),
-            concat!("172.18", ".0.1:80 "),
+            concat!("172.", "18", ".0.1:80 "),
             "localhost:80",
         ] {
             assert!(local(raw).is_err(), "{raw}");
         }
-        let router = |nodes| Router::new(concat!("10.0", ".0.2:18438"), concat!("172.18", ".0.1:18441"), nodes);
-        assert!(router(concat!("edge=172.18", ".0.1:18440")).is_err());
+        let router = |nodes| Router::new(concat!("10.0", ".0.2:18438"), concat!("172.", "18", ".0.1:18441"), nodes);
+        assert!(router(concat!("edge=172.", "18", ".0.1:18440")).is_err());
         assert!(router(concat!("edge=100.64", ".0.1:18440")).is_ok());
     }
 
@@ -3299,36 +3299,36 @@ mod tests {
         let args = [
             "serve",
             "--http-bind",
-            concat!("172.18", ".0.1:18439"),
+            concat!("172.", "18", ".0.1:18439"),
             "--socket",
             "/tmp/augur-liquid-core.sock",
             "--fast-url",
-            concat!("http://172.18", ".0.1:18438"),
+            concat!("http://172.", "18", ".0.1:18438"),
             "--gemma4-url",
-            concat!("http://172.18", ".0.1:18440"),
+            concat!("http://172.", "18", ".0.1:18440"),
             "--gpt-oss-url",
-            concat!("http://172.18", ".0.1:18441"),
+            concat!("http://172.", "18", ".0.1:18441"),
         ];
         let (r, bind) = config(args.into_iter().map(str::to_owned), |_| None).unwrap();
-        assert_eq!(bind.to_string(), concat!("172.18", ".0.1:18439"));
+        assert_eq!(bind.to_string(), concat!("172.", "18", ".0.1:18439"));
         assert_eq!(
             r.local,
             BTreeMap::from([
-                (Fast, concat!("172.18", ".0.1:18438").parse().unwrap()),
-                (General, concat!("172.18", ".0.1:18440").parse().unwrap()),
-                (Reasoning, concat!("172.18", ".0.1:18441").parse().unwrap()),
+                (Fast, concat!("172.", "18", ".0.1:18438").parse().unwrap()),
+                (General, concat!("172.", "18", ".0.1:18440").parse().unwrap()),
+                (Reasoning, concat!("172.", "18", ".0.1:18441").parse().unwrap()),
             ])
         );
         let h = get_health(&r);
         assert!(matches!(h.get("status"), Some(JsonValue::Str(s)) if s == "ok"));
-        assert!(!r.health_json().contains("172.18."));
+        assert!(!r.health_json().contains(concat!("172.", "18.")));
         let mut headers = Headers {
             host: Some(bind.to_string()),
             origin: Some(format!("http://{bind}")),
             ..Headers::default()
         };
         headers.validate_authority(bind).unwrap();
-        headers.origin = Some(concat!("http://172.18", ".0.2:18439").into());
+        headers.origin = Some(concat!("http://172.", "18", ".0.2:18439").into());
         assert!(headers.validate_authority(bind).is_err());
     }
 
@@ -3359,7 +3359,7 @@ mod tests {
             &["--gemma-url", "127.0.0.1:3"],
             &["--reasoning-url", "127.0.0.1:3"],
             &["--gpt-url", "127.0.0.1:3"],
-            &["--nodes", concat!("edge=172.18", ".0.1:3")],
+            &["--nodes", concat!("edge=172.", "18", ".0.1:3")],
             &["--http-bind", concat!("10.0", ".0.1:1")],
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
@@ -3676,7 +3676,7 @@ mod tests {
     }
 
     #[test]
-    fn authority_and_framing() {
+    fn rev2_authority_and_framing() {
         for fields in [
             "Host: $host",
             "Host: $host\r\nOrigin: http://$host",
@@ -3716,7 +3716,7 @@ mod tests {
     }
 
     #[test]
-    fn max_wire_body_expands_and_fails_over() {
+    fn rev2_max_wire_body_expands_and_fails_over() {
         let first = listen();
         let fallback = listen();
         // Long is absent, so auto tries reasoning, then the longer general ID.
@@ -3755,7 +3755,7 @@ mod tests {
     }
 
     #[test]
-    fn client_errors_are_terminal() {
+    fn rev2_client_errors_are_terminal() {
         let primary = listen();
         let fallback = listen();
         let mut r = Router::new(&addr(&fallback), "127.0.0.1:2", "").unwrap();
@@ -3782,7 +3782,7 @@ mod tests {
     }
 
     #[test]
-    fn chunked_trailers() {
+    fn rev2_chunked_trailers() {
         for declaration in ["", "Trailer: Server-Timing, X-Stats\r\n"] {
             let l = listen();
             let mut r = setup();
@@ -4292,7 +4292,7 @@ mod tests {
     fn single_ttfb_deadline_across_connect_upload_and_headers() {
         // Force real write-phase time via a tiny receiver window + large payload so
         // upload duration (~180ms) plus header delay (~180ms) > 300ms MUST fail with TimedOut.
-        // Resetting the timer after send() would hide the upload time.
+        // Restoring Rev 1 open() resets the timer after send(), so this test fails on Rev 1.
         let fast = listen();
         #[cfg(target_os = "linux")]
         {

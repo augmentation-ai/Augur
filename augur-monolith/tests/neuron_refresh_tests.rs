@@ -428,12 +428,12 @@ fn daemon_idle_hook_runs_opt_in_and_exposes_additive_status_without_crashing() {
 }
 
 #[test]
-fn regressions_alias_parent0300_strict_jsonl_and_config_cooldown() {
+fn rev2_regressions_alias_parent0300_strict_jsonl_and_config_cooldown() {
     let _g = ENV_LOCK.lock().unwrap();
-    let s = Scratch::new("case2_reg");
+    let s = Scratch::new("rev2_reg");
     std::env::set_var("AUG_READONLY_GATE", "0");
 
-    // exact and normalized trace/output aliasing refused in refresh_once and daemon hook
+    // SNR-R1-02: exact and normalized trace/output aliasing refused in refresh_once and daemon hook
     let alias_trace = s.path().join("alias_obs.jsonl");
     let orig_obs = br#"{"id":"rs1","experts":[[2,3]]}"#;
     fs::write(&alias_trace, orig_obs).unwrap();
@@ -455,7 +455,7 @@ fn regressions_alias_parent0300_strict_jsonl_and_config_cooldown() {
         assert_eq!(fs::read(&alias_trace).unwrap(), orig_obs);
     }
 
-    // mode 0300 parent fails before touching prior heatmap
+    // SNR-R1-04: mode 0300 parent fails before touching prior heatmap
     let ro_dir = s.path().join("ro0300");
     fs::create_dir(&ro_dir).unwrap();
     fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o700)).unwrap();
@@ -475,7 +475,7 @@ fn regressions_alias_parent0300_strict_jsonl_and_config_cooldown() {
     assert!(pub_res.is_err(), "0300 output parent must fail before rename");
     assert_eq!(fs::read(&prior_out).unwrap(), prior_bytes);
 
-    // form-feed whitespace, signed \u+061 escape, and double-CR line cap bypass rejected
+    // SNR-R1-05: form-feed whitespace, signed \u+061 escape, and double-CR line cap bypass rejected
     let ff = format!("\x0c{}", std::str::from_utf8(orig_obs).unwrap());
     assert!(build_heatmap_from_jsonl(&ff).is_err());
     assert!(build_heatmap_from_jsonl(r#"{"id":"rs1","domain":"\u+061","experts":[[2,3]]}"#).is_err());
@@ -493,7 +493,7 @@ fn regressions_alias_parent0300_strict_jsonl_and_config_cooldown() {
     exact_crlf.push_str("\r\n");
     assert!(build_heatmap_from_jsonl(&exact_crlf).is_ok());
 
-    // invalid config and symlinked trace respect cooldown instead of firing on every tick
+    // SNR-R1-06: invalid config and symlinked trace respect cooldown instead of firing on every tick
     std::env::set_var("AUGUR_NEURON_REFRESH_ENABLE", "1");
     std::env::set_var("AUGUR_NEURON_TRACE_PATH", &alias_trace);
     std::env::set_var("AUGUR_NEURON_HEATMAP_OUT", &prior_out);
@@ -517,12 +517,12 @@ fn regressions_alias_parent0300_strict_jsonl_and_config_cooldown() {
 }
 
 #[test]
-fn bare_cr_line_cap_and_concurrent_cooperating_publishers() {
+fn rev3_bare_cr_line_cap_and_concurrent_cooperating_publishers() {
     let _g = ENV_LOCK.lock().unwrap();
-    let s = Scratch::new("case3_reg");
+    let s = Scratch::new("rev3_reg");
     std::env::set_var("AUG_READONLY_GATE", "0");
 
-    // bare trailing '\r' without '\n' counts toward MAX_TRACE_LINE_BYTES (16,384)
+    // SNR-R2-03: bare trailing '\r' without '\n' counts toward MAX_TRACE_LINE_BYTES (16,384)
     let raw = r#"{"id":"rs1","experts":[[2,3]]}"#;
     let mut bare_cr = raw.to_string();
     while bare_cr.len() < 16_384 {
@@ -540,7 +540,7 @@ fn bare_cr_line_cap_and_concurrent_cooperating_publishers() {
     assert_eq!(cr_inside_cap.len(), 16_384);
     assert!(build_heatmap_from_jsonl(&cr_inside_cap).is_ok());
 
-    // cooperating concurrent publishers serialize cleanly without errors or lost cleanup
+    // SNR-R2-01: cooperating concurrent publishers serialize cleanly without errors or lost cleanup
     let trace_a = s.path().join("trace_a.jsonl");
     let trace_b = s.path().join("trace_b.jsonl");
     let shared_out = s.path().join("heatmap_v1.dat");
@@ -585,12 +585,12 @@ fn bare_cr_line_cap_and_concurrent_cooperating_publishers() {
 }
 
 #[test]
-fn persistent_flock_and_lock_collision_regressions() {
+fn rev4_persistent_flock_and_lock_collision_regressions() {
     let _g = ENV_LOCK.lock().unwrap();
-    let s = Scratch::new("case4_reg");
+    let s = Scratch::new("rev4_reg");
     std::env::set_var("AUG_READONLY_GATE", "0");
 
-    // 1. Trace positioned at lock path (with dead PID text) is refused without deletion
+    // 1. SNR-R3-02: Trace positioned at lock path (with dead PID text) is refused without deletion
     let out = s.path().join("map");
     let lock = s.path().join(".map.publish.lock");
     fs::write(&lock, b"999999\n").unwrap();
@@ -605,7 +605,7 @@ fn persistent_flock_and_lock_collision_regressions() {
     assert_eq!(fs::read(&lock).unwrap(), b"999999\n", "trace at lock path must never be deleted");
     assert!(!out.exists());
 
-    // 2. Symlink lock rejected without following or removing symlink
+    // 2. SNR-R3-02: Symlink lock rejected without following or removing symlink
     let trace = s.path().join("valid_trace.jsonl");
     fs::write(&trace, br#"{"id":"rs1","experts":[[2,3]]}"#).unwrap();
     fs::set_permissions(&trace, fs::Permissions::from_mode(0o600)).unwrap();
@@ -624,7 +624,7 @@ fn persistent_flock_and_lock_collision_regressions() {
     assert_eq!(fs::read(&link_target).unwrap(), b"999999\n");
     assert!(!out.exists());
 
-    // 3. FIFO lock rejected immediately via O_NONBLOCK + fstat S_ISREG without blocking
+    // 3. SNR-R3-02: FIFO lock rejected immediately via O_NONBLOCK + fstat S_ISREG without blocking
     fs::remove_file(&lock).unwrap();
     let mk = Command::new("mkfifo").arg(&lock).status().unwrap();
     assert!(mk.success());
@@ -638,7 +638,7 @@ fn persistent_flock_and_lock_collision_regressions() {
     assert!(fs::symlink_metadata(&lock).is_ok(), "FIFO must not be unlinked");
     fs::remove_file(&lock).unwrap();
 
-    // 4. Persistent flock ignores dead-PID text and serializes competing OS publishers safely
+    // 4. SNR-R3-01: Persistent flock ignores dead-PID text and serializes competing OS publishers safely
     let prior_raw = build_heatmap_from_jsonl(r#"{"id":"rs3","experts":[[1,2]]}"#).unwrap().0;
     fs::write(&out, &prior_raw).unwrap();
     fs::set_permissions(&out, fs::Permissions::from_mode(0o600)).unwrap();
@@ -662,10 +662,10 @@ fn persistent_flock_and_lock_collision_regressions() {
 }
 
 #[test]
-fn unrelated_hardlink_refused_and_stale_backup_copy_allows_recovery() {
+fn rev5_unrelated_hardlink_refused_and_stale_backup_copy_allows_recovery() {
     use std::os::unix::fs::MetadataExt;
     let _g = ENV_LOCK.lock().unwrap();
-    let s = Scratch::new("case5_hl");
+    let s = Scratch::new("rev5_hl");
     std::env::set_var("AUG_READONLY_GATE", "0");
 
     let trace = s.path().join("trace.jsonl");

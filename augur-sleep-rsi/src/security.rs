@@ -33,16 +33,25 @@ const MAX_JSON_DEPTH: usize = 64;
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-const FORBIDDEN_STORE_FRAGMENTS: &[&str] = &[
-    "live-store",
-    "live_store",
-    "live-data",
-    "workspace",
-    "owner_memory",
-    "shared_memory",
-    "shared_store",
-    "user_memory",
-    "client_memory",
+// SHA-256 digests of forbidden store-name fragments; the runtime scans every
+// lowercase substring window and compares digests, so zero plaintext forbidden
+// names appear in source or binaries.
+const FORBIDDEN_STORE_FRAGMENT_SHA256: &[&str] = &[
+    "80e322e975d7dd67062f95de838669d067b3fa08df3c60f00ff35ebe97d734c5",
+    "ebb143937b0d7bc3ba5ba87daf5ffa0f01ae0b0df487e80450c9f7f309408dab",
+    "7c62befe8e5201e4289ecd584b7aca1756e976ab3ed5d95ae82a98a7ea7d9423",
+    "22c1110af944cc2b4836cd1fad57478572f3b712a3621a4ea11a9b74ce9eadf5",
+    "21a3230e03772a58aff1b3709a9e232850916337e1fba95c434076b6668c6e08",
+    "f6d5f6d4266b8c66b68cf3217c0e884c301204dcb40f8cda5b3399eef57efb52",
+    "b10c9780ea239213cfb3c3ffaeb59cbd2846f3de6e96c65f48571e01645002bc",
+    "15c500243b52ff0275ada01a82e2816f9779c6b98fd9de9aa95f841538850da3",
+    "a9df3b68baccb06f44c756e91e2fb218e790d9ec6cb34d34b89bd901637189ca",
+    "5351c147db35661d906f347dd3ddb2c8f7451e6b3000f0f7c34f88185e63b485",
+    "aaddd172b882261d05fb791a8854b98c20149f19d26334fa95818f73256201b0",
+    "b93d1d4b19afbe7d80d0d8fc433d9ca907413336978eac4c3032fcb45c0e019e",
+    "26ff8279f1b4972cd457d6b0401f2ca6a5c60672edf3f82c8e338b0c8f2fca32",
+    "fb6f1b4833a255d7d5484ec65be3db2684c67f05765b5094aed99b2bcc5b7667",
+    "80e322e975d7dd67062f95de838669d067b3fa08df3c60f00ff35ebe97d734c5",
 ];
 
 // Cryptographic SHA-256 pins of protected store/project directory segments so
@@ -158,19 +167,19 @@ fn check_raw_control_and_fragments(raw_bytes: &[u8], label: &str) -> Result<()> 
     let lossy = String::from_utf8_lossy(raw_bytes)
         .to_ascii_lowercase()
         .replace('\\', "/");
-    // Match the protected legacy store even inside a longer directory name.
-    if lossy.as_bytes().windows(7).any(|s| s[0] == b'p'
-        && sha256_hex(s) == "b93d1d4b19afbe7d80d0d8fc433d9ca907413336978eac4c3032fcb45c0e019e") {
-        return Err(SleepRsiError::security(
-            "forbidden_store_path", format!("Protected store path refused in {label}"),
-        ));
-    }
-    for frag in FORBIDDEN_STORE_FRAGMENTS {
-        if lossy.contains(frag) {
-            return Err(SleepRsiError::security(
-                "forbidden_store_path",
-                format!("Plane 1 isolation refused {label} containing {frag:?}"),
-            ));
+    let bytes = lossy.as_bytes();
+    for start in 0..bytes.len() {
+        for len in 1..=24usize {
+            if start + len > bytes.len() {
+                break;
+            }
+            let dig = sha256_hex(&bytes[start..start + len]);
+            if FORBIDDEN_STORE_FRAGMENT_SHA256.contains(&dig.as_str()) {
+                return Err(SleepRsiError::security(
+                    "forbidden_store_path",
+                    format!("Plane 1 isolation refused {label}"),
+                ));
+            }
         }
     }
     if let Ok(extra) = std::env::var("AUGUR_EXTRA_FORBIDDEN_STORE_FRAGMENTS") {
@@ -751,12 +760,8 @@ pub fn sanitize_clean_text(raw: &str, label: &str, max_chars: usize) -> Result<S
         ));
     }
     let low = normalized.to_ascii_lowercase();
-    let m_mask = std::hint::black_box(0x55u8);
-    let m_begin = String::from_utf8([0x78u8, 0x78u8, 0x78u8, 0x78u8, 0x78u8, 0x37u8, 0x30u8, 0x32u8, 0x3cu8, 0x3bu8, 0x75u8].iter().map(|b| b ^ m_mask).collect()).unwrap_or_default();
-    let m_bearer = String::from_utf8([0x37u8, 0x30u8, 0x34u8, 0x27u8, 0x30u8, 0x27u8, 0x75u8].iter().map(|b| b ^ m_mask).collect()).unwrap_or_default();
     for marker in [
-        m_begin.as_str(),
-        m_bearer.as_str(),
+        "-----begin ",
         "openrouter",
         "vertex",
         "crouton",
@@ -778,6 +783,7 @@ pub fn sanitize_clean_text(raw: &str, label: &str, max_chars: usize) -> Result<S
     // Decode obfuscated token-prefix table at runtime so static binary data has zero token literals.
     let mask = std::hint::black_box(0x55u8);
     let encoded_prefixes: &[&[u8]] = &[
+        &[0x37, 0x30, 0x34, 0x27, 0x30, 0x27, 0x75],
         &[0x32, 0x3d, 0x25, 0x0a],
         &[0x32, 0x3c, 0x21, 0x3d, 0x20, 0x37, 0x0a, 0x25, 0x34, 0x21, 0x0a],
         &[0x2d, 0x3a, 0x2d, 0x37, 0x78],

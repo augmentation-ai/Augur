@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://augmentationai.com/schemas/augur/soul-export.schema.json",
   "title": "AugurSoulExportManifest",
-  "description": "Signed state transfer manifest with component hashes and optional network addressing for offline transfers.",
+  "description": "Portable encrypted Ed25519-signed Soul Export & Governed Morph authorization manifest (ADR 0007). Requires liquid_blocks_sha256, skills_ratchet_sha256, owner_approval_sig_hex when approved, and supports optional/null vpqn_ip on air-gapped or offline-media hosts.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -55,7 +55,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "augmem_store_sha256",
+        "memory_store_sha256",
         "liquid_blocks_count",
         "liquid_blocks_sha256",
         "skills_ratchet_sha256",
@@ -63,7 +63,7 @@
         "affect_state_sha256"
       ],
       "properties": {
-        "augmem_store_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "memory_store_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "liquid_blocks_count": { "type": "integer", "minimum": 0 },
         "liquid_blocks_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "skills_ratchet_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },

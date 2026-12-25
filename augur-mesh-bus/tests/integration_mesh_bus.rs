@@ -514,9 +514,9 @@ fn test_security_symlinks_traversal_hardlink_and_isolation_boundaries() {
     );
 
     with_ro_gate(false, || {
-        // Forbidden event log and live memory store paths refuse rc=65
+        // Forbidden factory board.jsonl and live memory store paths refuse rc=65
         assert_eq!(
-            write_atomic_0600_nofollow(Path::new("/tmp/fake/aug-bus/board.jsonl"), b"x")
+            write_atomic_0600_nofollow(Path::new("/tmp/fake/messagebus/board.jsonl"), b"x")
                 .unwrap_err()
                 .exit_code(),
             65
@@ -529,7 +529,7 @@ fn test_security_symlinks_traversal_hardlink_and_isolation_boundaries() {
         );
         assert_eq!(
             write_atomic_0600_nofollow(
-                Path::new("/tmp/aug-bus/live-store/evil"),
+                Path::new("/tmp/messagebus/live-store/evil"),
                 b"x"
             )
             .unwrap_err()
@@ -915,9 +915,9 @@ fn test_cli_end_to_end_and_readonly_gate_64() {
 #[test]
 fn test_review_01_fixes_isolation_locking_rollback_rereg_and_snapshot_schema() {
     let bin = env!("CARGO_BIN_EXE_augur-mesh-bus");
-    let tmp = TempDir::new("case1");
+    let tmp = TempDir::new("rev01");
 
-    // 1. bare relative output filenames work; relative paths in forbidden dirs & symlink PWD fail rc=65
+    // 1. Review: bare relative output filenames work; relative paths in forbidden dirs & symlink PWD fail rc=65
     let cwd_bare = tmp.path.join("cwd_bare");
     fs::create_dir_all(&cwd_bare).unwrap();
     let k_bare = Command::new(bin)
@@ -933,11 +933,11 @@ fn test_review_01_fixes_isolation_locking_rollback_rereg_and_snapshot_schema() {
 
     let pub_a = fs::read_to_string(cwd_bare.join("peer.pub")).unwrap().trim().to_string();
 
-    let fake_aug_bus = tmp.path.join("custom/aug-bus");
-    fs::create_dir_all(&fake_aug_bus).unwrap();
+    let fake_message_bus = tmp.path.join("custom/messagebus");
+    fs::create_dir_all(&fake_message_bus).unwrap();
     let r_augbus = Command::new(bin)
-        .current_dir(&fake_aug_bus)
-        .env("PWD", &fake_aug_bus)
+        .current_dir(&fake_message_bus)
+        .env("PWD", &fake_message_bus)
         .env_remove("AUG_READONLY_GATE")
         .args([
             "peer",
@@ -978,7 +978,7 @@ fn test_review_01_fixes_isolation_locking_rollback_rereg_and_snapshot_schema() {
         .unwrap();
     assert_eq!(r_sym.status.code(), Some(65));
 
-    // 2. Failed index.json commit does NOT delete victim blob
+    // 2. Review + Review: Failed index.json commit does NOT delete victim blob
     let store_b = tmp.path.join("kv_torn");
     let model = "a".repeat(64);
     let payload_file = tmp.path.join("p16.bin");
@@ -1080,7 +1080,7 @@ fn test_review_01_fixes_isolation_locking_rollback_rereg_and_snapshot_schema() {
     );
     assert_eq!(fs::read_dir(store_b.join("blobs")).unwrap().count(), 2);
 
-    // 3. Concurrent KV puts never exceed budget, concurrent peer appends never drop events
+    // 3. Review & P1-2: Concurrent KV puts never exceed budget, concurrent peer appends never drop events
     let conc_store = tmp.path.join("conc_store");
     let big_file = tmp.path.join("big.bin");
     fs::write(&big_file, vec![0x42u8; 65536]).unwrap();
@@ -1139,7 +1139,7 @@ fn test_review_01_fixes_isolation_locking_rollback_rereg_and_snapshot_schema() {
     assert!(conc_idx.total_bytes() <= 65700);
     assert_eq!(fs::read_dir(conc_store.join("blobs")).unwrap().count(), 1);
 
-    // 4. Conflicting peer re-registration refused rc=65; concurrent appends preserved
+    // 4. Review & P1-1: Conflicting peer re-registration refused rc=65; concurrent appends preserved
     let conc_bus = tmp.path.join("conc_bus");
     let seed_a: [u8; 32] =
         decode_hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
@@ -1160,7 +1160,7 @@ fn test_review_01_fixes_isolation_locking_rollback_rereg_and_snapshot_schema() {
         assert_eq!(register_peer(&conc_bus, "alpha", &pk_b).unwrap_err().exit_code(), 65);
         register_peer(&conc_bus, "beta", &pk_b).unwrap();
 
-        // 5. Invalid kv_snapshot schemas rejected rc=65
+        // 5. Review: Invalid kv_snapshot schemas rejected rc=65
         assert_eq!(
             SignedPeerEvent::sign_new(&seed_a, "alpha", 1, EventKind::KvSnapshot, 100, BTreeMap::new())
                 .unwrap_err()
@@ -1225,7 +1225,7 @@ fn test_crash_restart_recovery_03() {
         append_signed_event(&bus, &ev2).unwrap();
         fs::write(bus.join("log_state.json"), &st_1).unwrap();
 
-        // verify recovers valid lagging chain read-only, retry of seq=2 refuses rc=65 after reconciling, seq=3 succeeds
+        // P1-1: verify recovers valid lagging chain read-only, retry of seq=2 refuses rc=65 after reconciling, seq=3 succeeds
         let (_, entries_ro, state_ro) = load_and_verify_log(&bus).unwrap();
         assert_eq!(entries_ro.len(), 2);
         assert_eq!(state_ro.entry_count, 2);
@@ -1241,7 +1241,7 @@ fn test_crash_restart_recovery_03() {
         assert_eq!(load_and_verify_log(&bus).unwrap().1.len(), 3);
     });
 
-    // Versioned generation preserves old payload if uncommitted; init_store GCs orphans
+    // P1-2 & P2-1: Versioned generation preserves old payload if uncommitted; init_store GCs orphans
     let store = tmp.path.join("store");
     let model = "e".repeat(64);
     let model_bytes: [u8; 32] = decode_hex(&model).unwrap().try_into().unwrap();

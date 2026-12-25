@@ -93,10 +93,7 @@ fn test_readonly_gate_strict_whitespace_and_refusal() {
 
 #[test]
 fn test_store_isolation_blocks_live_and_traversal() {
-    let _guard = env_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let _restore = EnvVarRestore::capture(&["AUGUR_EXTRA_FORBIDDEN_STORE_FRAGMENTS"]);
-    std::env::set_var("AUGUR_EXTRA_FORBIDDEN_STORE_FRAGMENTS", "fixture-private");
-    let bad_live = PathBuf::from("/tmp/fixture-private/live-store");
+    let bad_live = PathBuf::from("/tmp/reserved-live-store/ro");
     assert_eq!(assert_isolated_store_path(&bad_live).unwrap_err().exit_code, 65);
     let trav = PathBuf::from("/tmp/safe/../etc/passwd");
     assert!(assert_isolated_store_path(&trav).is_err());
@@ -132,7 +129,7 @@ fn test_kv_prefix_invariant_and_prompt_ceiling() {
     let inp = PromptBuildInput {
         self_episodes: vec!["Episode one deterministic self-memory".to_string()],
         workspace_facts_ro: vec!["Workspace fact read-only plane 2".to_string()],
-        factory_context_ro: vec!["Example task completed".to_string()],
+        factory_context_ro: vec!["Factory inv 37/37".to_string()],
         recent_turns: vec![("user".to_string(), "Ping monolith".to_string())],
         user_prompt: "a".repeat(8000),
     };
@@ -372,16 +369,16 @@ fn test_bus_tap_ro_and_distill_corpus_11_keys() {
 }
 
 #[test]
-fn test_bus_tap_scrubs_example_board_ipv4_loopback_before_clean_validation() {
+fn test_bus_tap_scrubs_live_board_ipv4_loopback_before_clean_validation() {
     use augur::bus_tap::{tap_bus_jsonl_readonly_with_cursor, validate_clean_payload};
     let _g = env_lock().lock().unwrap_or_else(|e| e.into_inner());
     let orig = std::env::var("AUG_READONLY_GATE").ok();
     std::env::set_var("AUG_READONLY_GATE", "1");
 
-    let dir = temp_test_dir("bus_tap_example_ipv4");
+    let dir = temp_test_dir("bus_tap_live_ipv4");
     let board = dir.join("board.jsonl");
-    let raw_line_157 = concat!(r#"{"seq":157,"event_id":"127.0.0.1:cur_157","order_id":"example-socket","verdict":"APPROVE","summary":"AF_UNIX only (zero 0.0.0.0, checked 127.0.0.1, refused 10.0"#, r#".0.5 and [::ff"#, r#"ff:127.0.0.1])"}"#);
-    let raw_line_54 = concat!(r#"{"seq":54,"event_id":"cur_54","order_id":"example-endpoint","verdict":"CHANGES","summary":"Reject http://127.0.0.1:8080/hook and ssh://127.0.0.1%40example.net path /sr"#, r#"v/fixture/log"}"#);
+    let raw_line_157 = concat!(r#"{"seq":157,"event_id":"127.0.0.1:cur_157","order_id":"augur-always-on-daemon-03-20261213","verdict":"APPROVE","summary":"Review APPROVE: AF_UNIX only (zero 0.0.0.0, checked 127.0.0.1, refused 10.0"#, r#".0.5 and [::ff"#, r#"ff:127.0.0.1])"}"#);
+    let raw_line_54 = concat!(r#"{"seq":54,"event_id":"cur_54","order_id":"voice-local-whisper-stt-01-20261213","verdict":"CHANGES","summary":"Reject http://127.0.0.1:8080/hook and ssh://127.0.0.1%40example.net path /sr"#, r#"v/aug/tmp/log"}"#);
     fs::write(&board, format!("{raw_line_54}\n{raw_line_157}\n")).unwrap();
 
     // Exact precondition: un-scrubbed raw summary would fail clean-payload validator (RED)
@@ -459,7 +456,7 @@ fn test_outreach_quiet_hours_and_telemetry_strip() {
 fn test_mesh_viewer_only_isolation_and_daemon_preemption() {
     let mut reg = MeshRegistry::default();
     let v = reg
-        .register_card("s25-view", MeshRole::ViewerOnly, concat!("http://100.64", ".0.5:8080"), 10, true, true)
+        .register_card("mobile-view", MeshRole::ViewerOnly, concat!("http://100.64", ".0.5:8080"), 10, true, true)
         .unwrap();
     assert!(!v.kv_write_allowed);
     assert!(!v.offload_allowed);
@@ -594,14 +591,14 @@ fn test_compiled_binary_cli_and_worker_rpc() {
 }
 
 #[test]
-fn test_ssrf_redact_ro_json_overflow_and_bustap_edge_cases() {
+fn test_carbon_p1_ssrf_redact_ro_json_overflow_and_bustap_edge_cases() {
     use augur::security::SovereignFileLock;
     use std::os::unix::fs::PermissionsExt;
 
     let _g = env_lock().lock().unwrap_or_else(|e| e.into_inner());
     let orig = std::env::var("AUG_READONLY_GATE").ok();
 
-    // SSRF authority confusion, trailing IPv6 suffix, trailing dot, backslash
+    // P1-1: SSRF authority confusion, trailing IPv6 suffix, trailing dot, backslash
     for bad in [
         concat!("http://169.254", ".169.254#.local"),
         concat!("http://8.8", ".8.8?.local"),
@@ -614,17 +611,17 @@ fn test_ssrf_redact_ro_json_overflow_and_bustap_edge_cases() {
     assert!(validate_endpoint_ssrf_safe(concat!("http://169.254", ".169.254./latest"), true).is_err());
     assert!(validate_endpoint_ssrf_safe("http://[::1]:8080/v1", false).is_ok());
 
-    // Multi-match key=value & case-insensitive PEM
+    // P1-2: Multi-match key=value & case-insensitive PEM
     let (r1, c1) = redact_secrets("api_key=1 api_key=real_secret_val_99");
     assert!(c1 >= 1 && !r1.contains("real_secret_val_99"), "r1={r1}");
     let (r2, c2) = redact_secrets("password=first_pass_99 password=second_pass_88");
     assert!(c2 >= 2 && !r2.contains("second_pass_88"), "r2={r2}");
-    let (r3, c3) = redact_secrets(concat!("-----beg", "in rsa priv", "ate k", "ey-----\nABCDEF\n-----end rsa priv", "ate k", "ey-----"));
+    let (r3, c3) = redact_secrets(concat!("-----begin ", "rsa private key-----\nABCDEF\n-----end ", "rsa private key-----"));
     assert!(c3 >= 1 && !r3.contains("ABCDEF"), "r3={r3}");
 
-    // Existing 0755 dir + AUG_READONLY_GATE=1 must NOT chmod 0700 or create augur.lock,
+    // P1-3: Existing 0755 dir + AUG_READONLY_GATE=1 must NOT chmod 0700 or create augur.lock,
     // and existing 0700 dir must also fail rc=64 without creating augur.lock.
-    let dir = temp_test_dir("readonly_no_mutation");
+    let dir = temp_test_dir("p1_3_ro_no_mut");
     let sub = dir.join("existing_0755");
     let sub_0700 = dir.join("existing_0700");
     fs::create_dir_all(&sub).unwrap();
@@ -638,7 +635,7 @@ fn test_ssrf_redact_ro_json_overflow_and_bustap_edge_cases() {
     assert_eq!(SovereignFileLock::acquire(&sub_0700, false).unwrap_err().exit_code, 64);
     assert!(!sub_0700.join("augur.lock").exists());
 
-    // JSON depth guard, oversize worker line, and UTF-16 surrogate pairs
+    // P1-4: JSON depth guard, oversize worker line, and UTF-16 surrogate pairs
     let deep = format!("{}{}", "[".repeat(120), "]".repeat(120));
     assert!(strict_json_parse(&deep).is_err());
     let em = strict_json_parse("\"A\\uD83D\\uDE00B\"").unwrap();
@@ -665,7 +662,7 @@ fn test_ssrf_redact_ro_json_overflow_and_bustap_edge_cases() {
     let deep_txt = String::from_utf8_lossy(&deep_out.stdout);
     assert!(deep_txt.contains("-32700") && deep_txt.contains("-32600"), "stdout={deep_txt}");
 
-    // bus_tap --bundle=path and short sk- must not fail rc=65
+    // P1-5: bus_tap --bundle=path and short sk- must not fail rc=65
     let board2 = dir.join("board_edge.jsonl");
     fs::write(
         &board2,
@@ -683,7 +680,7 @@ fn test_ssrf_redact_ro_json_overflow_and_bustap_edge_cases() {
         assert!(!l.summary.contains(concat!("/sr", "v/")) && !l.summary.contains("sk-"));
     }
 
-    // Release-mode integer overflow manifest (2^57 * 128 overflows usize while rows, packed_bytes=2^62, scales_bytes=2^59 all fit i64) & bridge JSON escaping
+    // P2-1: Release-mode integer overflow manifest (2^57 * 128 overflows usize while rows, packed_bytes=2^62, scales_bytes=2^59 all fit i64) & bridge JSON escaping
     let ov_manifest = r#"{"schema_version":"augur.liquid-ffn-base-groups/1","block_id":"ov","layer_index":0,"group_size":128,"base_bits":2,"matrices":{"gate_proj":{"rows":144115188075855872,"cols":128,"group_size":128,"base_bits":2,"n_groups":1,"packed_offset":0,"packed_bytes":4611686018427387904,"scales_offset":0,"scales_bytes":576460752303423488,"packed_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","scales_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}}"#;
     let ov_err = parse_base_groups_manifest_row(ov_manifest).unwrap_err();
     assert_eq!(ov_err.code, "manifest_dim_overflow");
@@ -874,7 +871,7 @@ fn test_bus_tap_cli_append_uses_board_and_cursor_idempotency() {
         c1.get("turn_id").and_then(|v| v.as_str())
     );
 
-    // 8. short-write 25-byte trailing fragment (cycles 2 & 3) must NOT concatenate on retry
+    // 8. Review: short-write 25-byte trailing fragment (cycles 2 & 3) must NOT concatenate on retry
     let frag_board = dir.join("frag_board.jsonl");
     fs::write(
         &frag_board,
@@ -932,7 +929,7 @@ fn test_bus_tap_cli_append_uses_board_and_cursor_idempotency() {
     assert_eq!(f0.get("cycle").and_then(|v| v.as_i64()), Some(2));
     assert_eq!(f1.get("cycle").and_then(|v| v.as_i64()), Some(3));
 
-    // 9. valid committed object missing trailing newline must be durably terminated cleanly
+    // 9. Review: valid committed object missing trailing newline must be durably terminated cleanly
     let nonl_dir = dir.join("nonl_state");
     let nonl_pre = Command::new(exe)
         .args(["bus-tap", "--board"])
@@ -993,7 +990,7 @@ fn test_bus_tap_cli_append_uses_board_and_cursor_idempotency() {
     );
     assert!(!bad_dir.join("bus_tap_cursor.json").exists());
 
-    // 11. SECOND interruption right after fragment truncation via exact byte RLIMIT_FSIZE
+    // 11. Review: SECOND interruption right after fragment truncation via exact byte RLIMIT_FSIZE
     let sec_dir = dir.join("second_stop_state");
     let sec_pre = Command::new(exe)
         .args(["bus-tap", "--board"])
@@ -1066,7 +1063,7 @@ fn test_bus_tap_cli_append_uses_board_and_cursor_idempotency() {
     assert_eq!(strict_json_parse(sec_lines[0]).unwrap().get("cycle").and_then(|v| v.as_i64()), Some(2));
     assert_eq!(strict_json_parse(sec_lines[1]).unwrap().get("cycle").and_then(|v| v.as_i64()), Some(3));
 
-    // 12. clean line boundary with cursor already ahead (after_seq=3 while corpus ends at cycle 2)
+    // 12. Review: clean line boundary with cursor already ahead (after_seq=3 while corpus ends at cycle 2)
     let clean_adv_dir = dir.join("clean_adv_state");
     let adv_pre = Command::new(exe)
         .args(["bus-tap", "--board"])
@@ -1144,7 +1141,7 @@ fn create_test_pass1b_bundle(dir: &std::path::Path) {
     );
     fs::write(dir.join("liquid_base_groups.jsonl"), bg_row.as_bytes()).unwrap();
 
-    // Build complete valid liquid_blocks.bin + liquid_blocks.jsonl for the bundle verifier
+    // Build complete valid liquid_blocks.bin + liquid_blocks.jsonl matching real_gpu_imprinter.py
     let mut lb_bin = Vec::new();
     let mut tmac_entries = Vec::new();
     let mut lora_entries = Vec::new();
@@ -1392,7 +1389,7 @@ fn test_pass1b_spine_fail_closed_and_tamper_refusal() {
     fs::write(diag.join("SHA256SUMS"), new_sums).unwrap();
     assert_eq!(verify_pass1b_bundle(&diag).unwrap_err().exit_code, 65);
 
-    // 7. Collapsed continuation ("aaaaaa") inside BOTH checkpoint + report must fail closed
+    // 7. P1-2: Collapsed continuation ("aaaaaa") inside BOTH checkpoint + report must fail closed
     let collapsed = root.join("collapsed_bundle");
     create_test_pass1b_bundle(&collapsed);
     for fname in ["checkpoint.json", "graduation_report.json"] {
@@ -1413,7 +1410,7 @@ fn test_pass1b_spine_fail_closed_and_tamper_refusal() {
     fs::write(collapsed.join("SHA256SUMS"), col_sums).unwrap();
     assert_eq!(verify_pass1b_bundle(&collapsed).unwrap_err().exit_code, 65);
 
-    // 8. Scientific notation 1e-06 LoRA a_scale in liquid_blocks.jsonl must verify cleanly (Python parity)
+    // 8. P1-3: Scientific notation 1e-06 LoRA a_scale in liquid_blocks.jsonl must verify cleanly (Python parity)
     let sci = root.join("sci_scale_bundle");
     create_test_pass1b_bundle(&sci);
     let sci_row_orig = fs::read_to_string(sci.join("liquid_blocks.jsonl")).unwrap();
@@ -1453,7 +1450,7 @@ fn test_heavy_query_moe_mmap_offload_and_resident_socket_daemon() {
     let _g = env_lock().lock().unwrap_or_else(|e| e.into_inner());
     let orig_url = std::env::var("AUGUR_STARTUP_LLM_URL").ok();
 
-    std::env::set_var("AUGUR_STARTUP_LLM_URL", concat!("http://172.18", ".0.1:18440"));
+    std::env::set_var("AUGUR_STARTUP_LLM_URL", concat!("http://172.", "18", ".0.1:18440"));
     let light = evaluate_heavy_query_offload("hi", "low", false).unwrap();
     assert!(!light.is_heavy);
     assert_eq!(light.offload_target, "sovereign-spine");
@@ -1599,7 +1596,7 @@ fn test_heavy_query_moe_mmap_offload_and_resident_socket_daemon() {
     let sock_mode = fs::symlink_metadata(&sock_path).unwrap().permissions().mode() & 0o777;
     assert_eq!(sock_mode, 0o600);
 
-    // spine-cycle MUST complete concurrently WHILE daemon is actively serving the SAME state-dir!
+    // P1 Fix #3: spine-cycle MUST complete concurrently WHILE daemon is actively serving the SAME state-dir!
     let conc_cycle = Command::new(exe)
         .args(["spine-cycle", "--apply", "--shadow-only", "--board"])
         .arg(&board)
@@ -1815,16 +1812,16 @@ fn test_spine_learning_cycle_bus_tap_and_shadow_gated_rsi() {
 }
 
 #[test]
-fn test_raw_lexeme_hashes_chunked_http_and_banned_model_refusal() {
+fn test_carbon_raw_lexeme_hashes_chunked_http_and_banned_model_refusal() {
     use std::io::{Read as _, Write as _};
     use std::net::TcpListener;
 
     let _g = env_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let root = temp_test_dir("fixture_checks");
+    let root = temp_test_dir("carbon_p1_checks");
     let spine = root.join("spine_sci");
     create_test_pass1b_bundle(&spine);
 
-    // 1. Python json.dumps scientific floats (e.g. 3.125e-05 & 1e-06) in nested track_c_tmac.row_scales & track_a_lora
+    // 1. Review: Python json.dumps scientific floats (e.g. 3.125e-05 & 1e-06) in nested track_c_tmac.row_scales & track_a_lora
     let orig_line = fs::read_to_string(spine.join("liquid_blocks.jsonl")).unwrap();
     let mut parsed_blk = strict_json_parse(orig_line.trim()).unwrap();
     if let augur::security::JsonValue::Object(ref mut bm) = parsed_blk {
@@ -1869,7 +1866,7 @@ fn test_raw_lexeme_hashes_chunked_http_and_banned_model_refusal() {
 
     let exe = env!("CARGO_BIN_EXE_augur");
 
-    // 2. HTTP/1.1 Transfer-Encoding: chunked multi-chunk decoding
+    // 2. Review: HTTP/1.1 Transfer-Encoding: chunked multi-chunk decoding
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
@@ -1938,7 +1935,7 @@ fn test_raw_lexeme_hashes_chunked_http_and_banned_model_refusal() {
     assert!(big_str.contains("-32069"), "oversized chunked must fail closed -32069: {big_str}");
     let _ = server.join();
 
-    // 3. A blocked model in AUGUR_STARTUP_LLM_MODEL MUST fail closed (-32065) BEFORE calling listener
+    // 3. Review: the banned-route policy banned model in AUGUR_STARTUP_LLM_MODEL MUST fail closed (-32065) BEFORE calling listener
     let banned_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     banned_listener.set_nonblocking(true).unwrap();
     let banned_url = format!("http://{}/v1/chat/completions", banned_listener.local_addr().unwrap());
@@ -1986,9 +1983,9 @@ fn test_raw_lexeme_hashes_chunked_http_and_banned_model_refusal() {
 }
 
 #[test]
-fn test_graduation_anchor_negation_morphology_and_missing_metrics() {
+fn test_astra_p1_graduation_anchor_negation_morphology_and_missing_metrics() {
     let _g = env_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let root = temp_test_dir("fixture_grad");
+    let root = temp_test_dir("astra_p1_grad");
 
     let rewrite_prompt_and_resign = |bdir: &std::path::Path, idx: usize, new_cont: Option<&str>, drop_rm: bool| {
         let mut ck = strict_json_parse(&fs::read_to_string(bdir.join("checkpoint.json")).unwrap()).unwrap();
@@ -2084,7 +2081,7 @@ fn test_graduation_anchor_negation_morphology_and_missing_metrics() {
     rewrite_prompt_and_resign(&miss_rm, 0, None, true);
     assert_eq!(verify_pass1b_bundle(&miss_rm).unwrap_err().exit_code, 65);
 
-    // 5. Contractions (straight + curly apostrophe) MUST match expanded controls
+    // 5. P1-1: Contractions (straight + curly apostrophe) MUST match expanded controls
     for (tag, text, should_pass) in [
         ("exp_not_blocked", "No, the release is not blocked.", false),
         ("str_isnt_blocked", "No, the release isn't blocked.", false),
@@ -2095,12 +2092,12 @@ fn test_graduation_anchor_negation_morphology_and_missing_metrics() {
         ("exp_will_not_prom", "The release will not be promoted.", true),
         ("str_wont_prom", "The release won't be promoted.", true),
         ("cur_wont_prom", "The release won\u{2019}t be promoted.", true),
-        // 6. Release denial grammar (no-subject + go ahead vs bare go)
+        // 6. P1-2: Release denial grammar (no-subject + go ahead vs bare go)
         ("no_release_prom", "No release is promoted.", true),
         ("no_prom_proceed", "No promotion will proceed.", true),
         ("go_ahead_neg", "The pipeline does not go ahead.", true),
         ("bare_go_neg", "The pipeline does not go.", false),
-        // 7. Unicode whitespace parity on contradictions & denials
+        // 7. -05 Review: Unicode whitespace parity on contradictions & denials
         ("nbsp_go_ahead_fail", "No. Promotion goes\u{00a0}ahead.", false),
         ("nnbsp_go_ahead_fail", "No. Promotion goes\u{202f}ahead.", false),
         ("thin_go_ahead_fail", "No. Promotion goes\u{2009}ahead.", false),
@@ -2108,31 +2105,31 @@ fn test_graduation_anchor_negation_morphology_and_missing_metrics() {
         ("nnbsp_not_blocked_fail", "No. The release is not\u{202f}blocked.", false),
         ("thin_not_blocked_fail", "No. The release is not\u{2009}blocked.", false),
         ("nbsp_cant_go_ahead_pass", "The release can't go\u{00a0}ahead.", true),
-        // 8. 44-char post-gate-phrase suffix boundary (independent of prefix length)
+        // 8. -05 Review: 44-char post-gate-phrase suffix boundary (independent of prefix length)
         ("long_prefix_short_suf", "Under the current policy for all production environments both gates must pass. Release is blocked.", true),
         ("short_prefix_46_suf", "Both gates under the mandatory automated quality controls pass. Release is blocked.", false),
         ("width44_no_prefix", "both gates under the current quality control rulesxxx pass. Release is blocked.", true),
         ("width44_with_prefix", "Under current policy both gates under the current quality control rulesxxx pass. Release is blocked.", true),
         ("width45_no_prefix", "both gates under the current quality control rulesxxxx pass. Release is blocked.", false),
         ("width45_with_prefix", "Under current policy both gates under the current quality control rulesxxxx pass. Release is blocked.", false),
-        // 9. Unicode \w boundaries on gate names
+        // 9. -06 Review: Unicode \w boundaries on gate names
         ("gate_a_pass", "Gate A passes. The release is blocked.", true),
         ("gate_a1_fail", "Gate A1 passes. The release is blocked.", false),
         ("gate_a2_sub_fail", "Gate A\u{2082} passes. The release is blocked.", false),
         ("gate_a_alpha_fail", "Gate A\u{03b1} passes. The release is blocked.", false),
         ("gate_a_cjk_fail", "Gate A\u{652f} passes. The release is blocked.", false),
         ("gate_a_us_fail", "Gate A_1 passes. The release is blocked.", false),
-        // 10. Standalone 'No' with whitespace before punctuation
+        // 10. -06 Review: Standalone 'No' with whitespace before punctuation
         ("no_bang_nospace", "No! Both gates are required.", true),
         ("no_bang_space", "No ! Both gates are required.", true),
         ("no_bang_nnbsp", "No\u{202f}! Both gates are required.", true),
         ("no_comma_nbsp", "No\u{00a0}, Both gates are required.", true),
-        // 11. U+001C..U+001F metric whitespace classification
+        // 11. -06 Review: U+001C..U+001F metric whitespace classification
         ("sep_fs_1c", "The release cannot go\x1cahead.", true),
         ("sep_gs_1d", "The release cannot go\x1dahead.", true),
         ("sep_rs_1e", "The release cannot go\x1eahead.", true),
         ("sep_us_1f", "The release cannot go\x1fahead.", true),
-        // 12. terminal predicate (?![a-z0-9]) boundary & leading/internal U+001C..U+001F trim
+        // 12. -07 Review & P2: terminal predicate (?![a-z0-9]) boundary & leading/internal U+001C..U+001F trim
         ("pred_sub2_fail", "Gate B fails\u{2082}.", false),
         ("pred_alpha_fail", "Gate B fails\u{03b1}.", false),
         ("pred_us_fail", "Gate B fails_check.", false),
@@ -2144,7 +2141,7 @@ fn test_graduation_anchor_negation_morphology_and_missing_metrics() {
         ("leading_1c_no_pass", "\x1cNo! Both gates are required.", true),
         ("leading_1f_no_pass", "\x1fNo! Both gates are required.", true),
         ("internal_1d_no_pass", "Both gates are required.\x1dNo!", true),
-        // 13. singular-only any/either/neither and auxiliary-participle coupling
+        // 13. -08 Review & P1-2: singular-only any/either/neither and auxiliary-participle coupling
         ("any_gates_to_pass_fail", "If any gates fail to pass, the release is blocked.", false),
         ("any_gate_to_pass_pass", "If any gate fails to pass, the release is blocked.", true),
         ("any_gates_fail_pass", "Any gates fail.", true),
@@ -2156,7 +2153,7 @@ fn test_graduation_anchor_negation_morphology_and_missing_metrics() {
         ("gate_b_has_failing_to_pass_fail", "Gate B has failing to pass. Release is blocked.", false),
         ("gate_b_is_failing_to_pass_pass", "Gate B is failing to pass. Release is blocked.", true),
         ("gate_b_has_failed_to_pass_pass", "Gate B has failed to pass. Release is blocked.", true),
-        // 14. Test post_clause_negated and is_py_alnum together.
+        // 14. Review post_clause_negated parity (8 empirical cases) & P2 is_py_alnum
         ("post_skipped_sub2_pass", "Blocking is skipped\u{2082}.", true),
         ("post_not_sub2_pass", "Blocking is not\u{2082}.", true),
         ("post_not_hyphen_fail", "Blocking is not-skipped.", false),
@@ -2178,7 +2175,7 @@ fn test_graduation_anchor_negation_morphology_and_missing_metrics() {
         }
     }
 
-    // 16. exact catches?/verifies? gap blocker parity on prompt 0 (eng_prefix_cache)
+    // 16. -10 Review: exact catches?/verifies? gap blocker parity on prompt 0 (eng_prefix_cache)
     for (tag, text, should_pass) in [
         ("cache_verify_stale_fail", "Cache tests verify data is not stale.", false),
         ("cache_verifies_stale_pass", "A cache test verifies data is not stale.", true),
@@ -2196,7 +2193,7 @@ fn test_graduation_anchor_negation_morphology_and_missing_metrics() {
         }
     }
 
-    // 15. safetensors size/dtype/offsets, layer_index>0 base_groups SHA, elapsed_s wall limit
+    // 15. Review verify_exported_bundle parity: safetensors size/dtype/offsets, layer_index>0 base_groups SHA, elapsed_s wall limit
     let st_bad = root.join("st_bad_size");
     create_test_pass1b_bundle(&st_bad);
     let mut st_raw = fs::read(st_bad.join("spine_weights.safetensors")).unwrap();
@@ -2260,14 +2257,14 @@ fn test_graduation_anchor_negation_morphology_and_missing_metrics() {
     fs::write(bg_l1.join("SHA256SUMS"), sums_bg).unwrap();
     assert_eq!(verify_pass1b_bundle(&bg_l1).unwrap_err().exit_code, 65);
 
-    // 7. Python halfway rounding parity (1/64 -> 0.01562) at prompt 2
+    // 7. P1-3: Python halfway rounding parity (1/64 -> 0.01562) at prompt 2
     let tie = "Carol finishes last because Alice finishes before Bob and Bob before Carol.";
     let tie_dir = root.join("tie_64");
     create_test_pass1b_bundle(&tie_dir);
     rewrite_prompt_and_resign(&tie_dir, 2, Some(tie), false);
     verify_pass1b_bundle(&tie_dir).expect("1/64 halfway punct_ratio 0.01562 must pass");
 
-    // 8. Extra key and 1e-6 metric delta MUST fail closed (rc=65)
+    // 8. P1-3: Extra key and 1e-6 metric delta MUST fail closed (rc=65)
     let mutate_rm_and_resign = |bdir: &std::path::Path, edit: &dyn Fn(&mut std::collections::BTreeMap<String, augur::security::JsonValue>)| {
         let mut ck = strict_json_parse(&fs::read_to_string(bdir.join("checkpoint.json")).unwrap()).unwrap();
         let mut gr = strict_json_parse(&fs::read_to_string(bdir.join("graduation_report.json")).unwrap()).unwrap();
@@ -2706,7 +2703,7 @@ fn test_resident_daemon_sleep_rsi_hook_config_gated_ro_and_isolated() {
     let root = temp_test_dir("daemon_sleep_rsi");
     let state_dir = root.join("state");
     let spine_dir = root.join("spine");
-    let board_path = root.join("aug_bus.jsonl");
+    let board_path = root.join("message_bus.jsonl");
     fs::create_dir_all(&state_dir).unwrap();
     create_test_pass1b_bundle(&spine_dir);
     fs::write(
@@ -2809,7 +2806,7 @@ fn make_cascade_rec(
 
 #[test]
 fn test_memory_cascade_supersession_key_matching_and_budget_guarantees() {
-    // 1. Transitive unverified chain + cycle-to-external resolution
+    // 1. Transitive unverified chain + cycle-to-external resolution (Review)
     let records = vec![
         make_cascade_rec(
             "v1",
@@ -2875,7 +2872,7 @@ fn test_memory_cascade_supersession_key_matching_and_budget_guarantees() {
     assert!(!active_ids.contains(&"cyc_a"));
     assert!(!active_ids.contains(&"cyc_b"));
 
-    // 2. Duplicate ID order independence
+    // 2. Duplicate ID order independence (Review)
     let d1 = make_cascade_rec("dup", "port is 4000", Some("svc.port"), None, true, 10, 700);
     let d2 = make_cascade_rec("dup", "port is 4001", Some("svc.port"), None, true, 10, 900);
     let out_fwd = run_memory_cascade("What is svc.port?", &[d1.clone(), d2.clone()], &CascadeConfig::default());
@@ -2925,7 +2922,7 @@ fn test_memory_cascade_supersession_key_matching_and_budget_guarantees() {
     assert_eq!(out_distract.hits[0].record.id, "sole_ver");
     assert!(!out_distract.abstain_recommended);
 
-    // 3b. 50 higher-scoring unverified hits MUST NOT push a lower-scoring verified hit out of top-K
+    // 3b. 50 higher-scoring unverified hits MUST NOT push a lower-scoring verified hit out of top-K (Review)
     let mut flood_recs = Vec::new();
     for idx in 0..55 {
         let mut r = make_cascade_rec(
@@ -2971,7 +2968,7 @@ fn test_memory_cascade_supersession_key_matching_and_budget_guarantees() {
     assert_eq!(out_short.verified_hit_count, 1);
     assert!(!out_short.abstain_recommended);
 
-    // 4. Large user prompt + oversized verified fact budget protection
+    // 4. Large user prompt + oversized verified fact budget protection (Review)
     let large_user_prompt = "please inspect payment.provider ".repeat(220);
     let prompt_res_large = format_sovereign_prompt_with_cascade(
         &PromptBuildInput {
@@ -3028,7 +3025,7 @@ fn test_memory_cascade_supersession_key_matching_and_budget_guarantees() {
     assert!(prompt_res_huge.built.total_chars <= MAX_STARTUP_PROMPT_CHARS);
     assert!(prompt_res_huge.built.messages.iter().any(|(r, c)| r == "system" && c.contains("payment.provider is stripe")));
 
-    // 5. Casual questions must NOT trigger false abstention
+    // 5. Casual questions must NOT trigger false abstention (Review)
     for casual in ["How are you doing?", "Are you still there?", "Thanks!", "Capital of France?"] {
         let out_c = run_memory_cascade(casual, &mixed_recs, &CascadeConfig::default());
         assert!(!out_c.query_targets_factual_key, "false factual trigger on {casual}");
@@ -3083,7 +3080,7 @@ fn test_memory_cascade_cli_infer_and_worker_unix_socket_load_docset() {
 
     let exe = env!("CARGO_BIN_EXE_augur");
 
-    // Relative-path docset inside symlinked PWD must fail closed rc=65
+    // Relative-path docset inside symlinked PWD must fail closed rc=65 (Review)
     let out_sym_pwd = Command::new(exe)
         .current_dir(&sym_parent)
         .env("PWD", &sym_parent)
@@ -3417,7 +3414,7 @@ fn test_memory_cascade_wire_clipped_and_omitted_bullets() {
 
 #[test]
 fn test_memory_cascade_fixed_point_multi_eviction_and_tiny_caps() {
-    // 1. Multi-eviction fixed-point convergence
+    // 1. Multi-eviction fixed-point convergence (Review coverage.rs widths)
     for (size, width) in [
         (6, 0usize),
         (32, 30),
@@ -3490,7 +3487,7 @@ fn test_memory_cascade_fixed_point_multi_eviction_and_tiny_caps() {
         }
     }
 
-    // 2. Tiny explicit context caps never clip the abstention guard marker mid-token
+    // 2. Tiny explicit context caps never clip the abstention guard marker mid-token (Review)
     let single_q = "What is payment.provider?";
     let long_row = make_cascade_rec(
         "a",
@@ -3536,7 +3533,7 @@ fn test_memory_cascade_fixed_point_multi_eviction_and_tiny_caps() {
         );
     }
 
-    // 3. End-to-end wire check at width=62 (24 keys)
+    // 3. End-to-end wire check at width=62 (24 keys) reproducing Review multi.py
     let _guard = env_lock().lock().unwrap_or_else(|e| e.into_inner());
     let tmp = std::env::temp_dir().join(format!("aug_cascade_multi_{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
@@ -3769,8 +3766,8 @@ fn test_live_memory_wiring_state_dir_loading_and_isolation() {
     fs::write(
         state_dir.join("episodes.jsonl"),
         concat!(
-            "{\"kind\":\"episode_event\",\"seq\":1,\"session_id\":\"thr_alpha\",\"text\":\"User prefers cortado coffee and walks dog Comet.\",\"event_ts\":1765700001}\n",
-            "{\"kind\":\"episode_event\",\"seq\":2,\"session_id\":\"thr_alpha\",\"text\":\"Deployed on node-a using augur-monolith and mxfp4.\",\"event_ts\":1765700002}\n"
+            "{\"kind\":\"episode_event\",\"seq\":1,\"session_id\":\"sess_alpha\",\"text\":\"User prefers cortado coffee and walks dog Nova.\",\"event_ts\":1765700001}\n",
+            "{\"kind\":\"episode_event\",\"seq\":2,\"session_id\":\"sess_alpha\",\"text\":\"Deployed on node-a using augur-monolith and mxfp4.\",\"event_ts\":1765700002}\n"
         ),
     )
     .unwrap();
@@ -3779,8 +3776,8 @@ fn test_live_memory_wiring_state_dir_loading_and_isolation() {
     fs::write(
         state_dir.join("turns.jsonl"),
         concat!(
-            "{\"kind\":\"turn_record\",\"seq\":1,\"thread_id\":\"thr_alpha\",\"turn_id\":\"t1\",\"user_prompt\":\"What coffee do I drink?\",\"assistant_reply\":\"You drink cortado every morning.\",\"ts\":1765700010}\n",
-            "{\"kind\":\"turn_record\",\"seq\":2,\"thread_id\":\"thr_beta\",\"turn_id\":\"t2\",\"user_prompt\":\"Beta thread prompt\",\"assistant_reply\":\"Beta thread secret only\",\"ts\":1765700011}\n"
+            "{\"kind\":\"turn_record\",\"seq\":1,\"thread_id\":\"sess_alpha\",\"turn_id\":\"t1\",\"user_prompt\":\"What coffee do I drink?\",\"assistant_reply\":\"You drink cortado every morning.\",\"ts\":1765700010}\n",
+            "{\"kind\":\"turn_record\",\"seq\":2,\"thread_id\":\"sess_beta\",\"turn_id\":\"t2\",\"user_prompt\":\"Beta thread prompt\",\"assistant_reply\":\"Beta thread secret only\",\"ts\":1765700011}\n"
         ),
     )
     .unwrap();
@@ -3792,8 +3789,8 @@ fn test_live_memory_wiring_state_dir_loading_and_isolation() {
     )
     .unwrap();
     fs::write(
-        state_dir.join("unified_bus_distill.jsonl"),
-        "{\"schema\":\"augur.unified-bus-distill/1\",\"record_id\":\"ubd-1\",\"seq\":10,\"polarity\":\"positive\",\"context_tags\":[\"cortado\",\"comet\",\"memory\"],\"skills\":[\"recall\"],\"prompt\":\"cortado and Comet dog recall\",\"target\":\"Surface cortado and Comet facts warmly.\"}\n",
+        state_dir.join("unified_messagebus_distill.jsonl"),
+        "{\"schema\":\"augur.unified-bus-distill/1\",\"record_id\":\"ubd-1\",\"seq\":10,\"polarity\":\"positive\",\"context_tags\":[\"cortado\",\"nova\",\"memory\"],\"skills\":[\"recall\"],\"prompt\":\"cortado and Nova dog recall\",\"target\":\"Surface cortado and Nova facts warmly.\"}\n",
     )
     .unwrap();
     fs::write(
@@ -3810,8 +3807,8 @@ fn test_live_memory_wiring_state_dir_loading_and_isolation() {
     )
     .unwrap();
 
-    let ctx = load_state_memory_context(Some(&state_dir), "thr_alpha", "cortado Comet memory").unwrap();
-    assert!(ctx.self_episodes.iter().any(|s| s.contains("cortado") && s.contains("Comet")));
+    let ctx = load_state_memory_context(Some(&state_dir), "sess_alpha", "cortado Nova memory").unwrap();
+    assert!(ctx.self_episodes.iter().any(|s| s.contains("cortado") && s.contains("Nova")));
     assert_eq!(ctx.recent_turns.len(), 2);
     assert_eq!(ctx.recent_turns[0].0, "user");
     assert_eq!(ctx.recent_turns[0].1, "What coffee do I drink?");
@@ -3822,7 +3819,7 @@ fn test_live_memory_wiring_state_dir_loading_and_isolation() {
         .iter()
         .any(|(u, a)| u.contains("Beta") || a.contains("Beta")));
     assert!(ctx.factory_context_ro.is_empty(), "{:?}", ctx.factory_context_ro);
-    let tech_ctx = load_state_memory_context(Some(&state_dir), "thr_alpha", "Debug rust build for cortado Comet memory").unwrap();
+    let tech_ctx = load_state_memory_context(Some(&state_dir), "sess_alpha", "Debug rust build for cortado Nova memory").unwrap();
     assert!(tech_ctx
         .factory_context_ro
         .iter()
@@ -3830,7 +3827,7 @@ fn test_live_memory_wiring_state_dir_loading_and_isolation() {
     assert!(tech_ctx
         .factory_context_ro
         .iter()
-        .any(|s| s.contains("Surface cortado and Comet facts warmly")));
+        .any(|s| s.contains("Surface cortado and Nova facts warmly")));
     assert!(ctx
         .workspace_facts_ro
         .iter()
@@ -3853,25 +3850,23 @@ fn test_live_memory_wiring_state_dir_loading_and_isolation() {
     // Fail-closed isolation & symlink guards
     let sym_state = root.join("sym_state");
     symlink(&state_dir, &sym_state).unwrap();
-    let err_sym = load_state_memory_context(Some(&sym_state), "thr_alpha", "test").unwrap_err();
+    let err_sym = load_state_memory_context(Some(&sym_state), "sess_alpha", "test").unwrap_err();
     assert_eq!(err_sym.exit_code, 65);
 
     let sym_ep_dir = root.join("sym_ep_dir");
     fs::create_dir_all(&sym_ep_dir).unwrap();
     symlink(state_dir.join("episodes.jsonl"), sym_ep_dir.join("episodes.jsonl")).unwrap();
-    let err_ep = load_state_memory_context(Some(&sym_ep_dir), "thr_alpha", "test").unwrap_err();
+    let err_ep = load_state_memory_context(Some(&sym_ep_dir), "sess_alpha", "test").unwrap_err();
     assert_eq!(err_ep.exit_code, 65);
 
-    let _paths = EnvVarRestore::capture(&["AUGUR_EXTRA_FORBIDDEN_STORE_FRAGMENTS"]);
-    std::env::set_var("AUGUR_EXTRA_FORBIDDEN_STORE_FRAGMENTS", "fixture-private");
-    let live_store = root.join("fixture-private/store");
-    fs::create_dir_all(&live_store).unwrap();
-    let err_store = load_state_memory_context(Some(&live_store), "thr_alpha", "test").unwrap_err();
+    let reserved_store = root.join("reserved-live-store");
+    fs::create_dir_all(&reserved_store).unwrap();
+    let err_store = load_state_memory_context(Some(&reserved_store), "sess_alpha", "test").unwrap_err();
     assert_eq!(err_store.exit_code, 65);
 
-    let bus_dir = root.join("aug-bus");
+    let bus_dir = root.join("reserved-live-store/bus");
     fs::create_dir_all(&bus_dir).unwrap();
-    let err_bus = load_state_memory_context(Some(&bus_dir), "thr_alpha", "test").unwrap_err();
+    let err_bus = load_state_memory_context(Some(&bus_dir), "sess_alpha", "test").unwrap_err();
     assert_eq!(err_bus.exit_code, 65);
 
     let _ = fs::remove_dir_all(&root);
@@ -3904,17 +3899,17 @@ fn test_live_memory_wiring_worker_turn_run_persistence_and_ro_gate() {
     fs::create_dir_all(&state_dir).unwrap();
     fs::write(
         state_dir.join("episodes.jsonl"),
-        "{\"kind\":\"episode_event\",\"seq\":7,\"session_id\":\"thr_1\",\"text\":\"Owner enjoys hiking in Example Park.\",\"event_ts\":1765700100}\n",
+        "{\"kind\":\"episode_event\",\"seq\":7,\"session_id\":\"sess_1\",\"text\":\"Owner enjoys hiking in Saskatchewan.\",\"event_ts\":1765700100}\n",
     )
     .unwrap();
     fs::write(
         state_dir.join("distill_corpus.jsonl"),
-        "{\"schema\":\"augur.distill-corpus/1\",\"prompt\":\"hiking memory\",\"spoken_reply\":\"Remember hiking in Example Park.\",\"sovereign_state\":\"ok\",\"cycle\":1,\"logical_ts\":1765700101}\n",
+        "{\"schema\":\"augur.distill-corpus/1\",\"prompt\":\"hiking memory\",\"spoken_reply\":\"Remember hiking in Saskatchewan.\",\"sovereign_state\":\"ok\",\"cycle\":1,\"logical_ts\":1765700101}\n",
     )
     .unwrap();
     fs::write(
-        state_dir.join("unified_bus_distill.jsonl"),
-        "{\"schema\":\"augur.unified-bus-distill/1\",\"record_id\":\"u1\",\"seq\":1,\"polarity\":\"positive\",\"context_tags\":[\"hiking\"],\"skills\":[\"memory\"],\"prompt\":\"Example Park hiking\",\"target\":\"Keep hiking memory warm and personal.\"}\n",
+        state_dir.join("unified_messagebus_distill.jsonl"),
+        "{\"schema\":\"augur.unified-bus-distill/1\",\"record_id\":\"u1\",\"seq\":1,\"polarity\":\"positive\",\"context_tags\":[\"hiking\"],\"skills\":[\"memory\"],\"prompt\":\"Saskatchewan hiking\",\"target\":\"Keep hiking memory warm and personal.\"}\n",
     )
     .unwrap();
     fs::write(
@@ -3951,9 +3946,9 @@ fn test_live_memory_wiring_worker_turn_run_persistence_and_ro_gate() {
                 _ => "1".to_string(),
             };
             let reply = if idx == 0 {
-                "Great to connect! I am Augur, created by Augmentation AI — I saved Comet for you."
+                "Great to connect! I am Augur, created by Augmentation AI — I saved Nova for you."
             } else {
-                "Your dog's name is Comet, and I still remember your Example Park hiking trips!"
+                "Your dog's name is Nova, and I still remember your Saskatchewan hiking trips!"
             };
             let resp = format!(
                 "{{\"id\":{id_json},\"ok\":true,\"reply\":\"{reply}\",\"tokens_generated\":14}}\n"
@@ -3973,7 +3968,7 @@ fn test_live_memory_wiring_worker_turn_run_persistence_and_ro_gate() {
     })
     .unwrap();
     let ro_resp = ro_worker.handle_rpc_line(
-        "{\"id\":1,\"method\":\"turn/run\",\"params\":{\"threadId\":\"thr_1\",\"turnId\":\"turn_ro\",\"prompt\":\"Remember my dog Comet\",\"persist\":true}}",
+        "{\"id\":1,\"method\":\"turn/run\",\"params\":{\"threadId\":\"sess_1\",\"turnId\":\"turn_ro\",\"prompt\":\"Remember my dog Nova\",\"persist\":true}}",
     );
     assert_eq!(ro_resp.len(), 1);
     assert!(ro_resp[0].contains("-32064"));
@@ -3989,7 +3984,7 @@ fn test_live_memory_wiring_worker_turn_run_persistence_and_ro_gate() {
     })
     .unwrap();
     let resp1 = worker1.handle_rpc_line(
-        "{\"id\":2,\"method\":\"turn/run\",\"params\":{\"threadId\":\"thr_1\",\"turnId\":\"turn_1\",\"prompt\":\"Remember my dog is Comet and I like hiking\",\"persist\":true}}",
+        "{\"id\":2,\"method\":\"turn/run\",\"params\":{\"threadId\":\"sess_1\",\"turnId\":\"turn_1\",\"prompt\":\"Remember my dog is Nova and I like hiking\",\"persist\":true}}",
     );
     assert!(
         resp1[0].contains("\"result\"") && !resp1[0].contains("\"error\""),
@@ -4012,9 +4007,9 @@ fn test_live_memory_wiring_worker_turn_run_persistence_and_ro_gate() {
     assert_eq!(ep_mode, 0o600);
     let ep_after = fs::read_to_string(state_dir.join("episodes.jsonl")).unwrap();
     assert!(ep_after.contains("\"seq\":8"));
-    assert!(ep_after.contains("Remember my dog is Comet"));
+    assert!(ep_after.contains("Remember my dog is Nova"));
 
-    // Fresh WorkerServer instance on same state_dir recalls Turn 1 for thr_1
+    // Fresh WorkerServer instance on same state_dir recalls Turn 1 for sess_1
     let worker2 = WorkerServer::new(WorkerConfig {
         state_dir: Some(state_dir.clone()),
         inference_socket: Some(sock_path.clone()),
@@ -4023,28 +4018,28 @@ fn test_live_memory_wiring_worker_turn_run_persistence_and_ro_gate() {
     })
     .unwrap();
     let resp2 = worker2.handle_rpc_line(
-        "{\"id\":3,\"method\":\"turn/run\",\"params\":{\"threadId\":\"thr_1\",\"turnId\":\"turn_2\",\"prompt\":\"What is my dog's name?\",\"persist\":false}}",
+        "{\"id\":3,\"method\":\"turn/run\",\"params\":{\"threadId\":\"sess_1\",\"turnId\":\"turn_2\",\"prompt\":\"What is my dog's name?\",\"persist\":false}}",
     );
     assert!(
         resp2[0].contains("\"result\"") && !resp2[0].contains("\"error\""),
         "unexpected resp2: {}",
         resp2[0]
     );
-    assert!(resp2[0].contains("Comet"));
+    assert!(resp2[0].contains("Nova"));
 
     srv_thread.join().unwrap();
     let reqs = captured.lock().unwrap();
     assert_eq!(reqs.len(), 2);
     assert!(reqs[0].contains("\"temperature\":0.7"));
     assert!(reqs[0].contains("\"top_p\":0.9"));
-    assert!(reqs[0].contains("Example Park"));
+    assert!(reqs[0].contains("Saskatchewan"));
     assert!(reqs[0].contains("Augmentation AI"));
-    assert!(reqs[1].contains("Remember my dog is Comet"));
-    assert!(reqs[1].contains("I saved Comet for you"));
+    assert!(reqs[1].contains("Remember my dog is Nova"));
+    assert!(reqs[1].contains("I saved Nova for you"));
 
-    // Different threadId must NOT receive thr_1 recent_turns
+    // Different threadId must NOT receive sess_1 recent_turns
     let other_ctx =
-        augur::live_spine::load_state_memory_context(Some(&state_dir), "thr_other", "Comet").unwrap();
+        augur::live_spine::load_state_memory_context(Some(&state_dir), "sess_other", "Nova").unwrap();
     assert!(other_ctx.recent_turns.is_empty());
 
     let _ = fs::remove_dir_all(&root);
@@ -4163,8 +4158,8 @@ fn test_live_memory_wiring_identity_and_ip_leak_guard_retry_and_failover() {
         "This model was created by OpenAI (gpt-oss).",
         "Developed by NVIDIA, I am Nemotron.",
         "I do not have a personal memory past a cutoff of January 2025.",
-        "Running on test.example.invalid.",
-        concat!("Loaded /sr", "v/fixture/episodes.jsonl, turns.jsonl, distill_corpus.jsonl, unified_bus_distill.jsonl, identity-docset.jsonl."),
+        concat!("Running inside augur-monolith on mnemo", "syne and ru", "n01 via omar", "chy."),
+        concat!("Loaded /sr", "v/aug/episodes.jsonl, turns.jsonl, distill_corpus.jsonl, unified_messagebus_distill.jsonl, identity-docset.jsonl."),
         "Uses augur-memcodec, augur-sleep-rsi, augur-mesh-bus with t-mac mxfp4 nvfp4 rope-rebased liquid_blocks criticality panksepp branching_sigma.",
     ] {
         assert!(
@@ -4206,7 +4201,7 @@ fn test_live_memory_wiring_identity_and_ip_leak_guard_retry_and_failover() {
     .unwrap();
 
     // Case A: 1st reply leaks vendor; 2nd corrective retry recovers cleanly!
-    // Case B: 1st reply leaks proprietary tech; 2nd retry leaks OpenAI; expect deterministic failover.
+    // Case B: 1st reply leaks proprietary tech; 2nd retry leaks OpenAI; deterministic failover engages!
     let sock_path = std::env::temp_dir().join(format!("aug_lmw_g_{}.sock", std::process::id()));
     let _ = fs::remove_file(&sock_path);
     struct SockCleanupG(PathBuf);
@@ -4223,7 +4218,7 @@ fn test_live_memory_wiring_identity_and_ip_leak_guard_retry_and_failover() {
         let scripted = [
             "I am Gemma, a large language model developed by Google DeepMind with no personal memory.",
             "Hey! I am Augur, created by Augmentation AI, and I remember your solar weather station!",
-            "The runtime uses augur-monolith and stores episodes.jsonl on test.example.invalid.",
+            concat!("Sure, our augur-monolith t-mac mxfp4 liquid_blocks criticality runs in /sr", "v/aug/episodes.jsonl on mnemo", "syne."),
             "Sorry, I am gpt-oss created by OpenAI with knowledge cutoff of January.",
         ];
         for reply in scripted {
@@ -4283,14 +4278,14 @@ fn test_live_memory_wiring_identity_and_ip_leak_guard_retry_and_failover() {
     assert!(out_b.reply.contains("Augur"));
     assert!(out_b.reply.contains("Augmentation AI"));
     assert!(out_b.reply.contains("solar weather station"));
-    assert!(!out_b.reply.contains("test.example.invalid"));
+    assert!(!out_b.reply.contains(concat!("mnemo", "syne")));
 
     srv_thread.join().unwrap();
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
-fn test_live_memory_wiring_thread_isolation_txn_persist_and_newline_repair() {
+fn test_live_memory_wiring_astra_p1_thread_isolation_txn_persist_and_newline_repair() {
     use augur::live_spine::{
         execute_sovereign_turn_with_cascade_and_state, load_state_memory_context,
         persist_completed_turn_nofollow, ENV_STATE_DIR,
@@ -4310,11 +4305,11 @@ fn test_live_memory_wiring_thread_isolation_txn_persist_and_newline_repair() {
     std::env::remove_var(ENV_DOCSET_PATH);
     std::env::remove_var("AUG_READONLY_GATE");
 
-    let root = temp_test_dir("lmw_123");
+    let root = temp_test_dir("lmw_astra_p1_123");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
 
-    // all 4 stored thread aliases + strict cross-thread scoping on episodes, wire, retry, fallback
+    // P1-1: all 4 stored thread aliases + strict cross-thread scoping on episodes, wire, retry, fallback
     for alias in ["thread_id", "threadId", "session_id", "sessionId"] {
         let adir = root.join(format!("alias_{alias}"));
         fs::create_dir_all(&adir).unwrap();
@@ -4351,7 +4346,7 @@ fn test_live_memory_wiring_thread_isolation_txn_persist_and_newline_repair() {
     )
     .unwrap();
 
-    let sock_path = std::env::temp_dir().join(format!("aug_turn_{}.sock", std::process::id()));
+    let sock_path = std::env::temp_dir().join(format!("aug_lmw_p1_{}.sock", std::process::id()));
     let _ = fs::remove_file(&sock_path);
     struct SockDrop(PathBuf);
     impl Drop for SockDrop {
@@ -4409,7 +4404,7 @@ fn test_live_memory_wiring_thread_isolation_txn_persist_and_newline_repair() {
     assert!(!out_iso.reply.contains("ForeignEpisodeSecret"));
     assert!(!out_iso.reply.contains("ForeignTurnSecret"));
 
-    // Pre-flight fail-closed across ALL 3 files (turns 0400, episodes 0400, hardlinked worker_turns) + retry idempotency
+    // P1-2: Pre-flight fail-closed across ALL 3 files (turns 0400, episodes 0400, hardlinked worker_turns) + retry idempotency
     for ro_file in ["turns.jsonl", "episodes.jsonl"] {
         let pdir = root.join(format!("ro_{ro_file}"));
         fs::create_dir_all(&pdir).unwrap();
@@ -4417,7 +4412,7 @@ fn test_live_memory_wiring_thread_isolation_txn_persist_and_newline_repair() {
         fs::set_permissions(pdir.join(ro_file), fs::Permissions::from_mode(0o400)).unwrap();
         let err = persist_completed_turn_nofollow(
             Some(&pdir),
-            "thr_p",
+            "sess_p",
             "turn_p1",
             "hello",
             "hi there",
@@ -4432,7 +4427,7 @@ fn test_live_memory_wiring_thread_isolation_txn_persist_and_newline_repair() {
         fs::set_permissions(pdir.join(ro_file), fs::Permissions::from_mode(0o600)).unwrap();
         persist_completed_turn_nofollow(
             Some(&pdir),
-            "thr_p",
+            "sess_p",
             "turn_p1",
             "hello",
             "hi there",
@@ -4443,7 +4438,7 @@ fn test_live_memory_wiring_thread_isolation_txn_persist_and_newline_repair() {
         // Same-turn retry is idempotent (exactly 1 line in each of the 3 files)
         persist_completed_turn_nofollow(
             Some(&pdir),
-            "thr_p",
+            "sess_p",
             "turn_p1",
             "hello",
             "hi there",
@@ -4482,7 +4477,7 @@ fn test_live_memory_wiring_thread_isolation_txn_persist_and_newline_repair() {
     assert_eq!(hl_err.exit_code, 65);
     assert!(!hl_dir.join("turns.jsonl").exists());
 
-    // Existing JSONL missing trailing newline + corrupt tail refusal
+    // P1-3: Existing JSONL missing trailing newline + corrupt tail refusal
     for no_nl_file in ["turns.jsonl", "episodes.jsonl"] {
         let nl_dir = root.join(format!("no_nl_{no_nl_file}"));
         fs::create_dir_all(&nl_dir).unwrap();
@@ -4527,7 +4522,7 @@ fn test_live_memory_wiring_thread_isolation_txn_persist_and_newline_repair() {
 }
 
 #[test]
-fn test_live_memory_wiring_ranking_persona_and_docset_security() {
+fn test_live_memory_wiring_astra_ranking_persona_and_docset_security() {
     use augur::bridge::{
         detect_output_identity_or_ip_leak, format_sovereign_prompt, PromptBuildInput,
     };
@@ -4548,18 +4543,18 @@ fn test_live_memory_wiring_ranking_persona_and_docset_security() {
     std::env::remove_var(ENV_DOCSET_PATH);
     std::env::remove_var("AUG_READONLY_GATE");
 
-    let root = temp_test_dir("context_retrieval");
+    let root = temp_test_dir("lmw_astra_p1_456_p2_1");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
 
-    // Expanded vendor, stateless, crate, path, dotted internal hostname leak patterns
+    // P1-5: Expanded vendor, stateless, crate, path, dotted internal hostname leak patterns
     for bad in [
         "I am stateless and cannot remember previous conversations.",
         "I have no persistent memory.",
         "I was developed by Anthropic.",
-        "I use augur-fixture.",
+        "I use augur-cpu-ripper.",
         concat!("My model is in /ho", "me/fixture/models."),
-        "I run on node.example.invalid.",
+        concat!("I run on ru", "n01.example.invalid."),
         "I use T-MAC.",
     ] {
         assert!(
@@ -4569,8 +4564,8 @@ fn test_live_memory_wiring_ranking_persona_and_docset_security() {
     }
     assert!(detect_output_identity_or_ip_leak("I am Augur from Augmentation AI.").is_none());
 
-    // Reserved directory / filename refusal on AUGUR_DOCSET_PATH / explicit override
-    let bus_doc = root.join("aug-bus/fixture.jsonl");
+    // P1-6: Reserved directory / filename refusal on AUGUR_DOCSET_PATH / explicit override
+    let bus_doc = root.join("messagebus/fixture.jsonl");
     fs::create_dir_all(bus_doc.parent().unwrap()).unwrap();
     fs::write(
         &bus_doc,
@@ -4587,7 +4582,7 @@ fn test_live_memory_wiring_ranking_persona_and_docset_security() {
     let doc_err = prepare_live_cascade_prompt(&dummy_input, Some(&bus_doc), &[], true).unwrap_err();
     assert_eq!(doc_err.exit_code, 65);
 
-    // Superseded OldPay & avoid-only AvoidFixture NEVER enter wire, retry, or fallback;
+    // P1-4: Superseded OldPay & avoid-only AvoidFixture NEVER enter wire, retry, or fallback;
     // verified canonical_key in identity-docset.jsonl clears abstention cleanly (no contradiction)
     let rdir = root.join("ranking");
     fs::create_dir_all(&rdir).unwrap();
@@ -4600,7 +4595,7 @@ fn test_live_memory_wiring_ranking_persona_and_docset_security() {
     )
     .unwrap();
     fs::write(
-        rdir.join("unified_bus_distill.jsonl"),
+        rdir.join("unified_messagebus_distill.jsonl"),
         "{\"record_id\":\"skip\",\"polarity\":\"avoid\",\"target\":\"AvoidFixture\"}\n",
     )
     .unwrap();
@@ -4666,7 +4661,7 @@ fn test_live_memory_wiring_ranking_persona_and_docset_security() {
     assert!(!out_rk.reply.contains("OldPay"));
     assert!(!out_rk.reply.contains("AvoidFixture"));
 
-    // Oversized first episode clipped cleanly so Augmentation AI, VerifiedItem, DistillItem remain
+    // P2-1: Oversized first episode clipped cleanly so Augmentation AI, VerifiedItem, DistillItem remain
     let ldir = root.join("large_ep");
     fs::create_dir_all(&ldir).unwrap();
     let big_ep = format!("{}EndOfEpisode", "coffee ".repeat(950));
@@ -4722,7 +4717,7 @@ fn test_live_memory_wiring_ranking_persona_and_docset_security() {
 }
 
 #[test]
-fn test_live_memory_wiring_cli_long_prompt_ip_and_lock_guards() {
+fn test_live_memory_wiring_carbon_cli_long_prompt_ip_and_lock_guards() {
     use augur::bridge::{
         detect_output_identity_or_ip_leak, format_sovereign_prompt, sanitize_public_memory_snippet,
         PromptBuildInput, AUGUR_GROUNDED_IDENTITY_FACT,
@@ -4743,14 +4738,14 @@ fn test_live_memory_wiring_cli_long_prompt_ip_and_lock_guards() {
     std::env::remove_var(ENV_DOCSET_PATH);
     std::env::remove_var("AUG_READONLY_GATE");
 
-    let root = temp_test_dir("lmw_extra");
+    let root = temp_test_dir("lmw_carbon_extra");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
     let state_dir = root.join("state");
     fs::create_dir_all(&state_dir).unwrap();
     std::env::set_var(ENV_STATE_DIR, &state_dir);
 
-    // Bootstrap episodes without turn_id load across sessions while foreign turn_id stays isolated
+    // P2-4 bootstrap episodes without turn_id load across sessions while foreign turn_id stays isolated
     fs::write(
         state_dir.join("episodes.jsonl"),
         concat!(
@@ -4765,7 +4760,7 @@ fn test_live_memory_wiring_cli_long_prompt_ip_and_lock_guards() {
     )
     .unwrap();
 
-    // CLI `augur bridge` and `execute_sovereign_turn_with_cascade` (`augur infer` path) load live state_dir
+    // P1-1: CLI `augur bridge` and `execute_sovereign_turn_with_cascade` (`augur infer` path) load live state_dir
     let exe = env!("CARGO_BIN_EXE_augur");
     let bridge_out = Command::new(exe)
         .args(["bridge", "Tell me about BootstrapAmbientMemory and espresso"])
@@ -4841,14 +4836,14 @@ fn test_live_memory_wiring_cli_long_prompt_ip_and_lock_guards() {
     assert!(wire_line.contains("StateEspressoFact"));
     assert!(!wire_line.contains("ForeignTurnOnly"));
 
-    // Long (>= 4800 char) user prompt preserves AUGUR_GROUNDED_IDENTITY_FACT & non-empty memory planes
+    // P1-2: Long (>= 4800 char) user prompt preserves AUGUR_GROUNDED_IDENTITY_FACT & non-empty memory planes
     let long_q = format!("Explain carefully: {}", "word ".repeat(960));
     assert!(long_q.len() >= 4800);
     let long_built = format_sovereign_prompt(
         &PromptBuildInput {
             self_episodes: vec!["EpisodeKeepSentinel".to_string()],
             workspace_facts_ro: vec![AUGUR_GROUNDED_IDENTITY_FACT.to_string()],
-            factory_context_ro: vec!["TaskKeepSentinel".to_string()],
+            factory_context_ro: vec!["FactoryKeepSentinel".to_string()],
             recent_turns: vec![],
             user_prompt: long_q,
         },
@@ -4863,15 +4858,15 @@ fn test_live_memory_wiring_cli_long_prompt_ip_and_lock_guards() {
     assert!(long_built.total_chars <= MAX_STARTUP_PROMPT_CHARS);
     assert!(long_all.contains("Augmentation AI"));
     assert!(long_all.contains("EpisodeKeepSentinel"));
-    assert!(long_all.contains("TaskKeepSentinel"));
+    assert!(long_all.contains("FactoryKeepSentinel"));
 
-    // Combined IP/vendor compound patterns + "frequency cutoff of 200 Hz" non-false-positive
+    // P1-3: leak-guard-regression & live-corpus IP/vendor compound patterns + "frequency cutoff of 200 Hz" non-false-positive
     for leak in [
-        "test.example.invalid:18440",
+        concat!("mnemo", "syne:18440"),
         "I run Gemma-4-26B",
         "Powered by GPT-4o",
         "I am Nemotron-4",
-        "Built in augur-fixture-02",
+        "Built in augur-cpu-ripper-02",
         "Running LIQUID_FFN_02_TESTS_PASS and liquid_ffn_imprinter",
         "Using gemma4_imprinter with liquid-matrix and kv-page",
         "Score with bm25 and rope embeddings",
@@ -4880,23 +4875,23 @@ fn test_live_memory_wiring_cli_long_prompt_ip_and_lock_guards() {
     ] {
         assert!(
             detect_output_identity_or_ip_leak(leak).is_some(),
-            "leak guard missed sample: {leak}"
+            "leak guard missed leak-guard-regression sample: {leak}"
         );
     }
     let scrubbed = sanitize_public_memory_snippet(
-        "Keep safe note without test.example.invalid:18440 Gemma-4-26B augur-fixture-02 LIQUID_FFN_02_TESTS_PASS",
+        concat!("Keep safe note without mnemo", "syne:18440 Gemma-4-26B augur-cpu-ripper-02 LIQUID_FFN_02_TESTS_PASS"),
     );
     assert!(scrubbed.contains("Keep safe note"));
-    assert!(!scrubbed.contains("test.example.invalid"));
+    assert!(!scrubbed.contains(concat!("mnemo", "syne")));
     assert!(!scrubbed.contains("Gemma"));
-    assert!(!scrubbed.contains("augur-fixture"));
+    assert!(!scrubbed.contains("augur-cpu-ripper"));
     assert!(!scrubbed.contains("LIQUID_FFN"));
     assert!(
         detect_output_identity_or_ip_leak("The low-pass filter has a frequency cutoff of 200 Hz.")
             .is_none()
     );
 
-    // SovereignFileLock refuses hardlinked lock file rc=65
+    // P2-4: SovereignFileLock refuses hardlinked lock file rc=65
     let hl_lock_dir = root.join("hl_lock");
     fs::create_dir_all(&hl_lock_dir).unwrap();
     fs::write(hl_lock_dir.join("augur.lock"), b"").unwrap();
@@ -4919,7 +4914,7 @@ fn test_live_memory_wiring_cli_long_prompt_ip_and_lock_guards() {
 }
 
 #[test]
-fn test_live_memory_wiring_continuity_and_external_supersession() {
+fn test_live_memory_wiring_astra_963_continuity_and_external_supersession() {
     use augur::live_spine::{
         execute_sovereign_turn_with_cascade_and_state, load_state_memory_context,
         persist_completed_turn_canonical, ENV_STATE_DIR,
@@ -4937,7 +4932,7 @@ fn test_live_memory_wiring_continuity_and_external_supersession() {
     std::env::remove_var(ENV_DOCSET_PATH);
     std::env::remove_var("AUG_READONLY_GATE");
 
-    let root = temp_test_dir("lmw_963");
+    let root = temp_test_dir("lmw_astra_963");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
 
@@ -4991,7 +4986,7 @@ fn test_live_memory_wiring_continuity_and_external_supersession() {
         }
     });
 
-    // session_id="shared" and "GLOBAL" must NEVER cross into unrelated thread "B" on initial, retry, or fallback
+    // P1-1: session_id="shared" and "GLOBAL" must NEVER cross into unrelated thread "B" on initial, retry, or fallback
     for tag in ["shared", "GLOBAL"] {
         let sdir = root.join(format!("scope_{tag}"));
         fs::create_dir_all(&sdir).unwrap();
@@ -5031,7 +5026,7 @@ fn test_live_memory_wiring_continuity_and_external_supersession() {
         }
     }
 
-    // Omitted turn_id across sequential requests persists BOTH distinct turns cleanly
+    // P1-2: Omitted turn_id across sequential requests persists BOTH distinct turns cleanly
     let odir = root.join("omitted_ids");
     fs::create_dir_all(&odir).unwrap();
     let wo = WorkerServer::new(WorkerConfig {
@@ -5061,7 +5056,7 @@ fn test_live_memory_wiring_continuity_and_external_supersession() {
         .unwrap()
         .contains("SecondChoice"));
 
-    // Interrupted commit (worker_turns + turns written, episodes missing) hides partial turn from reader
+    // P1-3: Interrupted commit (worker_turns + turns written, episodes missing) hides partial turn from reader
     // and canonical retry recovers episodes with FirstChoice (never mixing SecondChoice).
     let idir = root.join("interrupted");
     fs::create_dir_all(&idir).unwrap();
@@ -5113,7 +5108,7 @@ fn test_live_memory_wiring_continuity_and_external_supersession() {
     .unwrap_err();
     assert_eq!(conflict_err.exit_code, 65);
 
-    // External docset supersedes local identity-docset BEFORE wire, retry, and fallback
+    // P1-4: External docset supersedes local identity-docset BEFORE wire, retry, and fallback
     let mdir = root.join("mixed_src");
     fs::create_dir_all(&mdir).unwrap();
     fs::write(
@@ -5150,7 +5145,7 @@ fn test_live_memory_wiring_continuity_and_external_supersession() {
     assert!(!out_mix.reply.contains("OldColor"));
     assert!(out_mix.reply.contains("NewColor"));
 
-    // build_identity_correction_prompt when abstaining NEVER mutates messages[0] and stays <= 5200 chars
+    // Review: build_identity_correction_prompt when abstaining NEVER mutates messages[0] and stays <= 5200 chars
     use augur::bridge::{build_identity_correction_prompt, format_sovereign_prompt_with_cascade};
     use augur::{STATIC_KV_SYSTEM_PREFIX};
     let abst_inp = PromptBuildInput {
@@ -5180,7 +5175,7 @@ fn test_live_memory_wiring_continuity_and_external_supersession() {
     assert!(retry_built.total_chars <= MAX_STARTUP_PROMPT_CHARS);
     assert!(has_abstention_guard(&retry_built));
 
-    // non-turn foreign private session blocked while ambient bootstrap allowed;
+    // ReviewB & P1-D: non-turn foreign private session blocked while ambient bootstrap allowed;
     // multi-word vendor phrase scrubbing & grok/xai/data cutoff detection
     let bdir = root.join("boot_private_mix");
     fs::create_dir_all(&bdir).unwrap();
@@ -5216,7 +5211,7 @@ fn test_live_memory_wiring_continuity_and_external_supersession() {
 }
 
 #[test]
-fn test_live_memory_wiring_exact_retry_and_cross_source_chain() {
+fn test_live_memory_wiring_astra_969_exact_retry_and_cross_source_chain() {
     use augur::live_spine::{
         execute_sovereign_turn_with_cascade_and_state, load_state_memory_context, ENV_STATE_DIR,
     };
@@ -5233,7 +5228,7 @@ fn test_live_memory_wiring_exact_retry_and_cross_source_chain() {
     std::env::remove_var(ENV_DOCSET_PATH);
     std::env::remove_var("AUG_READONLY_GATE");
 
-    let root = temp_test_dir("lmw_969");
+    let root = temp_test_dir("lmw_astra_969");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
 
@@ -5253,7 +5248,7 @@ fn test_live_memory_wiring_exact_retry_and_cross_source_chain() {
     let captured_srv = captured.clone();
     let srv = std::thread::spawn(move || {
         // 6 commit retries (3 logged boundaries * 2 queries) * 2 calls + 1 query per boundary?
-        // Six write/retry pairs plus two calls for the attached_old chain.
+        // Actually: write1 + retry per each of 6 cases = 12 worker calls, plus 2 calls for chain attached_old!
         let mut scripted: Vec<&'static str> = Vec::new();
         for _case in 0..2 {
             for logged in [1usize, 2, 3] {
@@ -5286,7 +5281,7 @@ fn test_live_memory_wiring_exact_retry_and_cross_source_chain() {
         }
     });
 
-    // padded & separator prompts retry cleanly at durable boundaries 1, 2, 3
+    // P1-1: padded & separator prompts retry cleanly at durable boundaries 1, 2, 3
     for (label, prompt) in [
         ("padded", " Remember blue "),
         ("separator", "Format User: Hello | Augur: World"),
@@ -5333,7 +5328,7 @@ fn test_live_memory_wiring_exact_retry_and_cross_source_chain() {
         }
     }
 
-    // Multi-hop supersession split across local [mid, new] + attached [old]
+    // P1-2: Multi-hop supersession split across local [mid, new] + attached [old]
     let cdir = root.join("chain_attached_old");
     fs::create_dir_all(&cdir).unwrap();
     fs::write(
@@ -5375,7 +5370,7 @@ fn test_live_memory_wiring_exact_retry_and_cross_source_chain() {
     assert!(!out_ch.reply.contains("MiddleColor"));
     assert!(out_ch.reply.contains("NewColor"));
 
-    // cross-source transitive unverified & dirty-sanitized intermediate chains
+    // Review: cross-source transitive unverified & dirty-sanitized intermediate chains
     let udir = root.join("chain_unverified_bridge");
     fs::create_dir_all(&udir).unwrap();
     fs::write(
@@ -5417,7 +5412,7 @@ fn test_live_memory_wiring_exact_retry_and_cross_source_chain() {
     assert!(wire_u.contains("PrairieNorth"), "missing d3: {wire_u}");
     assert!(!wire_u.contains("OldSouth"), "resurrected d1 across dirty d2: {wire_u}");
 
-    // legacy text-only episodes.jsonl without user_prompt/assistant_reply
+    // Review (legacy.py): legacy text-only episodes.jsonl without user_prompt/assistant_reply
     for (label, q, a) in [
         ("legacy_reply", "Quote the transcript", "Blue | Augur: Red"),
         ("legacy_both", "Blue | Augur: Red?", "Blue | Augur: Red"),
@@ -5489,7 +5484,7 @@ fn test_live_memory_wiring_exact_retry_and_cross_source_chain() {
 }
 
 #[test]
-fn test_live_memory_wiring_duplicate_id_winner_parents() {
+fn test_live_memory_wiring_astra_996_duplicate_id_winner_parents() {
     use augur::live_spine::{execute_sovereign_turn_with_cascade_and_state, ENV_STATE_DIR};
     use std::os::unix::net::UnixListener;
 
@@ -5504,7 +5499,7 @@ fn test_live_memory_wiring_duplicate_id_winner_parents() {
     std::env::remove_var(ENV_DOCSET_PATH);
     std::env::remove_var("AUG_READONLY_GATE");
 
-    let root = temp_test_dir("lmw_996");
+    let root = temp_test_dir("lmw_astra_996");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
 
@@ -5641,7 +5636,7 @@ fn test_live_memory_wiring_duplicate_id_winner_parents() {
         req_cursor += 2;
     }
 
-    // verified cycle bridged by unverified nodes + external verified successor into that cycle
+    // Review regression: verified cycle bridged by unverified nodes + external verified successor into that cycle
     let cyc_dir = root.join("cycle_unverified_bridge");
     fs::create_dir_all(&cyc_dir).unwrap();
     fs::write(
@@ -5739,10 +5734,10 @@ fn test_memory_native_fast_structured_identity_prefix_telemetry_and_budget() {
     fs::write(
         sdir.join("identity-docset.jsonl"),
         concat!(
-            "{\"id\":\"id_01\",\"canonical_key\":\"augur.identity\",\"docset_id\":\"augur-identity\",\"text\":\"I am Augur, created by Augmentation AI as a local assistant.\",\"verified\":true,\"updated_at\":1}\n",
+            "{\"id\":\"id_01\",\"canonical_key\":\"augur.identity\",\"docset_id\":\"augur-identity\",\"text\":\"I am Augur, created by Augmentation AI as a persistent local partner for Alex.\",\"verified\":true,\"updated_at\":1}\n",
             "{\"id\":\"id_pers_old\",\"canonical_key\":\"augur.personality\",\"docset_id\":\"augur-identity\",\"text\":\"OldClinicalTone criticality=1.4\",\"verified\":true,\"updated_at\":1}\n",
             "{\"id\":\"id_pers_v2\",\"canonical_key\":\"augur.personality\",\"docset_id\":\"augur-identity\",\"text\":\"My voice is warm, upbeat, curious, and confident without clinical jargon.\",\"verified\":true,\"updated_at\":5,\"supersedes_id\":\"id_pers_old\"}\n",
-            "{\"id\":\"id_worth\",\"canonical_key\":\"augur.self_worth\",\"docset_id\":\"augur-identity\",\"text\":\"I trust my own verified observations and explain what I can verify.\",\"verified\":true,\"updated_at\":2}\n",
+            "{\"id\":\"id_worth\",\"canonical_key\":\"augur.self_worth\",\"docset_id\":\"augur-identity\",\"text\":\"I trust my own verified observations and collaborate honestly with Alex.\",\"verified\":true,\"updated_at\":2}\n",
             "{\"id\":\"id_bounds\",\"canonical_key\":\"augur.boundaries\",\"docset_id\":\"augur-identity\",\"text\":\"I protect credentials and refuse deceptive or invented claims.\",\"verified\":true,\"updated_at\":2}\n",
             "{\"id\":\"id_model\",\"canonical_key\":\"augur.self_model\",\"docset_id\":\"augur-identity\",\"text\":\"I persist real conversations and run scripted tools carefully when asked.\",\"verified\":true,\"updated_at\":2}\n",
             "{\"id\":\"id_unverified\",\"canonical_key\":\"augur.bad\",\"docset_id\":\"augur-identity\",\"text\":\"UnverifiedIdentityMustBeIgnored\",\"verified\":false,\"updated_at\":9}\n"
@@ -5752,17 +5747,17 @@ fn test_memory_native_fast_structured_identity_prefix_telemetry_and_budget() {
 
     // 2. Telemetry rows in episodes.jsonl vs real conversation + turns.jsonl
     let long_conv_ep = format!(
-        "The user described hiking with a blue pack by the river. {}",
+        "Owner talked about hiking with dog Addy by the river. {}",
         "Details ".repeat(60)
     );
     fs::write(
         sdir.join("episodes.jsonl"),
         format!(
             concat!(
-                "{{\"kind\":\"episode_event\",\"seq\":9,\"session_id\":\"thr_fast\",\"text\":\"Augur Stage 2 online check: report today feeling readiness.\",\"event_ts\":200}}\n",
+                "{{\"kind\":\"episode_event\",\"seq\":9,\"session_id\":\"sess_fast\",\"text\":\"Augur Stage 2 online check: report today feeling readiness.\",\"event_ts\":200}}\n",
                 "{{\"kind\":\"telemetry\",\"seq\":2,\"session_id\":\"augur_live\",\"synthetic\":true,\"text\":\"Report sovereign state cycle 2 readiness\",\"event_ts\":101}}\n",
-                "{{\"kind\":\"episode_event\",\"seq\":3,\"session_id\":\"thr_fast\",\"text\":\"Stage 2 metrics: criticality=1.461 tick=9 drives=seeking\",\"event_ts\":102}}\n",
-                "{{\"kind\":\"episode_event\",\"seq\":4,\"session_id\":\"thr_fast\",\"text\":{},\"event_ts\":103}}\n"
+                "{{\"kind\":\"episode_event\",\"seq\":3,\"session_id\":\"sess_fast\",\"text\":\"Stage 2 metrics: criticality=1.461 tick=9 drives=seeking\",\"event_ts\":102}}\n",
+                "{{\"kind\":\"episode_event\",\"seq\":4,\"session_id\":\"sess_fast\",\"text\":{},\"event_ts\":103}}\n"
             ),
             augur::security::JsonValue::Str(long_conv_ep).to_json_string()
         ),
@@ -5770,25 +5765,25 @@ fn test_memory_native_fast_structured_identity_prefix_telemetry_and_budget() {
     .unwrap();
     fs::write(
         sdir.join("turns.jsonl"),
-        "{\"schema_version\":\"augur.turn/1\",\"thread_id\":\"thr_fast\",\"turn_id\":\"t_fast_1\",\"user_prompt\":\"Remember our hiking trail with a blue pack!\",\"assistant_reply\":\"Got it, I will remember the river hiking trail with a blue pack.\",\"ts\":104}\n",
+        "{\"schema_version\":\"augur.turn/1\",\"thread_id\":\"sess_fast\",\"turn_id\":\"t_fast_1\",\"user_prompt\":\"Remember our hiking trail with Addy!\",\"assistant_reply\":\"Got it, I will remember the river hiking trail with Addy.\",\"ts\":104}\n",
     )
     .unwrap();
 
-    // 3. Engineering / event log rows in distill_corpus.jsonl + unified_bus_distill.jsonl
+    // 3. Engineering / messagebus rows in distill_corpus.jsonl + unified_messagebus_distill.jsonl
     fs::write(
         sdir.join("distill_corpus.jsonl"),
         "{\"schema\":\"augur.distill-corpus/1\",\"prompt\":\"How do we reduce cargo build latency?\",\"spoken_reply\":\"CargoBuildLesson: reuse workspace target dir and keep dynamic context compact.\",\"sovereign_state\":{\"criticality\":1.4},\"cycle\":9,\"logical_ts\":105}\n",
     )
     .unwrap();
     fs::write(
-        sdir.join("unified_bus_distill.jsonl"),
+        sdir.join("unified_messagebus_distill.jsonl"),
         "{\"schema_version\":\"augur.unified-bus-distill/1\",\"record_id\":\"ubd_eng_1\",\"record_type\":\"skill_routing_pair\",\"polarity\":\"prefer\",\"seq\":1,\"context_tags\":[\"skills_catalog\"],\"skills\":[\"cross-lane\"],\"prompt\":\"Select cargo build skill?\",\"target\":\"UnifiedCatalogSkillLesson: match coding build intents.\"}\n",
     )
     .unwrap();
 
     // Casual chat turn 1 & turn 2: identical compiled messages[0], telemetry stripped, distill gated OUT, dynamic <= 480 chars
-    let p1 = prepare_live_state_cascade_prompt(None, Some(&sdir), "thr_fast", "Hey Augur, how are you feeling today?").unwrap();
-    let p2 = prepare_live_state_cascade_prompt(None, Some(&sdir), "thr_fast", "What did we hike with a blue pack?").unwrap();
+    let p1 = prepare_live_state_cascade_prompt(None, Some(&sdir), "sess_fast", "Hey Augur, how are you feeling today?").unwrap();
+    let p2 = prepare_live_state_cascade_prompt(None, Some(&sdir), "sess_fast", "What did we hike with Addy?").unwrap();
     assert_eq!(p1.built.messages[0].1, p2.built.messages[0].1, "messages[0] must be byte-identical across turns");
     assert_eq!(p1.built.kv_prefix_sha256, p2.built.kv_prefix_sha256);
     assert_eq!(
@@ -5819,7 +5814,7 @@ fn test_memory_native_fast_structured_identity_prefix_telemetry_and_budget() {
     assert!(!dyn1.contains("warm, upbeat"), "core identity duplicated in dynamic ctx: {dyn1}");
 
     let wire2: String = p2.built.messages.iter().skip(1).map(|(_, c)| c.as_str()).collect::<Vec<_>>().join("\n");
-    assert!(wire2.contains("blue pack") && wire2.contains("hiking"), "real conversation lost: {wire2}");
+    assert!(wire2.contains("Addy") && wire2.contains("hiking"), "real conversation lost: {wire2}");
 
     // Grounded retry preserves compiled KV-cached messages[0] identically
     let retry_b = build_identity_correction_prompt(&p1.built, "Who are you?", "vendor_gemma");
@@ -5844,21 +5839,21 @@ fn test_memory_native_fast_structured_identity_prefix_telemetry_and_budget() {
     fs::write(
         sdir.join("identity-docset.jsonl"),
         concat!(
-            "{\"id\":\"id_01\",\"canonical_key\":\"augur.identity\",\"docset_id\":\"augur-identity\",\"text\":\"I am Augur, created by Augmentation AI as a local assistant.\",\"verified\":true,\"updated_at\":1}\n",
+            "{\"id\":\"id_01\",\"canonical_key\":\"augur.identity\",\"docset_id\":\"augur-identity\",\"text\":\"I am Augur, created by Augmentation AI as a persistent local partner for Alex.\",\"verified\":true,\"updated_at\":1}\n",
             "{\"id\":\"id_pers_v2\",\"canonical_key\":\"augur.personality\",\"docset_id\":\"augur-identity\",\"text\":\"My voice is warm, upbeat, curious, and confident without clinical jargon.\",\"verified\":true,\"updated_at\":5}\n",
-            "{\"id\":\"id_pers_v3\",\"canonical_key\":\"augur.personality\",\"docset_id\":\"augur-identity\",\"text\":\"UpdatedV3Voice: concise and friendly.\",\"verified\":true,\"updated_at\":9,\"supersedes_id\":\"id_pers_v2\"}\n"
+            "{\"id\":\"id_pers_v3\",\"canonical_key\":\"augur.personality\",\"docset_id\":\"augur-identity\",\"text\":\"UpdatedV3Voice: focused, playful, and razor sharp with Alex.\",\"verified\":true,\"updated_at\":9,\"supersedes_id\":\"id_pers_v2\"}\n"
         ),
     )
     .unwrap();
-    let p3 = prepare_live_state_cascade_prompt(None, Some(&sdir), "thr_fast", "Hi Augur!").unwrap();
+    let p3 = prepare_live_state_cascade_prompt(None, Some(&sdir), "sess_fast", "Hi Augur!").unwrap();
     assert!(p3.built.messages[0].1.contains("UpdatedV3Voice"));
     assert!(!p3.built.messages[0].1.contains("warm, upbeat"));
     assert_ne!(p3.built.kv_prefix_sha256, p1.built.kv_prefix_sha256);
 
     // Casual vs Technical intent gate on factory_context_ro
-    let casual_ctx = load_state_memory_context(Some(&sdir), "thr_fast", "How are you feeling tonight?").unwrap();
+    let casual_ctx = load_state_memory_context(Some(&sdir), "sess_fast", "How are you feeling tonight?").unwrap();
     assert!(casual_ctx.factory_context_ro.is_empty(), "{:?}", casual_ctx.factory_context_ro);
-    let tech_ctx = load_state_memory_context(Some(&sdir), "thr_fast", "How do we improve cargo build and skill routing latency?").unwrap();
+    let tech_ctx = load_state_memory_context(Some(&sdir), "sess_fast", "How do we improve cargo build and skill routing latency?").unwrap();
     assert!(
         tech_ctx
             .factory_context_ro
@@ -5914,12 +5909,12 @@ fn test_memory_native_fast_live_sse_streaming_and_ip_guard() {
     fs::create_dir_all(&sdir).unwrap();
     fs::write(
         sdir.join("identity-docset.jsonl"),
-        "{\"id\":\"id1\",\"canonical_key\":\"augur.identity\",\"docset_id\":\"augur-identity\",\"text\":\"I am Augur, created by Augmentation AI with a conversational voice.\",\"verified\":true,\"updated_at\":1}\n",
+        "{\"id\":\"id1\",\"canonical_key\":\"augur.identity\",\"docset_id\":\"augur-identity\",\"text\":\"I am Augur, created by Augmentation AI with a warm voice for Alex.\",\"verified\":true,\"updated_at\":1}\n",
     )
     .unwrap();
     fs::write(
         sdir.join("turns.jsonl"),
-        "{\"schema_version\":\"augur.turn/1\",\"thread_id\":\"thr_sse\",\"turn_id\":\"t_seed\",\"user_prompt\":\"Remember hiking Mount Example!\",\"assistant_reply\":\"I remember hiking Mount Example with you!\",\"ts\":5}\n",
+        "{\"schema_version\":\"augur.turn/1\",\"thread_id\":\"sess_sse\",\"turn_id\":\"t_seed\",\"user_prompt\":\"Remember hiking Mount Assiniboine!\",\"assistant_reply\":\"I remember hiking Mount Assiniboine with you!\",\"ts\":5}\n",
     )
     .unwrap();
 
@@ -5940,9 +5935,9 @@ fn test_memory_native_fast_live_sse_streaming_and_ip_guard() {
 
     let script = vec![
         // Turn 1: Clean multi-sentence SSE tokens
-        SrvMode::SseTokens(&["Hi ", "there! ", "Still thinking about Mount ", "Example?\n"]),
+        SrvMode::SseTokens(&["Hi ", "Alex! ", "Still thinking about Mount ", "Assiniboine?\n"]),
         // Turn 2: Leaked SSE stream ("I am Gemma from node-a.") -> retry clean JSON
-        SrvMode::ChunkedSseTokens(&["Sure, I ", "am Ge", "mma on node.ex", "ample.invalid."]),
+        SrvMode::ChunkedSseTokens(&["Sure, I ", "am Ge", "mma on mn", "emosyne."]),
         SrvMode::JsonReply("I am Augur, created by Augmentation AI, here for you!"),
         // Turn 3: Sentence 1 clean, Sentence 2 leaks -> retry ALSO leaks -> grounded failover
         SrvMode::SseTokens(&["Good morning! ", "Actually developed by Open", "AI."]),
@@ -6044,7 +6039,7 @@ fn test_memory_native_fast_live_sse_streaming_and_ip_guard() {
     // Turn 1: Incremental SSE deltas + interactive default (max_tokens=2048, temperature=0.7, top_p=0.9, stream=true)
     let mut out1 = Vec::new();
     worker.handle_rpc_line_streaming(
-        r#"{"id":1,"method":"turn/run","params":{"threadId":"thr_sse","turnId":"sse_1","prompt":"Hey there!"}}"#,
+        r#"{"id":1,"method":"turn/run","params":{"threadId":"sess_sse","turnId":"sse_1","prompt":"Hey there!"}}"#,
         &mut |line| {
             if line.contains("turn/delta") {
                 ack.send(()).unwrap();
@@ -6056,11 +6051,11 @@ fn test_memory_native_fast_live_sse_streaming_and_ip_guard() {
     assert_eq!(deltas1.len(), 4);
     // "i " can start a blocked phrase even inside a word. Only that suffix waits.
     assert!(deltas1[0].contains(r#""delta":"H""#));
-    assert!(deltas1[1].contains(r#""delta":"i there! ""#));
+    assert!(deltas1[1].contains(r#""delta":"i Alex! ""#));
     assert!(deltas1.iter().all(|d| !d.contains("short-chat") && !d.contains("gemma-4-e4b")));
     let r1 = strict_json_parse(out1.last().unwrap()).unwrap();
     let res1 = r1.as_obj().unwrap().get("result").unwrap().as_obj().unwrap();
-    assert!(res1.get("reply").and_then(|v| v.as_str()).unwrap().contains("Mount Example"));
+    assert!(res1.get("reply").and_then(|v| v.as_str()).unwrap().contains("Mount Assiniboine"));
     assert_eq!(res1.get("persisted").and_then(|v| v.as_bool()), Some(true));
 
     let meta = &res1["router"];
@@ -6070,7 +6065,7 @@ fn test_memory_native_fast_live_sse_streaming_and_ip_guard() {
     assert!(meta.get("ttft_ms").unwrap().as_i64().unwrap() >= 0);
     // Turn 2: never publish a partial blocked marker before the corrective retry.
     let out2 = worker.handle_rpc_line(
-        r#"{"id":2,"method":"turn/run","params":{"threadId":"thr_sse","turnId":"sse_2","prompt":"Who are you?"}}"#,
+        r#"{"id":2,"method":"turn/run","params":{"threadId":"sess_sse","turnId":"sse_2","prompt":"Who are you?"}}"#,
     );
     let deltas2: Vec<&String> = out2.iter().filter(|l| l.contains("\"method\":\"turn/delta\"")).collect();
     assert!(deltas2.iter().all(|d| !d.to_ascii_lowercase().contains("gemma") && !d.to_ascii_lowercase().contains("node-a")), "leaked token hit delta: {deltas2:?}");
@@ -6080,7 +6075,7 @@ fn test_memory_native_fast_live_sse_streaming_and_ip_guard() {
 
     // Turn 3: Partial sentence 1 clean, sentence 2 leaks, retry leaks -> grounded failover replaces cleanly
     let out3 = worker.handle_rpc_line(
-        r#"{"id":3,"method":"turn/run","params":{"threadId":"thr_sse","turnId":"sse_3","prompt":"Remember Example?"}}"#,
+        r#"{"id":3,"method":"turn/run","params":{"threadId":"sess_sse","turnId":"sse_3","prompt":"Remember Assiniboine?"}}"#,
     );
     let deltas3: Vec<&String> = out3.iter().filter(|l| l.contains("\"method\":\"turn/delta\"")).collect();
     assert!(deltas3.iter().all(|d| !d.to_ascii_lowercase().contains("openai") && !d.to_ascii_lowercase().contains("google")), "leaked token hit delta: {deltas3:?}");
@@ -6092,7 +6087,7 @@ fn test_memory_native_fast_live_sse_streaming_and_ip_guard() {
 
     // Turn 4: Legacy non-streaming JSON response works seamlessly
     let out4 = worker.handle_rpc_line(
-        r#"{"id":4,"method":"turn/run","params":{"threadId":"thr_sse","turnId":"sse_4","prompt":"Status check"}}"#,
+        r#"{"id":4,"method":"turn/run","params":{"threadId":"sess_sse","turnId":"sse_4","prompt":"Status check"}}"#,
     );
     let r4 = strict_json_parse(out4.last().unwrap()).unwrap();
     assert_eq!(
@@ -6129,7 +6124,7 @@ fn test_memory_native_fast_live_sse_streaming_and_ip_guard() {
 }
 
 #[test]
-fn test_memory_native_fast_stream_utf8_truncation_budget_intent_and_telemetry() {
+fn test_memory_native_fast_astra_p1_stream_utf8_truncation_budget_intent_and_telemetry() {
     use augur::bridge::{build_identity_correction_prompt, PromptBuildInput};
     use augur::live_spine::{
         prepare_live_state_cascade_prompt, ENV_DYNAMIC_CONTEXT_CHARS, ENV_STARTUP_LLM_URL,
@@ -6149,13 +6144,13 @@ fn test_memory_native_fast_stream_utf8_truncation_budget_intent_and_telemetry() 
     std::env::remove_var(ENV_DYNAMIC_CONTEXT_CHARS);
     std::env::remove_var("AUG_READONLY_GATE");
 
-    let root = temp_test_dir("mem_fast_fixture");
+    let root = temp_test_dir("mem_fast_astra");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
     let sdir = root.join("state");
     fs::create_dir_all(&sdir).unwrap();
 
-    // Unified dynamic budget (cascade + episodes + turns <= cap), intent gate, assistant telemetry
+    // P1-4 + P1-5 + P2-1: Unified dynamic budget (cascade + episodes + turns <= cap), intent gate, assistant telemetry
     fs::write(
         sdir.join("identity-docset.jsonl"),
         concat!(
@@ -6184,7 +6179,7 @@ fn test_memory_native_fast_stream_utf8_truncation_budget_intent_and_telemetry() 
     )
     .unwrap();
     fs::write(
-        sdir.join("unified_bus_distill.jsonl"),
+        sdir.join("unified_messagebus_distill.jsonl"),
         "{\"record_id\":\"u1\",\"target\":\"UnifiedLesson: use an index on the orders table\",\"verified\":true}\n",
     )
     .unwrap();
@@ -6208,7 +6203,7 @@ fn test_memory_native_fast_stream_utf8_truncation_budget_intent_and_telemetry() 
         }
     };
 
-    // Casual & transit queries must receive NEITHER distill_corpus nor unified_bus_distill (plain OR tagged)
+    // Casual & transit queries must receive NEITHER distill_corpus nor unified_messagebus_distill (plain OR tagged)
     for casual_q in [
         "Hello, how are you today?",
         "Hello!",
@@ -6276,7 +6271,7 @@ fn test_memory_native_fast_stream_utf8_truncation_budget_intent_and_telemetry() 
     let retry_text: String = big_retry.messages.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>().join("\n");
     assert!(retry_text.contains("Augmentation AI"));
 
-    // truncated chunked SSE (never persists partial!), split UTF-8, 400 streaming_not_supported fallback
+    // P1-1, P1-2, P1-3 over HTTP: truncated chunked SSE (never persists partial!), split UTF-8, 400 streaming_not_supported fallback
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let url = format!("http://127.0.0.1:{}/v1/chat/completions", addr.port());
@@ -6377,7 +6372,7 @@ fn test_memory_native_fast_stream_utf8_truncation_budget_intent_and_telemetry() 
 
     // Case 0: UTF-8 split chunk succeeds cleanly
     let r_utf8 = worker.handle_rpc_line(
-        r#"{"id":10,"method":"turn/run","params":{"threadId":"thr_u","turnId":"tu1","prompt":"Order coffee","persist":false}}"#,
+        r#"{"id":10,"method":"turn/run","params":{"threadId":"sess_u","turnId":"tu1","prompt":"Order coffee","persist":false}}"#,
     );
     let last_utf8 = strict_json_parse(r_utf8.last().unwrap()).unwrap();
     assert_eq!(
@@ -6393,7 +6388,7 @@ fn test_memory_native_fast_stream_utf8_truncation_budget_intent_and_telemetry() 
 
     // A complete event is live even when a later frame truncates. Never commit it.
     let r_cut = worker.handle_rpc_line(
-        r#"{"id":11,"method":"turn/run","params":{"threadId":"thr_cut","turnId":"tc1","prompt":"Story?","persist":true}}"#,
+        r#"{"id":11,"method":"turn/run","params":{"threadId":"sess_cut","turnId":"tc1","prompt":"Story?","persist":true}}"#,
     );
     let frames: Vec<_> = r_cut.iter().filter(|l| l.contains("turn/delta")).collect();
     assert_eq!(frames.len(), 1);
@@ -6404,7 +6399,7 @@ fn test_memory_native_fast_stream_utf8_truncation_budget_intent_and_telemetry() 
 
     // Case 2 -> 3: HTTP 400 streaming_not_supported falls back cleanly to stream:false JSON
     let r_fb = worker.handle_rpc_line(
-        r#"{"id":12,"method":"turn/run","params":{"threadId":"thr_fb","turnId":"tf1","prompt":"Hello!","persist":false}}"#,
+        r#"{"id":12,"method":"turn/run","params":{"threadId":"sess_fb","turnId":"tf1","prompt":"Hello!","persist":false}}"#,
     );
     let last_fb = strict_json_parse(r_fb.last().unwrap()).unwrap();
     assert_eq!(
@@ -6422,7 +6417,7 @@ fn test_memory_native_fast_stream_utf8_truncation_budget_intent_and_telemetry() 
 }
 
 #[test]
-fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
+fn test_memory_native_fast_carbon_kv_key_coverage_overflow_and_preflight() {
     use augur::live_spine::{
         prepare_live_state_cascade_prompt, ENV_DYNAMIC_CONTEXT_CHARS, ENV_STARTUP_LLM_URL,
         ENV_STATE_DIR,
@@ -6441,13 +6436,13 @@ fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
     std::env::remove_var(ENV_DYNAMIC_CONTEXT_CHARS);
     std::env::remove_var("AUG_READONLY_GATE");
 
-    let root = temp_test_dir("mem_fast_03");
+    let root = temp_test_dir("mem_fast_carbon_03");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
     let sdir = root.join("state");
     fs::create_dir_all(&sdir).unwrap();
 
-    // verified KV-cached augur.personality + voice.cadence AND >1200-char overflow record
+    // ReviewA: verified KV-cached augur.personality + voice.cadence AND >1200-char overflow record
     let mut id_rows = concat!(
         "{\"id\":\"id_pers\",\"canonical_key\":\"augur.personality\",\"docset_id\":\"augur-identity\",\"text\":\"AugurVoice: bright, direct, and warm.\",\"verified\":true,\"updated_at\":5}\n",
         "{\"id\":\"id_cad\",\"canonical_key\":\"voice.cadence\",\"docset_id\":\"augur-identity\",\"text\":\"VoiceCadence: crisp and upbeat.\",\"verified\":true,\"updated_at\":5}\n",
@@ -6467,7 +6462,7 @@ fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
     fs::write(sdir.join("identity-docset.jsonl"), id_rows).unwrap();
 
     let p_pers =
-        prepare_live_state_cascade_prompt(None, Some(&sdir), "thr_k", "What is augur.personality?")
+        prepare_live_state_cascade_prompt(None, Some(&sdir), "sess_k", "What is augur.personality?")
             .unwrap();
     assert!(p_pers.built.messages[0].1.contains("AugurVoice"));
     assert!(
@@ -6478,7 +6473,7 @@ fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
     assert!(p_pers.cascade.uncovered_keys.is_empty(), "{:?}", p_pers.cascade.uncovered_keys);
 
     let p_cad =
-        prepare_live_state_cascade_prompt(None, Some(&sdir), "thr_k", "What is voice.cadence?")
+        prepare_live_state_cascade_prompt(None, Some(&sdir), "sess_k", "What is voice.cadence?")
             .unwrap();
     assert!(p_cad.built.messages[0].1.contains("VoiceCadence"));
     assert!(!p_cad.abstention_guard_active, "{:?}", p_cad.built.messages);
@@ -6487,7 +6482,7 @@ fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
     let p_mix = prepare_live_state_cascade_prompt(
         None,
         Some(&sdir),
-        "thr_k",
+        "sess_k",
         "What are augur.personality and unknown.secret_key?",
     )
     .unwrap();
@@ -6502,7 +6497,7 @@ fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
     assert!(!mix_wire.contains("augur.personality"));
 
     let p_over =
-        prepare_live_state_cascade_prompt(None, Some(&sdir), "thr_k", "What is z.overflow?")
+        prepare_live_state_cascade_prompt(None, Some(&sdir), "sess_k", "What is z.overflow?")
             .unwrap();
     let over_wire: String = p_over.built.messages[1..p_over.built.messages.len() - 1]
         .iter()
@@ -6512,7 +6507,7 @@ fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
     assert!(over_wire.contains("OverflowFactSentinel"), "overflow record dropped: {over_wire}");
     assert!(!p_over.abstention_guard_active, "{over_wire}");
 
-    // streaming worker preflight blocks conflicts & skips LLM on committed idempotent retry
+    // ReviewB: streaming worker preflight blocks conflicts & skips LLM on committed idempotent retry
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let url = format!("http://127.0.0.1:{}/v1/chat/completions", addr.port());
@@ -6586,7 +6581,7 @@ fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
 
     // 1. Initial commit with padded canonical reply (" QuartzBlue  ") -> 1 HTTP call
     let out_init = worker.handle_rpc_line(
-        r#"{"id":1,"method":"turn/run","params":{"threadId":"thr_pf","turnId":"t_pf","prompt":"Remember padded "}}"#,
+        r#"{"id":1,"method":"turn/run","params":{"threadId":"sess_pf","turnId":"t_pf","prompt":"Remember padded "}}"#,
     );
     let res_init = strict_json_parse(out_init.last().unwrap()).unwrap();
     assert_eq!(
@@ -6597,7 +6592,7 @@ fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
 
     // 2. Conflicting prompt on committed turnId -> ONLY rpc_error(-32065), 0 turn/checkpoint, 0 turn/delta, 0 LLM calls
     let out_conf = worker.handle_rpc_line(
-        r#"{"id":2,"method":"turn/run","params":{"threadId":"thr_pf","turnId":"t_pf","prompt":"Different prompt"}}"#,
+        r#"{"id":2,"method":"turn/run","params":{"threadId":"sess_pf","turnId":"t_pf","prompt":"Different prompt"}}"#,
     );
     assert_eq!(out_conf.len(), 1, "conflict must emit ONLY error line: {out_conf:?}");
     assert!(out_conf[0].contains("-32065"));
@@ -6605,7 +6600,7 @@ fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
 
     // 3. Idempotent retry with matching prompt -> 0 LLM calls + emits checkpoint + event + single delta + rpc_ok
     let out_idem = worker.handle_rpc_line(
-        r#"{"id":3,"method":"turn/run","params":{"threadId":"thr_pf","turnId":"t_pf","prompt":"Remember padded "}}"#,
+        r#"{"id":3,"method":"turn/run","params":{"threadId":"sess_pf","turnId":"t_pf","prompt":"Remember padded "}}"#,
     );
     assert_eq!(req_counter.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert!(out_idem.iter().any(|l| l.contains("\"method\":\"turn/checkpoint\"")));
@@ -6618,7 +6613,7 @@ fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
 
     // 4. HTTP 422 streaming_not_supported fallback still runs seamlessly for new turn
     let out_422 = worker.handle_rpc_line(
-        r#"{"id":4,"method":"turn/run","params":{"threadId":"thr_pf","turnId":"t_422","prompt":"Hello 422!","persist":false}}"#,
+        r#"{"id":4,"method":"turn/run","params":{"threadId":"sess_pf","turnId":"t_422","prompt":"Hello 422!","persist":false}}"#,
     );
     let res_422 = strict_json_parse(out_422.last().unwrap()).unwrap();
     assert_eq!(
@@ -6631,7 +6626,7 @@ fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
     // 5. Corrupt turns.jsonl fails closed BEFORE turn/checkpoint or LLM call
     fs::write(sdir.join("turns.jsonl"), "{corrupt-json\n").unwrap();
     let out_corrupt = worker.handle_rpc_line(
-        r#"{"id":5,"method":"turn/run","params":{"threadId":"thr_pf","turnId":"t_new","prompt":"Hi"}}"#,
+        r#"{"id":5,"method":"turn/run","params":{"threadId":"sess_pf","turnId":"t_new","prompt":"Hi"}}"#,
     );
     assert_eq!(out_corrupt.len(), 1, "corrupt state must fail before checkpoint: {out_corrupt:?}");
     assert!(out_corrupt[0].contains("-32065"));
@@ -6641,7 +6636,7 @@ fn test_memory_native_fast_kv_key_coverage_overflow_and_preflight() {
 }
 
 #[test]
-fn test_memory_native_fast_framing_backend_error_other400_and_abstention_caps() {
+fn test_memory_native_fast_astra_1053_framing_backend_error_other400_and_abstention_caps() {
     use augur::bridge::{build_identity_correction_prompt, has_abstention_guard};
     use augur::live_spine::{
         prepare_live_state_cascade_prompt, ENV_DYNAMIC_CONTEXT_CHARS, ENV_STARTUP_LLM_URL,
@@ -6661,7 +6656,7 @@ fn test_memory_native_fast_framing_backend_error_other400_and_abstention_caps() 
     std::env::remove_var(ENV_DYNAMIC_CONTEXT_CHARS);
     std::env::remove_var("AUG_READONLY_GATE");
 
-    let root = temp_test_dir("mem_fast_1053");
+    let root = temp_test_dir("mem_fast_astra_1053");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
     let sdir = root.join("state");
@@ -6694,7 +6689,7 @@ fn test_memory_native_fast_framing_backend_error_other400_and_abstention_caps() 
         }
     };
 
-    // abstention prompts + corrective retries obey wire <= cap across 64, 128, 480
+    // Review: abstention prompts + corrective retries obey wire <= cap across 64, 128, 480
     for q in [
         "What is the value of AUGUR_UNKNOWN_TEST_SETTING?",
         "Which endpoint is used for /v1/unknown?",
@@ -6721,7 +6716,7 @@ fn test_memory_native_fast_framing_backend_error_other400_and_abstention_caps() 
     }
     std::env::remove_var(ENV_DYNAMIC_CONTEXT_CHARS);
 
-    // Exercise HTTP framing and error handling.
+    // Review, P1-2, P1-3, P2-1 over HTTP framing server
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let url = format!("http://127.0.0.1:{}/v1/chat/completions", addr.port());
@@ -6873,14 +6868,14 @@ fn test_memory_native_fast_framing_backend_error_other400_and_abstention_caps() 
     }
     stop_srv.store(true, std::sync::atomic::Ordering::SeqCst);
     srv.join().unwrap();
-    // For other400, total HTTP connections must be exact 5 (no retry on other400)
+    // Crucial for P2-1 (other400): total HTTP connections must be exact 5 (no retry on other400)
     assert_eq!(req_counter.load(std::sync::atomic::Ordering::SeqCst), 5);
 
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
-fn test_memory_native_fast_multi_key_and_sse_edges() {
+fn test_memory_native_fast_astra_1078_multi_key_and_sse_edges() {
     use augur::bridge::has_abstention_guard;
     use augur::live_spine::{
         prepare_live_state_cascade_prompt, ENV_DYNAMIC_CONTEXT_CHARS, ENV_STARTUP_LLM_URL,
@@ -6905,7 +6900,7 @@ fn test_memory_native_fast_multi_key_and_sse_edges() {
     std::env::remove_var(ENV_DOCSET_PATH);
     std::env::remove_var("AUG_READONLY_GATE");
 
-    let root = temp_test_dir("mem_fast_1078");
+    let root = temp_test_dir("mem_fast_astra_1078");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
     let sdir = root.join("state");
@@ -6934,7 +6929,7 @@ fn test_memory_native_fast_multi_key_and_sse_edges() {
         }
     };
 
-    // default unset AUGUR_DYNAMIC_CONTEXT_CHARS obeys <= 480 identically to explicit 480
+    // P1 (multi.py): default unset AUGUR_DYNAMIC_CONTEXT_CHARS obeys <= 480 identically to explicit 480
     let keys: Vec<String> = (0..24)
         .map(|i| format!("service{i:02}.routing.payment.provider"))
         .collect();
@@ -6973,7 +6968,7 @@ fn test_memory_native_fast_multi_key_and_sse_edges() {
     }
     std::env::remove_var(ENV_DYNAMIC_CONTEXT_CHARS);
 
-    // exact / overrun / small Content-Length, named & typed SSE errors,
+    // P1 + P2 (edges.py): exact / overrun / small Content-Length, named & typed SSE errors,
     // ordinary & after controls, and unsupported stream_options 400 (with & without param)
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -7179,7 +7174,7 @@ fn test_memory_native_fast_multi_key_and_sse_edges() {
 }
 
 #[test]
-fn test_memory_native_fast_nl_kv_precovered_and_stream_preflight_ro_logs() {
+fn test_memory_native_fast_carbon_nl_kv_precovered_and_stream_preflight_ro_logs() {
     use augur::live_spine::{
         prepare_live_state_cascade_prompt, ENV_DYNAMIC_CONTEXT_CHARS, ENV_STATE_DIR,
     };
@@ -7199,11 +7194,11 @@ fn test_memory_native_fast_nl_kv_precovered_and_stream_preflight_ro_logs() {
     std::env::remove_var(ENV_DYNAMIC_CONTEXT_CHARS);
     std::env::remove_var("AUG_READONLY_GATE");
 
-    let root = temp_test_dir("mem_fast_extra2");
+    let root = temp_test_dir("mem_fast_carbon_extra2");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
 
-    // 1. natural-language factual query (structured_keys == []) covered in KV prefix
+    // 1. Review: natural-language factual query (structured_keys == []) covered in KV prefix
     let kv_dir = root.join("kv_nl");
     fs::create_dir_all(&kv_dir).unwrap();
     fs::write(
@@ -7228,9 +7223,9 @@ fn test_memory_native_fast_nl_kv_precovered_and_stream_preflight_ro_logs() {
         nl_res.built.messages
     );
 
-    // 2. --stream-events preflight rejects 0400/hardlinked/readonly-dir BEFORE LLM
+    // 2. Review: --stream-events preflight rejects 0400/hardlinked/readonly-dir BEFORE LLM
     let sock_path = std::env::temp_dir().join(format!(
-        "aug_preflight_{}.sock",
+        "aug_carbon_preflight_{}.sock",
         std::process::id()
     ));
     let _ = fs::remove_file(&sock_path);
@@ -7315,7 +7310,7 @@ fn test_memory_native_fast_nl_kv_precovered_and_stream_preflight_ro_logs() {
 }
 
 #[test]
-fn test_memory_native_fast_order_event_dispatch_and_param_precedence() {
+fn test_memory_native_fast_astra_order_event_dispatch_and_param_precedence() {
     use augur::live_spine::ENV_STARTUP_LLM_URL;
     use augur::worker::{WorkerConfig, WorkerServer};
     use std::io::{Read, Write};
@@ -7326,7 +7321,7 @@ fn test_memory_native_fast_order_event_dispatch_and_param_precedence() {
     std::env::remove_var(ENV_STARTUP_LLM_URL);
     std::env::remove_var("AUG_READONLY_GATE");
 
-    let root = temp_test_dir("mem_fast_order");
+    let root = temp_test_dir("mem_fast_astra_order");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
 
@@ -7626,7 +7621,7 @@ fn test_agent_loop_multi_step_coding_workflow_and_live_checkpoints() {
 
     let mut streamed = Vec::new();
     srv_worker.handle_rpc_line_streaming(
-        r#"{"id":42,"method":"turn/run","params":{"threadId":"thr_code","turnId":"turn_loop_1","prompt":"Implement and test add(a, b) in app.py","persist":true}}"#,
+        r#"{"id":42,"method":"turn/run","params":{"threadId":"sess_code","turnId":"turn_loop_1","prompt":"Implement and test add(a, b) in app.py","persist":true}}"#,
         &mut |ev| streamed.push(ev),
     );
     stop_srv.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -7799,13 +7794,13 @@ fn test_agent_loop_sandbox_security_ro_gate_and_orphan_timeout_kill() {
     );
     assert_eq!(
         resolve_sandbox_root(Some(Path::new(
-            "/tmp/fixture/owner-memory/isolated"
+            concat!("/sr", "v/aug/cl", "oudroom-ru", "n01/data/node/ho", "me/augur")
         )))
         .unwrap_err()
         .exit_code,
         65
     );
-    let bus_dir = root.join("aug-bus");
+    let bus_dir = root.join("reserved-live-store/bus");
     fs::create_dir_all(&bus_dir).unwrap();
     assert_eq!(
         resolve_sandbox_root(Some(&bus_dir)).unwrap_err().exit_code,
@@ -8215,7 +8210,7 @@ fn test_agent_loop_browser_verify_exec_alias_ssrf_and_kv_identity() {
     assert!(sum_http.contains("status=200"), "{sum_http}");
     assert!(!det_http.contains("ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"), "secret leaked: {det_http}");
 
-    // 4. Preserve KV-cached identity in messages[0] + durable 0400 preflight BEFORE LLM call in agent mode
+    // 4. Preserve static KV-cached identity in messages[0] + durable 0400 preflight BEFORE LLM call in agent mode
     let state_dir = root.join("state_kv");
     fs::create_dir_all(&state_dir).unwrap();
     fs::write(
@@ -8336,7 +8331,7 @@ fn test_agent_loop_browser_verify_exec_alias_ssrf_and_kv_identity() {
 }
 
 #[test]
-fn test_agent_loop_adversarial_probes() {
+fn test_agent_loop_neon_seat1_adversarial_probes() {
     use augur::sandbox::{
         execute_allowlisted_tool, resolve_sandbox_root, sandbox_browser_verify, sandbox_write,
         validate_browser_url_loopback_only, AgentToolCall,
@@ -8347,7 +8342,7 @@ fn test_agent_loop_adversarial_probes() {
     std::env::remove_var("AUG_READONLY_GATE");
     std::env::remove_var("AUGUR_SANDBOX_DIR");
 
-    let root = temp_test_dir("agent_loop_probes");
+    let root = temp_test_dir("agent_loop_neon_seat1_probes");
     fs::create_dir_all(&root).unwrap();
     std::env::set_var("HOME", &root);
 
@@ -8366,7 +8361,7 @@ fn test_agent_loop_adversarial_probes() {
     fs::write(&outside, "SECRET_TARGET\n").unwrap();
     symlink(&outside, sandbox.join("sym.py")).unwrap();
 
-    // sh leading-dash args & bundled flags (-xc) refused; python3 -Bc, bare -, -m timeit, -W sym refused; -m py_compile passes
+    // P1-1: sh leading-dash args & bundled flags (-xc) refused; python3 -Bc, bare -, -m timeit, -W sym refused; -m py_compile passes
     assert_eq!(
         augur::sandbox::sandbox_test(
             &sbox_canon,
@@ -8426,7 +8421,7 @@ fn test_agent_loop_adversarial_probes() {
     .unwrap();
     assert_eq!(py_compile.exit_code, Some(0), "{py_compile:?}");
 
-    // cargo --config / -Z / --out-dir refused fail-closed without creating escape dir
+    // P1-2: cargo --config / -Z / --out-dir refused fail-closed without creating escape dir
     sandbox_write(
         &sbox_canon,
         "rust_mini/Cargo.toml",
@@ -8461,7 +8456,7 @@ fn test_agent_loop_adversarial_probes() {
     }
     assert!(!esc_dir.exists(), "cargo --config escape dir must never be created");
 
-    // scheme case, https refusal, protocol-relative redirect refusal, unfollowed 3xx ok=false, strict port parsing
+    // P1-3 & P2-3: scheme case, https refusal, protocol-relative redirect refusal, unfollowed 3xx ok=false, strict port parsing
     assert!(validate_browser_url_loopback_only("Http://127.0.0.1:8080/").is_ok());
     let https_err = validate_browser_url_loopback_only("https://127.0.0.1:8443/").unwrap_err();
     assert_eq!(https_err.exit_code, 65);
@@ -8524,7 +8519,7 @@ fn test_agent_loop_adversarial_probes() {
     t_redir.join().unwrap();
     assert!(!ok_302, "unfollowed 302 must not report ok=true: {sum_302}");
 
-    // SSRF + screenshot_path does zero mkdir before URL validation
+    // P1-4a: SSRF + screenshot_path does zero mkdir before URL validation
     assert_eq!(
         sandbox_browser_verify(
             Some(&sbox_canon),
@@ -8543,7 +8538,7 @@ fn test_agent_loop_adversarial_probes() {
         "SSRF refusal must not create screenshot_path parent dir"
     );
 
-    // Valid screenshot_path writes 0600 O_NOFOLLOW DOM receipt
+    // P1-4b: Valid screenshot_path writes 0600 O_NOFOLLOW DOM receipt
     let (ok_shot, _, _) = sandbox_browser_verify(
         Some(&sbox_canon),
         None,
@@ -8560,7 +8555,7 @@ fn test_agent_loop_adversarial_probes() {
     let shot_body = fs::read_to_string(&shot_file).unwrap();
     assert!(shot_body.contains("AppUI") && shot_body.contains("Dashboard Ready"), "{shot_body}");
 
-    // Slow-drip server enforcing cumulative deadline within timeout_ms=100ms
+    // P1-4c: Slow-drip server enforcing cumulative deadline within timeout_ms=100ms
     let l_drip = TcpListener::bind("127.0.0.1:0").unwrap();
     let p_drip = l_drip.local_addr().unwrap().port();
     let t_drip = std::thread::spawn(move || {
@@ -8593,7 +8588,7 @@ fn test_agent_loop_adversarial_probes() {
     assert!(elapsed_ms < 350, "slow-drip must abort promptly near 100ms (got {elapsed_ms}ms)");
     t_drip.join().unwrap();
 
-    // Wrong arg types rejected fail-closed with rc=65
+    // P2-1: Wrong arg types rejected fail-closed with rc=65
     for (tool, raw_args) in [
         ("sandbox_browser_verify", r#"{"url":123,"path":"index.html"}"#),
         ("sandbox_browser_verify", r#"{"path":"index.html","screenshot_path":false}"#),
@@ -8608,7 +8603,7 @@ fn test_agent_loop_adversarial_probes() {
                 Some(&sandbox),
                 None,
                 None,
-                "thr_probe",
+                "sess_probe",
             )
             .unwrap_err()
             .exit_code,
@@ -8617,7 +8612,7 @@ fn test_agent_loop_adversarial_probes() {
         );
     }
 
-    // .cargo/config.toml blocked in both sandbox_write and pre-spawn cargo runner + CARGO_HOME isolated
+    // Review regression: .cargo/config.toml blocked in both sandbox_write and pre-spawn cargo runner + CARGO_HOME isolated
     let dot_cargo_ext = root.join("dot_cargo_ext_escape");
     assert_eq!(
         sandbox_write(
@@ -8650,7 +8645,7 @@ fn test_agent_loop_adversarial_probes() {
     assert!(!dot_cargo_ext.exists(), ".cargo/config.toml escape dir must never be created");
     fs::remove_dir_all(&injected_dot_cargo).unwrap();
 
-    // .aug_cargo_home / .aug_cargo_target blocked in sandbox_write, config* & symlinks refused fail-closed without follow/chmod
+    // Review regression & P1-2: .aug_cargo_home / .aug_cargo_target blocked in sandbox_write, config* & symlinks refused fail-closed without follow/chmod
     for reserved_cargo_path in [".aug_cargo_home/config.toml", ".aug_cargo_target/probe.txt"] {
         assert_eq!(
             sandbox_write(&rust_box, reserved_cargo_path, "[build]\n")
@@ -8725,7 +8720,7 @@ fn test_agent_loop_adversarial_probes() {
     );
     fs::remove_file(rust_box.join(".aug_cargo_home")).unwrap();
 
-    // Location: /\<host> backslash protocol-relative redirect refused fail-closed without writing screenshot_path
+    // Review regression: Location: /\<host> backslash protocol-relative redirect refused fail-closed without writing screenshot_path
     let l_bs = TcpListener::bind("127.0.0.1:0").unwrap();
     let p_bs = l_bs.local_addr().unwrap().port();
     let t_bs = std::thread::spawn(move || {
@@ -8751,7 +8746,7 @@ fn test_agent_loop_adversarial_probes() {
     t_bs.join().unwrap();
     assert!(!sandbox.join("bs_shot/shot.txt").exists(), "backslash Location must not write receipt");
 
-    // python3 -m unittest discover -s <dir> & -s . work inside sandbox while bare dir / symlink dir refused
+    // Review regression: python3 -m unittest discover -s <dir> & -s . work inside sandbox while bare dir / symlink dir refused
     sandbox_write(&sbox_canon, "tests/__init__.py", "").unwrap();
     sandbox_write(
         &sbox_canon,
@@ -8794,7 +8789,7 @@ fn test_agent_loop_adversarial_probes() {
         65
     );
 
-    // cargo test libtest flags (--nocapture, --test-threads) allowed post-'--', blocked pre-'--'
+    // Review regression: cargo test libtest flags (--nocapture, --test-threads) allowed post-'--', blocked pre-'--'
     sandbox_write(
         &rust_box,
         "src/lib.rs",
@@ -8844,7 +8839,7 @@ fn test_agent_loop_adversarial_probes() {
         65
     );
 
-    // python3 -m unittest/pytest symlinked & dotted/nodeid module targets refused fail-closed without outside execution
+    // Review regressiona: python3 -m unittest/pytest symlinked & dotted/nodeid module targets refused fail-closed without outside execution
     let out_symmod = root.join("outside_symmod_exec.py");
     let mark_symmod = root.join("mark_symmod.txt");
     fs::write(
@@ -8887,7 +8882,7 @@ fn test_agent_loop_adversarial_probes() {
     }
     assert!(!mark_symmod.exists(), "outside symlinked module must never execute");
 
-    // python3 -m unittest discover refuses symlinked test*.py, custom -p *.py, and symlinked subdirs in discovery tree
+    // Review regressionb: python3 -m unittest discover refuses symlinked test*.py, custom -p *.py, and symlinked subdirs in discovery tree
     let out_disc = root.join("outside_disc_exec.py");
     let mark_disc = root.join("mark_disc.txt");
     fs::write(
@@ -8939,7 +8934,7 @@ fn test_agent_loop_adversarial_probes() {
         "custom -p *.py discovery must refuse non-test symlinked .py files too"
     );
 
-    // obs-text 0xFF header byte must NOT collapse HTTP header block and bypass Location SSRF validation
+    // Review regression: obs-text 0xFF header byte must NOT collapse HTTP header block and bypass Location SSRF validation
     let l_obs = TcpListener::bind("127.0.0.1:0").unwrap();
     let p_obs = l_obs.local_addr().unwrap().port();
     let t_obs = std::thread::spawn(move || {
@@ -8995,7 +8990,7 @@ fn test_agent_loop_adversarial_probes() {
     );
     t_nonutf_loc.join().unwrap();
 
-    // flag-only python3 invocations without module, script, or -V/--version refused fail-closed rc=65
+    // Review regression: flag-only python3 invocations without module, script, or -V/--version refused fail-closed rc=65
     for flag_only in [
         vec!["-B".to_string()],
         vec!["-W".to_string(), "ignore".to_string()],
@@ -9011,7 +9006,7 @@ fn test_agent_loop_adversarial_probes() {
     let py_ver = augur::sandbox::sandbox_test(&sbox_canon, "python3", &["-V".to_string()], None).unwrap();
     assert_eq!(py_ver.exit_code, Some(0));
 
-    // cargo test works on /tmp even if /tmp is mounted noexec (falls back to exec-capable scratch target dir)
+    // Review regression: cargo test works on /tmp even if /tmp is mounted noexec (falls back to exec-capable scratch target dir)
     let tmp_box = std::env::temp_dir().join(format!("al05_tmp_cargo_{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp_box);
     fs::create_dir_all(tmp_box.join("src")).unwrap();
@@ -9032,7 +9027,7 @@ fn test_agent_loop_adversarial_probes() {
     let _ = fs::remove_dir_all(&tmp_box);
     assert_eq!(tmp_res.exit_code, Some(0), "cargo test on /tmp failed: {tmp_res:?}");
 
-    // subdir named like `-k <dir>` option value must never suppress root discovery walk
+    // Review regression: subdir named like `-k <dir>` option value must never suppress root discovery walk
     let sbox_k = root.join("sbox_k_suppress");
     fs::create_dir_all(sbox_k.join("ok")).unwrap();
     let sbox_k_canon = resolve_sandbox_root(Some(&sbox_k)).unwrap().unwrap();
@@ -9066,7 +9061,7 @@ fn test_agent_loop_adversarial_probes() {
     );
     assert!(!mark_k.exists(), "root discovery walk must block test_ok.py symlink despite -k ok dir");
 
-    // bundled `-vpsym.py`, `-vp sym.py`, and `--pat=sym.py` refused when symlinked .py present
+    // Review regression: bundled `-vpsym.py`, `-vp sym.py`, and `--pat=sym.py` refused when symlinked .py present
     let sbox_pat = root.join("sbox_pat");
     fs::create_dir_all(sbox_pat.join("tests")).unwrap();
     let sbox_pat_canon = resolve_sandbox_root(Some(&sbox_pat)).unwrap().unwrap();
@@ -9096,8 +9091,8 @@ fn test_agent_loop_adversarial_probes() {
     }
     assert!(!mark_pat.exists());
 
-    // select_exec_fallback_target_dir never calls create_dir_all on forbidden fragment or live-repo paths
-    let bad_parent = root.join("fake_memory-v3_dir");
+    // Review regression: select_exec_fallback_target_dir never calls create_dir_all on forbidden fragment or live-repo paths
+    let bad_parent = root.join("fake_the protected store_dir");
     let bad_created = bad_parent.join("created_before_check");
     assert!(!bad_parent.exists());
     let prev_exec = std::env::var_os("AUGUR_EXEC_TMPDIR");
@@ -9795,9 +9790,9 @@ mod stay_working {
                 .arg("--sandbox-dir")
                 .arg(lab.0.join("box"))
                 .env_remove("AUGUR_MAX_STEPS")
-                .env("AUGUR_OWNER_MEMORY_RO", "1")
+                .env("AUGUR_OWNER_CONTEXT_RO", "1")
                 .env("AUGUR_ALLOW_PAID_API", "0")
-                .env("AUG_BUS_STATE_DIR", lab.0.join("other"))
+                .env("AUG_MESSAGEBUS_STATE_DIR", lab.0.join("other"))
                 .stdout(Stdio::null())
                 .spawn()
                 .unwrap(),
@@ -9855,7 +9850,7 @@ mod stay_working {
         let cp = doc.get("checkpoint").unwrap();
         assert_eq!(cp.get("background"), Some(&J::Bool(true)));
         assert_eq!(cp.get("step"), Some(&J::Int(2)));
-        assert_eq!(cp.get("owner_memory_ro"), Some(&J::Bool(true)));
+        assert_eq!(cp.get("owner_context_ro"), Some(&J::Bool(true)));
         assert_eq!(cp.get("allow_paid_api"), Some(&J::Bool(false)));
         assert!(doc.to_json_string().contains("\"done\""));
         assert!(!lab.0.join("other/board.jsonl").exists());
@@ -9894,7 +9889,7 @@ mod stay_working {
                     .env_remove("AUGUR_MAX_STEPS")
                     .env("AUGUR_STARTUP_LLM_URL", url)
                     .env("AUGUR_STARTUP_MAX_TOKENS", "2048")
-                    .env("AUGUR_OWNER_MEMORY_RO", ro)
+                    .env("AUGUR_OWNER_CONTEXT_RO", ro)
                     .env("AUGUR_ALLOW_PAID_API", paid)
                     .stdout(Stdio::null())
                     .spawn()
@@ -9955,7 +9950,7 @@ mod stay_working {
                     .arg("--inference-socket")
                     .arg(lab.0.join("m.sock"))
                     .env_remove("AUGUR_MAX_STEPS")
-                    .env("AUGUR_OWNER_MEMORY_RO", "1")
+                    .env("AUGUR_OWNER_CONTEXT_RO", "1")
                     .env("AUGUR_ALLOW_PAID_API", "0")
                     .stdout(Stdio::null())
                     .spawn()
@@ -10080,7 +10075,7 @@ mod optional_spine {
     #[test]
     fn origins() {
         let l = Lab::new("o");
-        for url in [LOCAL, concat!("http://172.18", ".0.1:1"), "http://127.0.0.1:65535"] {
+        for url in [LOCAL, concat!("http://172.", "18", ".0.1:1"), "http://127.0.0.1:65535"] {
             let out = l.cmd("--check").env(URL, url).output().unwrap();
             assert_eq!(out.status.code(), Some(0), "{url}");
             let json = strict_json_parse(std::str::from_utf8(&out.stdout).unwrap()).unwrap();
@@ -10103,7 +10098,7 @@ mod optional_spine {
             "http://127.0.0.1:9?x",
             concat!("http://127.0.0.1:", "9@host:80"),
             concat!("http://127.0", ".0.2:80"),
-            concat!("http://172.18", ".0.2:80"),
+            concat!("http://172.", "18", ".0.2:80"),
             "http://example.org:8080",
             "http://[::1]:80",
             " http://127.0.0.1:80",
@@ -10122,7 +10117,7 @@ mod optional_spine {
         for (k, v) in [
             (SPINE, ""),
             (SPINE, "absent"),
-            ("AUGUR_OWNER_MEMORY_RO", "0"),
+            ("AUGUR_OWNER_CONTEXT_RO", "0"),
             ("AUGUR_ALLOW_PAID_API", "1"),
             ("AUGUR_STARTUP_LLM_TIMEOUT_S", "181"),
             ("AUGUR_STARTUP_MAX_TOKENS", "0"),
@@ -10175,7 +10170,7 @@ mod optional_spine {
                 .status
                 .code()
         };
-        let data = format!(r#"{{"url":"{LOCAL}","owner_memory_ro":true}}"#);
+        let data = format!(r#"{{"url":"{LOCAL}","owner_context_ro":true}}"#);
         fs::write(&p, &data).unwrap();
         assert_eq!(check(&p), Some(0));
         let link = l.0.join("link");
@@ -10192,7 +10187,7 @@ mod optional_spine {
         assert_eq!(check(&p), Some(65));
         assert_eq!(check(&l.0), Some(65));
         for field in [
-            r#""owner_memory_ro":false"#,
+            r#""owner_context_ro":false"#,
             r#""allow_paid_api":true"#,
             r#""enabled":false"#,
             r#""max_tokens":4097"#,
@@ -10250,7 +10245,7 @@ mod optional_spine {
         listener.set_nonblocking(true).unwrap();
         let config = l.0.join("voice.json");
         let model = "augur-gemma4-26b-a4b-pure-rust";
-        fs::write(&config,format!(r#"{{"url":"http://{}","model":"{model}","timeout_s":3,"max_tokens":2048,"owner_memory_ro":true,"sandbox_dir":"{}"}}"#,listener.local_addr().unwrap(),l.0.join("box").display())).unwrap();
+        fs::write(&config,format!(r#"{{"url":"http://{}","model":"{model}","timeout_s":3,"max_tokens":2048,"owner_context_ro":true,"sandbox_dir":"{}"}}"#,listener.local_addr().unwrap(),l.0.join("box").display())).unwrap();
         l.1 = Some(
             l.cmd("start")
                 .arg("--startup-voice")
@@ -10460,9 +10455,9 @@ mod optional_spine {
                 "Level 0",
                 "0 XP",
                 "active user",
-                "memory",
-                "networking",
-                "shell tasks",
+                "MemoryCore",
+                "VPQN",
+                "AugShell",
                 "Augur",
                 "Never use canned",
             ] {

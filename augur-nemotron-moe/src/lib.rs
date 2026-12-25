@@ -1532,7 +1532,7 @@ pub mod pack_hf {
         for (rel, hex) in written_experts.values() {
             let m_exp = MmapFile::open_readonly_settled(&stage_dir.join(rel))?;
             if &sha256_hex(m_exp.as_bytes()) != hex {
-                return Err(InferError::policy("pack_cube_verify_failed", format!("SHA-256 mismatch for {rel}")));
+                return Err(InferError::policy("pack_shard_verify_failed", format!("SHA-256 mismatch for {rel}")));
             }
             sums_lines.push(format!("{hex}  {rel}"));
         }

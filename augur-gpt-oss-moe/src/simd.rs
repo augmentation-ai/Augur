@@ -1428,7 +1428,7 @@ unsafe fn dot_q8_block_avx512vnni(x_u8: &[u8], w_i8: &[i8]) -> i32 {
     lanes.iter().sum()
 }
 
-/// Sparse/shortlist Q8 VNNI Vocab Cubes for `lm_head` enforcing constant O(1) active bytes/token
+/// Sparse/shortlist Q8 VNNI Vocab Shards for `lm_head` enforcing constant O(1) active bytes/token
 /// regardless of total `vocab_size`.
 #[derive(Debug, Clone)]
 pub struct ShortlistVocabQ8 {
@@ -1441,8 +1441,8 @@ impl ShortlistVocabQ8 {
         let matrix = Q8VnniMatrix::from_f32_bytes(bytes, vocab_size, hidden_size)?;
         let num_clusters = vocab_size.div_ceil(VOCAB_CLUSTER_SIZE);
         let mut centroid_f32 = vec![0u8; num_clusters * hidden_size * 4];
-        for cube in 0..num_clusters {
-            let r_start = cube * VOCAB_CLUSTER_SIZE;
+        for shard in 0..num_clusters {
+            let r_start = shard * VOCAB_CLUSTER_SIZE;
             let r_end = (r_start + VOCAB_CLUSTER_SIZE).min(vocab_size);
             let count = (r_end - r_start) as f32;
             for c in 0..hidden_size {
@@ -1457,7 +1457,7 @@ impl ShortlistVocabQ8 {
                     ]);
                 }
                 let mean = sum / count;
-                let dst = (cube * hidden_size + c) * 4;
+                let dst = (shard * hidden_size + c) * 4;
                 centroid_f32[dst..dst + 4].copy_from_slice(&mean.to_le_bytes());
             }
         }

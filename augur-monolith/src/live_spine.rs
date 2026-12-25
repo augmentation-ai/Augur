@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Live Spine Wire-up:
-//! - Verify the model bundle before loading it.
+//! - Fail-closed Pass 1B graduated bundle verification matching `real_gpu_imprinter.py`:
 //!   `releases/current_run.json == RELEASED`, `SHA256SUMS` + zero unpinned files,
 //!   10-prompt embedded graduation gate + `graduation_report.json` parity,
 //!   SafeTensors headers (`lm_head`/`embed_tokens` + `model.norm`), `liquid_blocks.{jsonl,bin}`
@@ -2343,7 +2343,7 @@ fn verify_graduation_contract(
     Ok(())
 }
 
-/// Verify the exported model bundle before use.
+/// Fail-closed Pass 1B release verifier matching `stage1/real_gpu_imprinter.py:verify_exported_bundle`.
 pub fn verify_pass1b_bundle(bundle_dir: &Path) -> Result<VerifiedSpineBundle> {
     let clean_dir = assert_isolated_store_path(bundle_dir)?;
     let dir_meta = fs::symlink_metadata(&clean_dir).map_err(|e| {
@@ -4577,7 +4577,7 @@ fn row_has_telemetry_marker(obj: &BTreeMap<String, JsonValue>, text: &str) -> bo
 
 pub fn is_technical_or_engineering_query(query: &str) -> bool {
     let low = query.to_ascii_lowercase();
-    for phrase in ["aug-bus", "augur-monolith", "bus tap", "prefix cache", "kv cache"] {
+    for phrase in ["messagebus", "augur-monolith", "bus tap", "prefix cache", "kv cache"] {
         if low.contains(phrase) {
             return true;
         }
@@ -4600,8 +4600,8 @@ pub fn is_technical_or_engineering_query(query: &str) -> bool {
                 | "deployed"
                 | "deployment"
                 | "architecture"
-                | "aug-bus"
-                | "aug_bus"
+                | "messagebus"
+                | "message_bus"
                 | "augur-monolith"
                 | "distill"
                 | "skill"
@@ -5148,9 +5148,9 @@ pub struct LoadedStateContext {
 fn reject_forbidden_state_path(path: &Path) -> Result<PathBuf> {
     let checked = assert_isolated_store_path(path)?;
     let low = checked.to_string_lossy().to_ascii_lowercase();
-    if low.contains("aug-bus") || low.contains("board.jsonl") {
+    if low.contains("messagebus") || low.contains("board.jsonl") {
         return Err(MonolithError::isolation_blocked(
-            "direct event log access prohibited inside worker state_dir",
+            "direct messagebus/board.jsonl access prohibited inside worker state_dir",
         ));
     }
     if path.is_relative() {
@@ -5494,11 +5494,11 @@ fn load_episodes_and_turns(
     Ok((out_eps, recent_turns))
 }
 
-fn load_task_history_ranked(dir: &Path, query: &str) -> Result<Vec<String>> {
+fn load_factory_lessons_ranked(dir: &Path, query: &str) -> Result<Vec<String>> {
     if !is_technical_or_engineering_query(query) {
         return Ok(Vec::new());
     }
-    let unified_rows = read_jsonl_objects_if_present(&dir.join("unified_bus_distill.jsonl"))?;
+    let unified_rows = read_jsonl_objects_if_present(&dir.join("unified_messagebus_distill.jsonl"))?;
     let distill_rows = read_jsonl_objects_if_present(&dir.join("distill_corpus.jsonl"))?;
     let mut records: Vec<MemoryRecord> = Vec::new();
     let mut latest_clean: Vec<String> = Vec::new();
@@ -5858,7 +5858,7 @@ fn turns_char_total(turns: &[(String, String)]) -> usize {
         .sum()
 }
 
-/// Load Plane 1 episodes, per-thread turns, distilled task history, and verified identity
+/// Load Plane 1 episodes, per-thread turns, distilled factory lessons, and verified identity
 /// facts from an isolated state dir (`--state-dir` / `AUGUR_STATE_DIR` / `$HOME/.local/state/augur`),
 /// strictly bounded by `AUGUR_DYNAMIC_CONTEXT_CHARS` (default `480`).
 pub fn load_state_memory_context(
@@ -5923,7 +5923,7 @@ pub fn load_state_memory_context(
     }
 
     let (eps, turns) = load_episodes_and_turns(&dir, thread_id, query)?;
-    let factory = load_task_history_ranked(&dir, query)?;
+    let factory = load_factory_lessons_ranked(&dir, query)?;
 
     let non_empty_other =
         usize::from(!turns.is_empty()) + usize::from(!eps.is_empty()) + usize::from(!factory.is_empty());
@@ -6971,7 +6971,7 @@ fn lessons_to_episodes(
             last_review_ts: Some(now_ts),
             group_id: lesson.workstream.clone(),
             feature_vector: None,
-            origin_kind: "aug_bus".to_string(),
+            origin_kind: "message_bus".to_string(),
             ..EpisodeInput::default()
         });
     }
@@ -7035,7 +7035,7 @@ fn load_real_eval_results(path: &Path) -> Result<(BTreeMap<String, CategoryResul
     Ok((cats, sham_delta))
 }
 
-/// Run periodic read-only the event log distillation + cursor-advancing shadow-gated `augur_sleep_rsi` cycle.
+/// Run periodic read-only `messagebus` distillation + cursor-advancing shadow-gated `augur_sleep_rsi` cycle.
 pub fn run_spine_learning_cycle(cfg: &SpineCycleConfig) -> Result<JsonValue> {
     let clean_board = assert_isolated_store_path(&cfg.board_path)?;
     let clean_state = assert_isolated_store_path(&cfg.state_dir)?;
@@ -7168,8 +7168,8 @@ pub fn run_spine_learning_cycle(cfg: &SpineCycleConfig) -> Result<JsonValue> {
                         )],
                         "nightly_lora_synthesizer_v1",
                         "frozen_rsi_oracle_v1",
-                        "gemini",
-                        "claude",
+                        "synthesizer_family",
+                        "oracle_family",
                         true,
                         "heldout_rsi_v1",
                         0.0,

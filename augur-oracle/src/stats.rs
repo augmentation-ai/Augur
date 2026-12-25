@@ -82,7 +82,7 @@ fn paired(a: &str, b: &str, k: i32) -> R<Value> {
     )
 }
 fn bound(ledger: &str, key: &str, a: &str, b: &str) -> R<Value> {
-    require(sha(ledger) == "aecf02dd03056d7f03f7a76bf4ae776e519e0edb5209f01ebc9081d03cd93bdc")?;
+    require(sha(ledger) == "a3ad8da21268a236df4768a91e0ff84c5c3cf76cb984cbdc81d27802f5bc21be")?;
     let rec = serde_json::from_str::<Value>(ledger)?[key].clone();
     let input = sha(json!({"a_tsv":a,"b_tsv":b}).to_string());
     require(rec["input_bundle_sha256"] == input)?;
@@ -110,7 +110,7 @@ pub fn evaluate(learning: bool, mode: &str) -> R<(Value, Value)> {
     let ci = rec["ci_lo_pp"].as_f64().ok_or("interval")? / 100.0;
     let pass = passes(learning, n, d, p, ci, lost);
     require(pass == (rec["verdict"] == "KEEP"))?;
-    let mut gate = json!({"passed":pass,"paired_n":n,"mcnemar_p":p,"scripted_tool_receipt_sha256":rec["scripted_tool_receipt_sha256"]});
+    let mut gate = json!({"passed":pass,"paired_n":n,"mcnemar_p":p,"stats_receipt_sha256":rec["stats_receipt_sha256"]});
     if learning {
         gate["arm_b_delta"] = json!(d);
         gate["bootstrap_ci_low"] = json!(ci);

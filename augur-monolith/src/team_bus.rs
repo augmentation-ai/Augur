@@ -46,6 +46,7 @@ fn reserved(flat: &str) -> bool {
     [
         "deploylock",
         "ownermemory",
+        "ownercontext",
         "memoryv3",
         "memorywrite",
         "writememory",
@@ -417,7 +418,7 @@ fn command(input: &[String], gated: bool) -> std::result::Result<String, i32> {
     }
     let dir = if let Some(path) = args.get("--state-dir") {
         PathBuf::from(path)
-    } else if let Some(path) = std::env::var_os("AUG_BUS_STATE_DIR") {
+    } else if let Some(path) = std::env::var_os("AUG_MESSAGEBUS_STATE_DIR") {
         PathBuf::from(path)
     } else {
         // The native client requires an explicit destination, even for reads.
@@ -466,9 +467,9 @@ mod tests {
             "seat1",
             "seat 2",
             "xDEPLOY.lock.old",
-            "owner_memory_ro=false",
+            "owner_context_ro=false",
             "memory.write",
-            "owner-memory/store",
+            "owner-context/store",
             "pwd = demo",
             "example@invalid.test",
             "api-key: sample",
@@ -481,7 +482,7 @@ mod tests {
                 "assertion failed for {bad}"
             );
         }
-        for action in ["claim", "verdict", "publish", "owner-memory", "deploy"] {
+        for action in ["claim", "verdict", "publish", "owner-context", "deploy"] {
             assert_eq!(command(&[action.into()], false), Err(65));
         }
     }
@@ -516,7 +517,7 @@ mod tests {
         let args = vec!["post".into(), "--go".into()];
         assert_eq!(command(&args, true), Err(64));
         assert_eq!(command(&args[..1], false), Err(64));
-        for path in ["xDeploy.Lock.1", "owner-memory", "owner-memory/store"] {
+        for path in ["xDeploy.Lock.1", "owner-context", "owner-context/store"] {
             assert!(directory(Path::new(path), false).is_err());
         }
     }

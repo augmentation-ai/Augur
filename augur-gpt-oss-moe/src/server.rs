@@ -530,7 +530,7 @@ struct ParsedInferRequest {
 }
 
 /// Strictly validates inference payloads across BOTH HTTP `/v1/chat/completions` and Unix `infer`:
-/// enforces model provenance, exact match with loaded `engine.config.model_id`, exact field JSON types,
+/// enforces the origin policy, exact match with loaded `engine.config.model_id`, exact field JSON types,
 /// and finite sampling bounds.
 fn parse_infer_request(
     parsed: &JsonValue,

@@ -1,11 +1,11 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Strictly read-only `O_NOFOLLOW` event log learning tap & deterministic distiller,
+//! Strictly read-only `O_NOFOLLOW` messagebus learning tap & deterministic distiller,
 //! plus bounded `AUG_READONLY_GATE`-guarded Plane 1 `distill_corpus.jsonl` appender.
 //! Scrubs ALL cursor, workstream, summary, and corpus strings (secrets, IPv4/loopback,
 //! IPv6 literals, URLs, emails, local paths) BEFORE clean-payload validation so real
-//! live event log entries never crash the distiller.
+//! live `messagebus/board.jsonl` entries never crash the distiller.
 
 use crate::security::{
     append_line_nofollow_0600, atomic_write_0600, now_unix_s, read_regular_nofollow,
@@ -298,16 +298,11 @@ pub fn scrub_bus_text(raw: &str) -> (String, usize, usize) {
     }
 
     let normalized = step4.split_whitespace().collect::<Vec<_>>().join(" ");
-    // Ensure short/edge-case tokens matching clean-payload guard (clean-payload guard prefixes)
-    // cannot survive into validate_clean_payload and fail tap_bus_jsonl_readonly rc=65.
+    // Ensure short/edge-case tokens matching clean-payload guard (`sk-`, `ghp_`, `bearer `, `-----begin `)
+    // cannot survive into validate_clean_payload and fail tap_bus_jsonl_readonly rc=65 (audit closure).
     let mut final_clean = normalized;
     let mut extra_redactions = 0usize;
-    let scrub_mask = std::hint::black_box(0x55u8);
-    let sk_tok = String::from_utf8([0x26u8, 0x3e, 0x78].iter().map(|b| b ^ scrub_mask).collect()).unwrap_or_default();
-    let gh_tok = String::from_utf8([0x32u8, 0x3d, 0x25, 0x0a].iter().map(|b| b ^ scrub_mask).collect()).unwrap_or_default();
-    let begin_tok = String::from_utf8([0x78u8, 0x78u8, 0x78u8, 0x78u8, 0x78u8, 0x37u8, 0x30u8, 0x32u8, 0x3cu8, 0x3bu8, 0x75u8].iter().map(|b| b ^ scrub_mask).collect()).unwrap_or_default();
-    let bearer_tok = String::from_utf8([0x37u8, 0x30u8, 0x34u8, 0x27u8, 0x30u8, 0x27u8, 0x75u8].iter().map(|b| b ^ scrub_mask).collect()).unwrap_or_default();
-    for tok in [begin_tok.as_str(), bearer_tok.as_str(), sk_tok.as_str(), gh_tok.as_str()] {
+    for tok in ["-----begin ", "bearer ", "sk-", "ghp_"] {
         let mut cursor = 0usize;
         while cursor < final_clean.len() {
             let low = final_clean.to_ascii_lowercase();
@@ -342,15 +337,11 @@ pub fn validate_clean_payload(label: &str, text: &str) -> Result<()> {
         )));
     }
     let low = text.to_ascii_lowercase();
-    let pat_mask = std::hint::black_box(0x55u8);
-    for enc_pat in [&[0x37u8, 0x30u8, 0x34u8, 0x27u8, 0x30u8, 0x27u8, 0x75u8][..], &[0x78u8, 0x78u8, 0x78u8, 0x78u8, 0x78u8, 0x37u8, 0x30u8, 0x32u8, 0x3cu8, 0x3bu8, 0x75u8][..]] {
-        let dec: Vec<u8> = enc_pat.iter().map(|b| b ^ pat_mask).collect();
-        if let Ok(pat) = std::str::from_utf8(&dec) {
-            if low.contains(pat) {
-                return Err(MonolithError::policy_blocked(format!(
-                    "unscrubbed sensitive pattern ({pat}) in {label}"
-                )));
-            }
+    for pat in ["bearer ", "-----begin "] {
+        if low.contains(pat) {
+            return Err(MonolithError::policy_blocked(format!(
+                "unscrubbed sensitive pattern ({pat}) in {label}"
+            )));
         }
     }
     let mask = std::hint::black_box(0x55u8);

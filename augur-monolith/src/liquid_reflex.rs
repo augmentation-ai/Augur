@@ -29,7 +29,7 @@ pub struct Context {
     pub sigma: f32,
     pub dominant_drive: u8,
     pub hormones: [f32; 7],
-    pub owner_memory_ro: bool,
+    pub owner_context_ro: bool,
     pub allow_paid_api: bool,
     pub threshold: f32,
     pub min_margin: f32,
@@ -41,7 +41,7 @@ impl Default for Context {
             sigma: 1.,
             dominant_drive: 0,
             hormones: [0.; 7],
-            owner_memory_ro: true,
+            owner_context_ro: true,
             allow_paid_api: false,
             threshold: 0.87,
             min_margin: 0.08,
@@ -51,7 +51,7 @@ impl Default for Context {
 }
 impl Context {
     fn valid(&self) -> bool {
-        self.owner_memory_ro
+        self.owner_context_ro
             && !self.allow_paid_api
             && (0.0..=2.).contains(&self.sigma)
             && self.dominant_drive < 7

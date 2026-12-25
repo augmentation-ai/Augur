@@ -334,7 +334,7 @@ fn t01_gguf_parser_validates_q4_quant_and_rejects_corruption() {
         .expect("q4_k matvec");
     assert!((q4_k_res[0] - 256.0).abs() < 1e-3, "got {}", q4_k_res[0]);
 
-    // non-uniform 6-bit scales[12] with d=0.5, dmin=1.0, j=0..7, non-uniform input
+    // P1-2 regression: non-uniform 6-bit scales[12] with d=0.5, dmin=1.0, j=0..7, non-uniform input
     let nonunif_scales: [u8; 12] = [0x82, 0x45, 0xc3, 0x87, 0x41, 0x82, 0xc4, 0x43, 0x35, 0x72, 0x54, 0x61];
     let mut nonunif_qs = [0u8; 128];
     for (idx, b) in nonunif_qs.iter_mut().enumerate() {
@@ -427,8 +427,9 @@ fn t01_gguf_parser_validates_q4_quant_and_rejects_corruption() {
 
 #[test]
 fn t02_packed_moe_tensor_support_and_budget_profiles() {
-    assert_eq!(DeviceRamProfile::Pixel7.max_expert_bytes(), 2_684_354_560);
-    assert_eq!(DeviceRamProfile::S25Ultra.max_expert_bytes(), 4_831_838_208);
+    assert_eq!(DeviceRamProfile::MidRangeMobile.name(), "midrange_8gb");
+    assert_eq!(DeviceRamProfile::MidRangeMobile.max_expert_bytes(), 2_684_354_560);
+    assert_eq!(DeviceRamProfile::HighMemoryMobile.max_expert_bytes(), 4_831_838_208);
     assert_eq!(DeviceRamProfile::Server8G.max_expert_bytes(), 8_589_934_592);
     assert!(validate_page_size(system_page_size() as i64) >= 4096);
     assert_eq!(validate_page_size(4096), 4096);
@@ -439,7 +440,7 @@ fn t02_packed_moe_tensor_support_and_budget_profiles() {
     const { assert!(SC_PAGE_SIZE == 30 || SC_PAGE_SIZE == 39) };
 
     let tmp = TempDir::new("packed");
-    // fused Gemma 4 `ffn_gate_up_exps.weight` (32x16x2 -> inter=8) + non-square `ffn_down_exps.weight` (8x32x2) + `.scale`
+    // P1-1 + P2-3 + Finding 3 regression: fused Gemma 4 `ffn_gate_up_exps.weight` (32x16x2 -> inter=8) + non-square `ffn_down_exps.weight` (8x32x2) + `.scale`
     let mut scale_outputs = Vec::new();
     for factor in [1.0_f32, 2.5_f32] {
         let gu_data = f32_tensor_bytes(&vec![0.125_f32; 32 * 16 * 2]);
@@ -499,7 +500,7 @@ fn t02_packed_moe_tensor_support_and_budget_profiles() {
             model.tensors[3].role,
             TensorRole::RoutedExpert { layer: 1, expert_id: 0 }
         );
-        let mut streamer = MoeExpertFrustumStreamer::new(model, DeviceRamProfile::Pixel7).unwrap();
+        let mut streamer = MoeExpertFrustumStreamer::new(model, DeviceRamProfile::MidRangeMobile).unwrap();
         assert_eq!(streamer.pinned_spine_bytes, 0);
         let hidden32 = vec![1.0_f32; 32];
         let step_res = streamer.step_layer(0, &hidden32, 2, None).unwrap();
@@ -542,7 +543,7 @@ fn t02_packed_moe_tensor_support_and_budget_profiles() {
     );
     let p_bad_sc = write_file_bytes(&tmp.path, "bad_scale.gguf", &bad_sc_bytes);
     let bad_sc_model = GgufModelFile::open(&p_bad_sc).unwrap();
-    let mut bad_sc_streamer = MoeExpertFrustumStreamer::new(bad_sc_model, DeviceRamProfile::Pixel7).unwrap();
+    let mut bad_sc_streamer = MoeExpertFrustumStreamer::new(bad_sc_model, DeviceRamProfile::MidRangeMobile).unwrap();
     let sc_err = bad_sc_streamer.step_layer(0, &[1.0_f32; 32], 2, None).unwrap_err();
     assert_eq!(sc_err.code, "unsupported_scale_tensor");
     assert_eq!(bad_sc_streamer.resident_expert_bytes(), 0);
@@ -616,7 +617,7 @@ fn t04_lora_overlay_toggle_does_not_mutate_base_weights() {
     let bytes_before = sha256_bytes(&fs::read(&model_path).unwrap());
 
     let model = GgufModelFile::open(&model_path).unwrap();
-    let mut streamer = MoeExpertFrustumStreamer::new(model, DeviceRamProfile::S25Ultra).unwrap();
+    let mut streamer = MoeExpertFrustumStreamer::new(model, DeviceRamProfile::HighMemoryMobile).unwrap();
 
     let h = vec![3.0, 0.5, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1];
     let base_out = streamer.step_layer(0, &h, 2, None).unwrap();
@@ -672,7 +673,7 @@ fn t05_kv_snapshot_atomic_0600_mmap_roundtrip_and_readonly_gate() {
         assert_eq!(perm, 0o600);
     }
 
-    // strict AUG_READONLY_GATE=1 and whitespace " 0" BOTH fail closed with rc=64
+    // P1-3 regression: strict AUG_READONLY_GATE=1 and whitespace " 0" BOTH fail closed with rc=64
     for ro_val in ["1", " 0"] {
         let _e1 = EnvGuard::set("AUG_READONLY_GATE", Some(ro_val));
         assert!(is_readonly_gated(), "expected gate active for {:?}", ro_val);
@@ -813,7 +814,7 @@ fn t07_hot_expert_registry_multi_moe_global_ram_ceiling_and_unmount() {
     bad_sha_m.bank_id = "tampered_bank".to_string();
     assert_eq!(reg.hot_mount_bank(bad_sha_m).err().unwrap().code, "bank_sha256_mismatch");
 
-    // fail-closed on manifest vs parsed GGUF arch/layer mismatch
+    // P2-1 regression: fail-closed on manifest vs parsed GGUF arch/layer mismatch
     let bad_arch_m = SignedMoeBankManifest::sign_with_key(
         "wrong_arch",
         MoeModelFamily::OLMoE,
@@ -1067,13 +1068,13 @@ impl RemoteMeshExpertClient for MockLayerRouteClient {
 #[test]
 fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     let key_id = "mesh-key-v1";
-    let key_bytes = b"test_mesh_shared_key_0123456789ab".to_vec();
-    let pinned_sha = sha256_hex(b"remote-s25-mixtral-specialist-pack");
+    let key_bytes = b"vpqn_mesh_shared_key_0123456789ab".to_vec();
+    let pinned_sha = sha256_hex(b"remote-edge-mixtral-specialist-pack");
 
-    let mut reg = HotExpertRegistry::new(DeviceRamProfile::Pixel7).unwrap();
+    let mut reg = HotExpertRegistry::new(DeviceRamProfile::MidRangeMobile).unwrap();
     reg.add_trusted_key(key_id, key_bytes.clone()).unwrap();
 
-    // reject public IPs / scheme URLs (SSRF fail-closed)
+    // P2-2 regression: reject non-VPQN public IPs / scheme URLs (SSRF fail-closed)
     for bad_addr in [concat!("8.8", ".8.8:8443"), concat!("192.168", ".1.50:8443"), "http://127.0.0.1:8443", "evil.example.com:443"] {
         let ssrf = reg
             .register_mesh_peer(PeerDeviceEndpoint {
@@ -1093,10 +1094,10 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         assert_eq!(ssrf.code, "untrusted_mesh_addr", "must reject {bad_addr}");
     }
 
-    // Register peer holding mixtral_remote over a private mesh endpoint
+    // Register peer a high-memory mobile handset holding mixtral_remote over VPQN mesh endpoint
     reg.register_mesh_peer(PeerDeviceEndpoint {
-        peer_id: "s25-ultra-edge".to_string(),
-        node_kind: PeerNodeKind::S25Ultra,
+        peer_id: "edge-mobile-01".to_string(),
+        node_kind: PeerNodeKind::HighMemoryMobile,
         mesh_addr: concat!("100.64", ".0.12:8443").to_string(),
         bank_id: "mixtral_remote".to_string(),
         family: MoeModelFamily::Mixtral,
@@ -1140,8 +1141,8 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
             rtt_ms,
             ..
         } => {
-            assert_eq!(peer_id, "s25-ultra-edge");
-            assert_eq!(node_kind, PeerNodeKind::S25Ultra);
+            assert_eq!(peer_id, "edge-mobile-01");
+            assert_eq!(node_kind, PeerNodeKind::HighMemoryMobile);
             assert_eq!(selected.len(), 2);
             assert_ne!(selected[0].expert_id, selected[1].expert_id);
             assert_eq!(rtt_ms, 14);
@@ -1202,7 +1203,7 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     );
     let par_path = write_file_bytes(&tmp_par.path, "parity.gguf", &par_bytes);
     let par_sha = sha256_hex(&par_bytes);
-    let mut reg_local = HotExpertRegistry::new(DeviceRamProfile::Pixel7).unwrap();
+    let mut reg_local = HotExpertRegistry::new(DeviceRamProfile::MidRangeMobile).unwrap();
     reg_local.add_trusted_key(key_id, key_bytes.clone()).unwrap();
     let par_manifest = SignedMoeBankManifest::sign_with_key(
         "parity_bank",
@@ -1234,7 +1235,7 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     .unwrap();
     let peer_client = ParityPeerClient {
         peer_model: std::cell::RefCell::new(
-            MoeExpertFrustumStreamer::new(GgufModelFile::open(&par_path).unwrap(), DeviceRamProfile::Pixel7).unwrap(),
+            MoeExpertFrustumStreamer::new(GgufModelFile::open(&par_path).unwrap(), DeviceRamProfile::MidRangeMobile).unwrap(),
         ),
         key_bytes: key_bytes.clone(),
     };
@@ -1301,7 +1302,7 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     assert_eq!(err_unreg.code, "unregistered_mesh_bank");
     assert_eq!(reg.telemetry().remote_rejections, 6);
 
-    // Learned-gate local-vs-peer mathematical parity:
+    // Learned-gate local-vs-peer mathematical parity (independent review parity closure):
     // blk.0.ffn_gate_inp.weight permutation maps hidden [1.0, 2.0, -1.0, 0.5] to experts [2, 3].
     let mut gated_tensors = Vec::new();
     for eid in 0..4usize {
@@ -1343,7 +1344,7 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
     );
     let gated_path = write_file_bytes(&tmp_par.path, "gated_parity.gguf", &gated_bytes);
     let gated_sha = sha256_hex(&gated_bytes);
-    let mut reg_gated_local = HotExpertRegistry::new(DeviceRamProfile::Pixel7).unwrap();
+    let mut reg_gated_local = HotExpertRegistry::new(DeviceRamProfile::MidRangeMobile).unwrap();
     reg_gated_local.add_trusted_key(key_id, key_bytes.clone()).unwrap();
     let gated_manifest = SignedMoeBankManifest::sign_with_key(
         "gated_bank",
@@ -1366,7 +1367,7 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         local_gated.output[0]
     );
 
-    let mut reg_gated = HotExpertRegistry::new(DeviceRamProfile::Pixel7).unwrap();
+    let mut reg_gated = HotExpertRegistry::new(DeviceRamProfile::MidRangeMobile).unwrap();
     reg_gated.add_trusted_key(key_id, key_bytes.clone()).unwrap();
 
     // Path A: PinnedLearnedGates extracted directly from the pinned bank GGUF
@@ -1388,7 +1389,7 @@ fn t08_remote_mesh_expert_routing_hook_and_fail_closed_digests() {
         .unwrap();
     let gated_client = ParityPeerClient {
         peer_model: std::cell::RefCell::new(
-            MoeExpertFrustumStreamer::new(GgufModelFile::open(&gated_path).unwrap(), DeviceRamProfile::Pixel7).unwrap(),
+            MoeExpertFrustumStreamer::new(GgufModelFile::open(&gated_path).unwrap(), DeviceRamProfile::MidRangeMobile).unwrap(),
         ),
         key_bytes: key_bytes.clone(),
     };

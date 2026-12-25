@@ -1027,7 +1027,7 @@ impl WorkerServer {
                 if stream_events {
                     let mut emitter = TurnCheckpointEmitter::new(&turn_id, 0, 4);
                     if let Ok(Some(cp)) =
-                        emitter.emit("Preparing conversation context", now_unix_s())
+                        emitter.emit("Building sovereign context prefix", now_unix_s())
                     {
                         on_line(cp.to_ndjson_event());
                     }
@@ -1066,7 +1066,7 @@ impl WorkerServer {
                 if stream_events {
                     let mut emitter = TurnCheckpointEmitter::new(&turn_id, 0, 4);
                     if let Ok(Some(cp)) =
-                        emitter.emit("Preparing conversation context", now_unix_s())
+                        emitter.emit("Building sovereign context prefix", now_unix_s())
                     {
                         on_line(cp.to_ndjson_event());
                     }
@@ -2209,7 +2209,7 @@ fn parse_unittest_non_pass(output: &str) -> u64 {
     non_pass
 }
 
-/// Require an actual passing test execution (not utility flags or all-skipped suites).
+/// Require an actual passing test execution (not utility flags or all-skipped suites) (XP-01, XP-R2-02, XP-R2-05).
 fn is_verified_test_run(resolved_runner: &str, args: &[String], output: &str) -> bool {
     if args.iter().any(|a| {
         matches!(
@@ -2337,7 +2337,7 @@ fn scrub_sandbox_path_for_display(raw: &str, root: &std::path::Path) -> String {
 }
 
 /// Run `sandbox_test` once and verify the pass summary on the bounded runner output
-/// BEFORE prompt display truncation clips long verbose summaries.
+/// BEFORE prompt display truncation clips long verbose summaries (XP-R3-02).
 fn execute_sandbox_test_with_verified(
     call: &crate::sandbox::AgentToolCall,
     sandbox_dir: Option<&std::path::Path>,
@@ -2513,7 +2513,7 @@ fn canonical_dir_token(raw: &str) -> String {
     }
 }
 
-// Exact CPython 3.13 `unittest` / `unittest discover` long options (no pytest options like --color).
+// Exact CPython 3.13 `unittest` / `unittest discover` long options (no pytest options like --color) (XP-R8-01).
 const UNITTEST_LONG_OPTS: &[&str] = &[
     "--verbose",
     "--quiet",
@@ -2528,7 +2528,7 @@ const UNITTEST_LONG_OPTS: &[&str] = &[
 ];
 
 /// Resolve CPython 3.13 `unittest` / `unittest discover` long options (including unambiguous
-/// `argparse` abbreviations) from a single canonical table.
+/// `argparse` abbreviations) from a single canonical table (XP-R7-01, XP-R8-01).
 fn resolve_unittest_long_opt(name: &str) -> Option<&'static str> {
     if !name.starts_with("--") || name.len() < 3 {
         return None;
@@ -2549,7 +2549,7 @@ fn resolve_unittest_long_opt(name: &str) -> Option<&'static str> {
 }
 
 /// Compress consecutive `*` runs outside `[...]` bracket expressions (including leading `!`/`]`
-/// and treating unclosed `[` as literal), matching CPython 3.13 `fnmatch.translate`.
+/// and treating unclosed `[` as literal), matching CPython 3.13 `fnmatch.translate` (XP-R8-01, XP-R9-01).
 fn collapse_fnmatch_stars(raw: &str) -> String {
     let chars: Vec<char> = raw.chars().collect();
     let n = chars.len();
@@ -2593,7 +2593,7 @@ fn collapse_fnmatch_stars(raw: &str) -> String {
 }
 
 /// Mirror CPython 3.13 `unittest.main._convert_select_pattern` and `fnmatch` wildcard-star
-/// compression outside `[...]` bracket expressions.
+/// compression outside `[...]` bracket expressions (XP-R7-01, XP-R8-01).
 fn canonical_unittest_select_pattern(raw: &str) -> String {
     let wrapped = if raw.contains('*') {
         raw.to_string()
@@ -2837,7 +2837,7 @@ fn canonical_python_test_args(raw_tokens: &[String]) -> String {
         if !after_sep && tok.starts_with('-') {
             extra_flags.insert(tok.to_string());
         } else if is_unittest && subcmd.as_deref() == Some("discover") {
-            // Python argparse assigns each positional left-to-right, overwriting any earlier named flag.
+            // Python argparse assigns each positional left-to-right, overwriting any earlier named flag (XP-R6-02).
             match disc_pos_count {
                 0 => {
                     disc_s = Some(canonical_dir_token(tok));
@@ -3108,7 +3108,7 @@ fn award_verified_tool_xp(
     let Some(dir) = state_dir else {
         return;
     };
-    // Fail closed unless AUG_READONLY_GATE is exact ASCII "0".
+    // Fail closed unless AUG_READONLY_GATE is exact ASCII "0" (XP-04).
     if !crate::daemon::progression::is_exact_zero_gate() {
         return;
     }
@@ -3185,7 +3185,7 @@ fn award_verified_tool_xp(
                 return;
             }
             // Only credit verified docset lessons (never chat-turn self_episodes), require
-            // substantive query-term overlap, and deduplicate by stable record identity.
+            // substantive query-term overlap, and deduplicate by stable record identity (XP-02).
             let Some(doc_path) = docset_path else {
                 return;
             };
@@ -3259,7 +3259,7 @@ fn award_verified_tool_xp(
             if candidates.is_empty() {
                 return;
             }
-            // Select in cascade rank order and credit at most one distinct lesson per returned bullet.
+            // Select in cascade rank order and credit at most one distinct lesson per returned bullet (XP-02, XP-R2-04).
             let raw_recs: Vec<crate::memory_cascade::MemoryRecord> =
                 candidates.iter().map(|(r, _, _)| r.clone()).collect();
             let cascade = crate::memory_cascade::run_memory_cascade(
@@ -3344,7 +3344,7 @@ fn award_verified_tool_xp(
             let Some(steps) = doc.get("steps").and_then(JsonValue::as_array) else {
                 return;
             };
-            // Deduplicate completed steps by semantic goal + title (never step id).
+            // Deduplicate completed steps by semantic goal + title (never step id) (XP-03).
             let mut seen_steps = BTreeSet::new();
             let thread_norm = norm_text(thread_id, true);
             for step in steps {
@@ -3406,7 +3406,7 @@ mod xp_parser_tests {
 
     #[test]
     fn skipped_and_verbose_and_multisummary_parsers() {
-        // entirely skipped unittest or pytest must NOT earn XP.
+        // XP-R2-02: entirely skipped unittest or pytest must NOT earn XP.
         assert!(!is_verified_test_run(
             "python3",
             &svec(&["-m", "unittest", "test_skip.py"]),
@@ -3423,7 +3423,7 @@ mod xp_parser_tests {
             &svec(&["-m", "unittest", "-v", "test_mix.py"]),
             "test_a (test_mix.T.test_a) ... ok\ntest_b (test_mix.T.test_b) ... skipped 'x'\n\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nOK (skipped=1)\n"
         ));
-        // verbose pytest and verbose unittest pass cleanly.
+        // XP-R2-05: verbose pytest and verbose unittest pass cleanly.
         assert!(is_verified_test_run(
             "python3",
             &svec(&["-m", "pytest", "-v", "test_ok.py"]),
@@ -3434,7 +3434,7 @@ mod xp_parser_tests {
             &svec(&["-m", "unittest", "-V"]),
             "Ran 1 test in 0.001s\n\nOK\n"
         ));
-        // Cargo integration tests following 0-test unit crate summary.
+        // XP-R2-05: Cargo integration tests following 0-test unit crate summary.
         let cargo_multi = "\
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\
@@ -3670,7 +3670,7 @@ test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; fini
             canonical_unittest_select_pattern("*test_blue*"),
         );
 
-        // discovery `-p` / `--pattern` / positional pattern collapses star runs
+        // XP-R9-01: discovery `-p` / `--pattern` / positional pattern collapses star runs
         // WITHOUT implicit `*...*` wrapping and preserves bracket expressions.
         let p_def = canonical_tool_dedup(
             "sandbox_test",

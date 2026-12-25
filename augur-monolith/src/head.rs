@@ -1,7 +1,7 @@
 // Copyright 2026 Augmentation AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Mobile policy engine: Panksepp drives, criticality regulation,
+//! Native a mid-range mobile handset / the high-memory handset sovereign head core: Panksepp drives, criticality regulation,
 //! bounded living tick, and jailed read-only tool policy refusing raw shell metachars & symlinks.
 
 use crate::security::assert_isolated_store_path;

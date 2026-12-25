@@ -20,7 +20,7 @@ const PLANES: [&str; 5] = [
     "episodes.jsonl",
     "turns.jsonl",
     "distill_corpus.jsonl",
-    "unified_bus_distill.jsonl",
+    "unified_messagebus_distill.jsonl",
 ];
 const WIDTH: usize = 8;
 const PIN_LIMIT: usize = 4;

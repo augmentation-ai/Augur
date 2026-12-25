@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Zero-dependency security primitives: SHA-256, O_NOFOLLOW/symlink guards,
-//! strict JSON parser/emitter, `AUG_READONLY_GATE=1` enforcement, and origin checks.
+//! strict JSON parser/emitter, `AUG_READONLY_GATE=1` enforcement, and the origin policy origin checks.
 
 use crate::{InferError, Result, ALLOWED_GPT_OSS_MODELS};
 use std::collections::BTreeMap;
@@ -23,7 +23,7 @@ pub const MAX_JSONL_FILE_BYTES: usize = 64 * 1024 * 1024;
 const FNV_OFFSET_BASIS: u64 = 0xCBF2_9CE4_8422_2325;
 const FNV_PRIME: u64 = 0x0100_0000_01B3;
 
-// Precomputed FNV-1a-64 (len, hash) pairs for policy enforcement with zero plaintext .rodata strings.
+// Precomputed FNV-1a-64 (len, hash) pairs for the origin policy policy enforcement with zero plaintext .rodata strings.
 const BANNED_ORIGIN_SUBSTR_HASHES: &[(usize, u64)] = &[
     (8, 0xeca4_8604_5df7_4e1b),
     (4, 0x2cdc_c907_ba36_6496),

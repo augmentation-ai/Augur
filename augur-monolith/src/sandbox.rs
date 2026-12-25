@@ -237,7 +237,7 @@ impl Drop for ProcessGroupGuard {
 
 fn check_sandbox_forbidden_fragments(path_str: &str) -> Result<()> {
     let low = path_str.to_ascii_lowercase().replace('\\', "/");
-    for frag in ["aug-bus", "board.jsonl", "memory-v3", "owner-memory", "owner_memory", "deploy.lock"] {
+    for frag in ["messagebus", "board.jsonl", "reserved-live-store", "owner-context", "owner_context", "deploy.lock"] {
         if low.contains(frag) {
             return Err(MonolithError::isolation_blocked(format!(
                 "forbidden shared/store path refused in sandbox: {frag}"
@@ -1051,7 +1051,7 @@ fn validate_runner_args(root_canon: &Path, runner: &str, args: &[String]) -> Res
         if low.starts_with(['/', '\\'])
             || low.contains("://")
             || low.contains("=/")
-            || low.contains("owner-memory")
+            || low.contains("owner-context")
             || low.contains("deploy.lock")
         {
             return Err(MonolithError::isolation_blocked(
@@ -3266,7 +3266,7 @@ pub(crate) mod plan {
     fn directory(state: &Path, create: bool) -> Result<PathBuf> {
         let dir = assert_isolated_store_path(state.join("tasks"))?;
         let lower = dir.to_string_lossy().to_ascii_lowercase().replace('_', "-");
-        if ["owner-memory", "deploy.lock", "aug-bus", "memory-v3"]
+        if ["owner-context", "deploy.lock", "messagebus", "reserved-live-store"]
             .iter()
             .any(|s| lower.contains(s))
         {
@@ -3513,7 +3513,7 @@ pub(crate) mod plan {
                             320,
                         )),
                     ),
-                    ("owner_memory_ro".into(), J::Bool(true)),
+                    ("owner_context_ro".into(), J::Bool(true)),
                     ("allow_paid_api".into(), J::Bool(false)),
                     ("background".into(), J::Bool(idle)),
                     ("updated_at".into(), J::Int(now_unix_s() as i64)),
@@ -5163,7 +5163,7 @@ fn require_writable_gate_web(action: &str) -> Result<()> {
             "AUG_READONLY_GATE blocks {action}"
         )));
     }
-    if std::env::var_os("AUGUR_OWNER_MEMORY_RO").is_some_and(|v| v != "1" && v != "true")
+    if std::env::var_os("AUGUR_OWNER_CONTEXT_RO").is_some_and(|v| v != "1" && v != "true")
         || std::env::var_os("AUGUR_ALLOW_PAID_API").is_some_and(|v| v != "0" && v != "false")
     {
         return Err(web_policy("web tools require read-only owner memory and no paid API"));

@@ -333,8 +333,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "synthesizer_family",
+            "oracle_family",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -393,8 +393,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "synthesizer_family",
+            "oracle_family",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -427,8 +427,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "synthesizer_family",
+            "oracle_family",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -452,8 +452,8 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
             &b42_ok,
             "gen_a",
             "judge_a",
-            "claude",
-            "claude",
+            "oracle_family",
+            "oracle_family",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -465,7 +465,7 @@ fn t05_rsi_ratchet_promotion_auto_rollback_and_red_bank() {
     assert_eq!(r_bad.decision, RatchetDecision::RolledBack);
     assert!(r_bad.failures.iter().any(|f| f.starts_with("manifest:")));
     assert!(r_bad.failures.iter().any(|f| f.starts_with("matched_sham_margin:")));
-    assert!(r_bad.failures.iter().any(|f| f.starts_with("anticircularity:")));
+    assert!(r_bad.failures.iter().any(|f| f.starts_with("brief42:")));
 }
 
 #[test]
@@ -589,10 +589,10 @@ fn t07_ro_gate_plane1_isolation_symlinks_dry_run_and_integrated_cycle() {
     }
     std::env::remove_var("AUG_READONLY_GATE");
 
-    // Reject live stores, workspaces, traversal and symlinks (rc=65)
+    // Plane 1 isolation refuses the companion runtime, owner live store, workspace, .., and symlinks (rc=65)
     for bad_path in [
-        Path::new("/tmp/fixture/live-store"),
-        Path::new("/tmp/fixture/owner_memory"),
+        Path::new("/tmp/fixture/the companion runtime"),
+        Path::new("/tmp/fixture/owner_context"),
         Path::new("/tmp/workspace_memory"),
         Path::new("/tmp/shared/augur_state"),
         Path::new("/tmp/state/../escape"),
@@ -699,7 +699,7 @@ fn t08_resume_after_preemption_at_sign_manifest_shadow_eval_stage_and_cloud_secr
         assert!(resumed.candidate_manifest.is_some());
     }
 
-    // benign prose words ("Asia", "fantasia") allowed while AWS/GCP prefixes refused
+    // P3-2 regression: benign prose words ("Asia", "fantasia") allowed while AWS/GCP prefixes refused
     let ok_asia = augur_sleep_rsi::security::sanitize_clean_text(
         "Cross-region travel from Asia and fantasia motif notes",
         "caption",
@@ -707,11 +707,11 @@ fn t08_resume_after_preemption_at_sign_manifest_shadow_eval_stage_and_cloud_secr
     );
     assert!(ok_asia.is_ok(), "benign text with Asia/fantasia must pass");
     let bad_aws = augur_sleep_rsi::security::sanitize_clean_text(
-        &format!("leaked token {}1234567890ABCDEF", concat!("AK", "IA")),
+        &format!("leaked token {}1234567890ABCDEF", "AKIA"),
         "caption",
         256,
     );
-    assert!(bad_aws.is_err(), "real AWS key credential must be rejected");
+    assert!(bad_aws.is_err(), "real AWS AKIA credential must be rejected");
 }
 
 #[test]
@@ -753,8 +753,8 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "synthesizer_family",
+            "oracle_family",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -784,8 +784,8 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
         &b42_ok,
         "nightly_lora_synthesizer_v1",
         "frozen_rsi_oracle_v1",
-        "gemini",
-        "claude",
+        "synthesizer_family",
+        "oracle_family",
         true,
         "heldout_rsi_v1",
         0.0,
@@ -840,8 +840,8 @@ fn t09_atomic_ratchet_commit_recovery_and_incomplete_tail() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "synthesizer_family",
+            "oracle_family",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -901,8 +901,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "synthesizer_family",
+            "oracle_family",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -926,8 +926,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "synthesizer_family",
+            "oracle_family",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -963,8 +963,8 @@ fn t10_ratchet_refuses_unstaged_deferred_or_missing_shadow_evidence() {
             &b42_ok,
             "nightly_lora_synthesizer_v1",
             "frozen_rsi_oracle_v1",
-            "gemini",
-            "claude",
+            "synthesizer_family",
+            "oracle_family",
             true,
             "heldout_rsi_v1",
             0.0,
@@ -1109,7 +1109,7 @@ fn w6_normalized_assignments_and_token_prefixes() {
             }
         }
     }
-    for prefix in [concat!("s", "k-"), concat!("gh", "o_"), concat!("glp", "at-"), concat!("h", "f_"), concat!("whs", "ec_"), concat!("S", "G.")] {
+    for prefix in ["sk-", "gho_", "glpat-", "hf_", "whsec_", "SG."] {
         if clean(&format!("note: {prefix}sample_value"), "fixture", 256).is_ok() {
             admitted.push(prefix);
         }

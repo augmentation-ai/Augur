@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Liquid weight kernels (`base_groups` int4/2-bit + `1.58-bit T-MAC` + `rank-N SVD LoRA`)
-//! and `O(top_k)` mmap-streaming `MoeBundle` reader for `moe-3d` packs.
+//! and `O(top_k)` mmap-streaming `MoeBundle` reader for `augur-cpu-ripper` `moe-3d` packs.
 
 use crate::mmap::{FileStatFingerprint, MmapFile};
 use crate::security::{
@@ -3125,7 +3125,7 @@ impl MoeBundle {
     }
 
     /// Opens an assembled `augur.cpu-ripper-moe-shard/1` bundle lazily:
-    /// verifies `SHA256SUMS`, `shard_manifest.json`, model origin/provenance, and parted JSONL
+    /// verifies `SHA256SUMS`, `shard_manifest.json`, `the origin policy` origin/provenance, and parted JSONL
     /// metadata indices while opening **zero** `experts/layer_XXXX/expert_XXXX.bin` files upfront.
     pub fn open_verified(
         bundle_dir: &Path,
@@ -3457,7 +3457,7 @@ impl MoeBundle {
             Ok(())
         })?;
 
-        // Index liquid_blocks line offsets and verify provenance upfront.
+        // Index liquid_blocks line offsets and verify the origin policy provenance upfront.
         stream_parted_jsonl_lines(&clean, "liquid_blocks", blocks_parts, &sums_map, |part_idx, off, len, line| {
             let v = strict_json_parse(line)?;
             if v.get("schema_version").and_then(|x| x.as_str()) != Some(SCHEMA_LIQUID_BLOCK) {

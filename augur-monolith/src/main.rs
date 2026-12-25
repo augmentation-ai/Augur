@@ -153,7 +153,7 @@ fn configure_voice(
             );
         }
         for (key, expected) in [
-            ("owner_memory_ro", true),
+            ("owner_context_ro", true),
             ("allow_paid_api", false),
             ("enabled", true),
         ] {
@@ -184,12 +184,12 @@ fn configure_voice(
         }
     }
     if live || path.is_some() {
-        if env::var_os("AUGUR_OWNER_MEMORY_RO").is_some_and(|v| v != "1" && v != "true")
+        if env::var_os("AUGUR_OWNER_CONTEXT_RO").is_some_and(|v| v != "1" && v != "true")
             || env::var_os("AUGUR_ALLOW_PAID_API").is_some_and(|v| v != "0" && v != "false")
         {
             return Err(invalid());
         }
-        vars.insert("AUGUR_OWNER_MEMORY_RO", "1".into());
+        vars.insert("AUGUR_OWNER_CONTEXT_RO", "1".into());
         vars.insert("AUGUR_ALLOW_PAID_API", "0".into());
         let timeout = "AUGUR_STARTUP_LLM_TIMEOUT_S";
         if let Some(raw) = vars
@@ -269,7 +269,7 @@ fn main() {
             let _ = st.living_tick(0.5);
             let m = head_status_map(&st);
             println!(
-                "{{\"device\":\"pixel7\",\"readonly_gated\":{},\"head\":{}}}",
+                "{{\"device\":\"mid_range_mobile\",\"readonly_gated\":{},\"head\":{}}}",
                 is_readonly_gated(),
                 JsonValue::Object(m).to_json_string()
             );
@@ -483,7 +483,7 @@ fn main() {
             }
             let Some(summary_text) = summary.filter(|s| !s.trim().is_empty()) else {
                 eprintln!(
-                    "usage: augur outreach --summary <text> [--thread <thr_...>] [--category <cat>] [--urgent] [--write-dir <dir>] [--live|--dry-run] [--http-url <url> [--token-file <path>] | --delivery-bin <path>]"
+                    "usage: augur outreach --summary <text> [--thread <id>] [--category <cat>] [--urgent] [--write-dir <dir>] [--live|--dry-run] [--http-url <url> [--token-file <path>] | --delivery-bin <path>]"
                 );
                 std::process::exit(2);
             };
@@ -1119,7 +1119,7 @@ fn main() {
                 eprintln!("spine-cycle arg error: {err_msg}");
                 64
             } else {
-                let bp = board_path.unwrap_or_else(|| PathBuf::from("/tmp/aug-bus/board.jsonl"));
+                let bp = board_path.unwrap_or_else(|| PathBuf::from("/tmp/messagebus/board.jsonl"));
                 let sd = state_dir.unwrap_or_else(|| PathBuf::from("/tmp/augur-spine-cycle-state"));
                 match resolve_configured_spine_dir(spine_dir.as_deref()).and_then(|sp| {
                     run_spine_learning_cycle(&SpineCycleConfig {

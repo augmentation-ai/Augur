@@ -1,4 +1,4 @@
-"""Generate paired trials, compute McNemar p-values and bootstrap intervals, and verify receipts from scripted tools."""
+"""Deterministic Gate 1 & Gate 4 paired A/B TSV generation, exact McNemar p, bootstrap CI, and scripted-tool receipt verification."""
 from __future__ import annotations
 
 import hashlib
@@ -9,12 +9,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-DEFAULT_RECEIPTS_PATH = Path(__file__).resolve().parent / "fixtures" / "scripted_receipts.json"
+DEFAULT_RECEIPTS_PATH = Path(__file__).resolve().parent / "fixtures" / "stats_receipts.json"
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
-class ScriptedReceiptError(RuntimeError):
-    """Fail-closed error raised when a receipt from scripted tools is missing or mismatched."""
+class StatsReceiptError(RuntimeError):
+    """Fail-closed error raised when a scripted-tool receipt is missing or mismatched."""
 
 
 def build_gate1_tsvs(mode: str = "positive", n_items: int = 120) -> tuple[str, str, int]:
@@ -133,40 +133,40 @@ def paired_tsv_metrics(
     }
 
 
-def load_verified_scripted_receipt_record(
+def load_verified_stats_receipt_record(
     gate_key: str,
     a_tsv: str,
     b_tsv: str,
     receipts_path: Path = DEFAULT_RECEIPTS_PATH,
 ) -> dict[str, Any]:
-    """Fail-closed lookup binding Gate 1/4 TSV inputs to recorded real receipt from scripted toolss."""
+    """Fail-closed lookup binding Gate 1/4 TSV inputs to recorded real scripted-tool receipts."""
     input_sha = hashlib.sha256(
         json.dumps({"a_tsv": a_tsv, "b_tsv": b_tsv}, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     if not receipts_path.is_file():
-        raise ScriptedReceiptError(f"missing ledger for scripted tools: {receipts_path}")
+        raise StatsReceiptError(f"missing scripted-tool receipts ledger: {receipts_path}")
     try:
         doc = json.loads(receipts_path.read_text(encoding="utf-8"))
     except Exception as exc:
-        raise ScriptedReceiptError(f"corrupt ledger for scripted tools: {exc}") from exc
+        raise StatsReceiptError(f"corrupt scripted-tool receipts ledger: {exc}") from exc
     if not isinstance(doc, dict):
-        raise ScriptedReceiptError("ledger for scripted tools must be a JSON object")
+        raise StatsReceiptError("scripted-tool receipts ledger must be a JSON object")
     entry = doc.get(gate_key)
     if not isinstance(entry, dict):
-        raise ScriptedReceiptError(f"missing entry in receipts from scripted tools for {gate_key!r}")
+        raise StatsReceiptError(f"missing scripted-tool receipt entry for {gate_key!r}")
     if entry.get("input_bundle_sha256") != input_sha:
-        raise ScriptedReceiptError(f"input hash mismatch for scripted tools for {gate_key!r}: expected {entry.get('input_bundle_sha256')!r}, got {input_sha!r}")
-    receipt_sha = str(entry.get("scripted_tool_receipt_sha256", ""))
+        raise StatsReceiptError(f"scripted-tool input bundle hash mismatch for {gate_key!r}: expected {entry.get('input_bundle_sha256')!r}, got {input_sha!r}")
+    receipt_sha = str(entry.get("stats_receipt_sha256", ""))
     if not _HEX64_RE.fullmatch(receipt_sha):
-        raise ScriptedReceiptError(f"invalid SHA-256 in receipt from scripted tools for {gate_key!r}")
+        raise StatsReceiptError(f"invalid scripted-tool receipt sha256 for {gate_key!r}")
     return entry
 
 
-def load_verified_scripted_receipt(
+def load_verified_stats_receipt(
     gate_key: str,
     a_tsv: str,
     b_tsv: str,
     receipts_path: Path = DEFAULT_RECEIPTS_PATH,
 ) -> str:
-    """Bind Gate 1/4 TSV inputs to recorded receipts from scripted tools."""
-    return str(load_verified_scripted_receipt_record(gate_key, a_tsv, b_tsv, receipts_path)["scripted_tool_receipt_sha256"])
+    """Bind Gate 1/4 TSV inputs to recorded real scripted-tool falsify/paired_delta receipts (fail-closed)."""
+    return str(load_verified_stats_receipt_record(gate_key, a_tsv, b_tsv, receipts_path)["stats_receipt_sha256"])

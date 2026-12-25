@@ -248,10 +248,10 @@ fn hard_errors() {
         );
     };
     for path in [
-        "owner-memory",
+        "owner-context",
         "DEPLOY.lock",
-        "aug-bus",
-        "memory-v3",
+        "messagebus",
+        "reserved-live-store",
         "linked/x",
     ] {
         fatal(&[WRITE, &WRITE.replace("calc.py", path)]);
@@ -263,10 +263,10 @@ fn hard_errors() {
     fatal(&[WRITE, &RUN.replace("sandbox_test", "unknown")]);
     fatal(&[WRITE, &RUN.replace("python3", "/bin/sh")]);
     for bad in [
-        "owner-memory",
-        "memory-v3",
+        "owner-context",
+        "reserved-live-store",
         "DEPLOY.lock",
-        "aug-bus",
+        "messagebus",
         "board.jsonl",
         "/etc/passwd",
         "/bin/sh",
@@ -295,11 +295,11 @@ fn hard_errors() {
         "https://api.openai.com",
         "https://example.com/etc/passwd",
         concat!("http://169.254", ".169.254"),
-        "https://example.com/owner-memory",
+        "https://example.com/owner-context",
         "https://example.com/bin/sh",
         "https://example.com/DEPLOY.lock",
-        "https://example.com/memory-v3",
-        "https://example.com/aug-bus",
+        "https://example.com/the protected store",
+        "https://example.com/messagebus",
     ] {
         fatal(&[WRITE, &WEB.replace("https://example.com", bad)]);
     }

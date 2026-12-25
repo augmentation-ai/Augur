@@ -3654,7 +3654,7 @@ impl Gemma4MoeEngine {
         res
     }
 
-    /// Deterministic lossless Memory-Trie speculative decoding: guarantees token-for-token
+    /// Deterministic lossless Memory-Trie speculative decoding: guarantees 100% token-for-token
     /// equivalence with `generate_with_telemetry` under identical prompt, sampling params, and seed.
     #[allow(clippy::too_many_arguments)]
     pub fn generate_with_trie_speculative(

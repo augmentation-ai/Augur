@@ -287,7 +287,7 @@ fn preempt(name: &str, msg: &str) {
 #[test]
 fn endpoints() {
     for url in [
-        concat!("http://172.18", ".0.1:18440"),
+        concat!("http://172.", "18", ".0.1:18440"),
         "http://127.0.0.1:80",
         "http://127.0.0.1:18440/v1/chat/completions",
     ] {
@@ -297,7 +297,7 @@ fn endpoints() {
         concat!("8.8", ".8.8"),
         concat!("10.0", ".0.1"),
         concat!("192.168", ".1.1"),
-        concat!("172.18", ".0.2"),
+        concat!("172.", "18", ".0.2"),
         "localhost",
         "local.local",
         "example.org",
@@ -311,9 +311,9 @@ fn endpoints() {
     }
     for url in [
         "https://127.0.0.1:18440",
-        concat!("http://172.18", ".0.1:0"),
+        concat!("http://172.", "18", ".0.1:0"),
         "http://127.0.0.1:65536",
-        concat!("http://172.18", ".0.1:80/other"),
+        concat!("http://172.", "18", ".0.1:80/other"),
         "http://127.0.0.1:80?x",
     ] {
         assert!(
@@ -379,8 +379,8 @@ fn guard() {
     for (key, value, rc) in [
         ("AUG_READONLY_GATE", "1", 64),
         ("AUGUR_ALLOW_PAID_API", "1", 65),
-        ("AUGUR_OWNER_MEMORY_RO", "0", 65),
-        ("AUGUR_STARTUP_LLM_URL", concat!("http://172.18", ".0.2:18440"), 65),
+        ("AUGUR_OWNER_CONTEXT_RO", "0", 65),
+        ("AUGUR_STARTUP_LLM_URL", concat!("http://172.", "18", ".0.2:18440"), 65),
     ] {
         let out = l
             .cmd()

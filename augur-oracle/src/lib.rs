@@ -170,7 +170,7 @@ fn heldout(s: &Value) -> Value {
     json!({"passed":true,"reason":"ok","delta_over_shuffled_null":decimal(score-null)})
 }
 /// Evaluate all four prerequisites without writing records or returning input content.
-pub fn evaluate_anticircularity(s: &Value) -> Value {
+pub fn evaluate_brief42_anticircularity(s: &Value) -> Value {
     let names = [
         "rule1_low_lexical_overlap",
         "rule2_independent_judge",
@@ -202,7 +202,7 @@ pub fn evaluate_anticircularity(s: &Value) -> Value {
 #[test]
 fn promotion() {
     let s = json!({"items":[{"query":"Why cobalt?","gold":"amber"}],"generator_id":"a","judge_id":"b","writes_facts":false,"updates_retrieval_weights":true,"frozen_real_heldout":true,"heldout_split_id":"sealed","candidate_score":0.6,"shuffled_gold_null_score":0.5});
-    assert_eq!(evaluate_anticircularity(&s)["passed"], true);
+    assert_eq!(evaluate_brief42_anticircularity(&s)["passed"], true);
     for (k, v) in [
         ("items", json!([{"query":"the","gold":"a"}])),
         ("items", json!([{"query":"Ｓtraße 日","gold":"strasse 日"}])),
@@ -216,7 +216,7 @@ fn promotion() {
         let mut bad = s.clone();
         bad[k] = v;
         assert_eq!(
-            evaluate_anticircularity(&bad)["passed"],
+            evaluate_brief42_anticircularity(&bad)["passed"],
             false,
             "{k}"
         );

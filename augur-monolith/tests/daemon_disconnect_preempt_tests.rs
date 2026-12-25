@@ -335,7 +335,7 @@ fn isolation() {
 fn denylist() {
     use augur::worker::{WorkerConfig, WorkerServer};
     let l = Lab::new();
-    for name in ["owner-memory", "deploy.lock", "aug-bus", "memory-v3"] {
+    for name in ["owner-context", "deploy.lock", "messagebus", "reserved-live-store"] {
         let cfg = WorkerConfig {
             state_dir: Some(l.dir.join(name)),
             max_steps: Some(1),

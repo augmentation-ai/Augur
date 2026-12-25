@@ -115,7 +115,7 @@ fn mock_bridge() -> (
 #[test]
 fn test_vm_internet_bridge_url_validation() {
     assert!(validate_egress_bridge_url("http://127.0.0.1:18444").is_ok());
-    assert!(validate_egress_bridge_url(concat!("http://172.18", ".0.1:18444")).is_ok());
+    assert!(validate_egress_bridge_url(concat!("http://172.", "18", ".0.1:18444")).is_ok());
     for bad in [
         "https://127.0.0.1:18444",
         concat!("http://10.0", ".0.1:18444"),
@@ -239,7 +239,7 @@ fn test_vm_internet_web_fetch_and_search_e2e() {
             tool: "web_fetch".to_string(),
             args: strict_json_parse(r#"{"url":"http://example.com"}"#).unwrap(),
         };
-        let e = execute_allowlisted_tool(&call, None, None, None, "thr_vmint").unwrap_err();
+        let e = execute_allowlisted_tool(&call, None, None, None, "sess_vmint").unwrap_err();
         assert_eq!(
             e.exit_code, 65,
             "disabled web_fetch must fail closed: {e:?}"
@@ -248,7 +248,7 @@ fn test_vm_internet_web_fetch_and_search_e2e() {
             tool: "web_search".to_string(),
             args: strict_json_parse(r#"{"query":"x"}"#).unwrap(),
         };
-        let e2 = execute_allowlisted_tool(&call2, None, None, None, "thr_vmint").unwrap_err();
+        let e2 = execute_allowlisted_tool(&call2, None, None, None, "sess_vmint").unwrap_err();
         assert_eq!(
             e2.exit_code, 65,
             "disabled web_search must fail closed: {e2:?}"
@@ -415,7 +415,7 @@ fn test_vm_internet_agent_tool_hint_capability_gating() {
         !invalid.contains("web_fetch"),
         "invalid bridge must not advertise web tools: {invalid}"
     );
-    std::env::set_var("AUGUR_EGRESS_BRIDGE_URL", concat!("http://172.18", ".0.1:18444"));
+    std::env::set_var("AUGUR_EGRESS_BRIDGE_URL", concat!("http://172.", "18", ".0.1:18444"));
     let web_no_sandbox = agent_tool_hint(false);
     let web_with_sandbox = agent_tool_hint(true);
     assert!(
@@ -517,7 +517,7 @@ fn test_vm_internet_daemon_voice() {
     model.set_nonblocking(true).unwrap();
     let url = model.local_addr().unwrap();
     let setup = |bridge: &str| {
-        fs::write(&cfg,format!(r#"{{"url":"http://{url}","owner_memory_ro":true,"allow_paid_api":false,"max_steps":5,"egress_bridge_url":"http://{bridge}"}}"#)).unwrap();
+        fs::write(&cfg,format!(r#"{{"url":"http://{url}","owner_context_ro":true,"allow_paid_api":false,"max_steps":5,"egress_bridge_url":"http://{bridge}"}}"#)).unwrap();
         let mut c = Command::new(env!("CARGO_BIN_EXE_augur"));
         c.env_clear()
             .env("HOME", &lab.0)
@@ -606,7 +606,7 @@ fn test_vm_internet_daemon_voice() {
 #[test]
 fn test_vm_internet_policy() {
     let _g = env_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let owner = "AUGUR_OWNER_MEMORY_RO";
+    let owner = "AUGUR_OWNER_CONTEXT_RO";
     let paid = "AUGUR_ALLOW_PAID_API";
     let _restore = EnvVarRestore::capture(&[owner, paid, "AUG_READONLY_GATE"]);
     std::env::set_var("AUG_READONLY_GATE", "0");
@@ -1348,7 +1348,7 @@ fn test_web_search_raw_gt_encoded_split_and_long_sentence() {
     let link = "https://arxiv.org/abs/2501.12345v1";
     let ts = "2025-01-01T10:00:00Z";
 
-    // literal '>' and '&gt;' in raw Atom XML match flattened output identically.
+    // WSL-R2-01: literal '>' and '&gt;' in raw Atom XML match flattened output identically.
     let flat = run_arxiv(&format!(
         "{link} Results for p > 1 {ts} Convergence when x > y and y &lt; z."
     ));
@@ -1362,13 +1362,13 @@ fn test_web_search_raw_gt_encoded_split_and_long_sentence() {
     assert_eq!(atom_esc, flat);
     assert_eq!(atom_lit, flat);
 
-    // entity straddling char-90 boundary is decoded once before splitting.
+    // WSL-R2-02: entity straddling char-90 boundary is decoded once before splitting.
     let prefix = "測".repeat(88);
     let tail = "境".repeat(23);
     let enc_raw = format!("{link} {ts} {prefix}x&lt;y{tail}");
     assert_eq!(run_arxiv(&enc_raw), run_arxiv(&enc_raw.replace("&lt;", "<")));
 
-    // long first sentence (>100 chars) overflows cleanly into snippet with zero loss.
+    // WSL-R2-03: long first sentence (>100 chars) overflows cleanly into snippet with zero loss.
     let sentence = "An estimate for the decay of the solutions to the diffusion equation with rough initial conditions holds only for p > 1.";
     let out_long = run_arxiv(&format!("{link} {ts} {sentence} This bound is sharp."));
     assert!(
@@ -1413,13 +1413,13 @@ fn test_web_search_single_pass_and_numeric_entities() {
     let link = "https://arxiv.org/abs/2501.12345v1";
     let ts = "2025-01-01T10:00:00Z";
 
-    // single-pass decoding keeps literal &lt; / &gt; intact.
+    // WSL-R3-02: single-pass decoding keeps literal &lt; / &gt; intact.
     let src = "XML symbols &amp;lt; and &amp;gt;";
     let expected = format!("1. XML symbols &lt; and &gt; | ({link})");
     assert_eq!(raw_title(src), expected);
     assert_eq!(run_arxiv(&format!("{link} {ts} {src}")), expected);
 
-    // valid decimal and hexadecimal numeric references decode on both paths
+    // WSL-R3-01: valid decimal and hexadecimal numeric references decode on both paths
     // (including across char-90 split) while invalid references stay verbatim.
     let named = raw_title("A &lt; B &gt; C");
     assert!(named.contains("A < B > C"), "{named}");

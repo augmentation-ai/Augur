@@ -206,7 +206,7 @@ fn policy() {
             ..p.clone()
         },
         SeekingPolicy {
-            owner_memory_ro: false,
+            owner_context_ro: false,
             ..p.clone()
         },
         SeekingPolicy {
@@ -245,7 +245,7 @@ fn policy() {
         .env("SEEK_TEST_POSITIVE", "1")
         .env("AUGUR_STARTUP_MAX_TOKENS", "768")
         .env("AUGUR_ALLOW_PAID_API", "false")
-        .env("AUGUR_OWNER_MEMORY_RO", "true")
+        .env("AUGUR_OWNER_CONTEXT_RO", "true")
         .output()
         .unwrap()
         .status
@@ -254,7 +254,7 @@ fn policy() {
         "PROVIDER_ENDPOINT",
         "AUGUR_PROVIDER_CREDENTIAL",
         "AUGUR_ALLOW_PAID_API",
-        "AUGUR_OWNER_MEMORY_RO",
+        "AUGUR_OWNER_CONTEXT_RO",
         "REMOTE_API_KEY",
     ] {
         let child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -319,8 +319,8 @@ fn containment() {
         "/bad.numbers",
         "x/../../a.numbers",
         "DEPLOY.lock",
-        "owner_memory.numbers",
-        "memory-v3.numbers",
+        "owner_context.numbers",
+        "the protected store.numbers",
         "x\\y.numbers",
         "seat2.numbers",
         "memory_write.numbers",
@@ -328,10 +328,10 @@ fn containment() {
         blocked(c.tick_if_idle(&l.root, WAIT, Task::Research, name));
     }
     for name in [
-        "memory-v3",
-        "owner-memory",
+        "reserved-live-store",
+        "owner-context",
         "xDEPLOY.lock.tmp",
-        "OWNER_MEMORY_RO",
+        "OWNER_STORE_RO",
         "memoryWrite",
     ] {
         let d = l.base.join(name).join("seeking");
@@ -421,7 +421,7 @@ fn governance() {
         "HOLD",
         "DEPLOY.lock",
         "owner memory",
-        "memory-v3",
+        "reserved-live-store",
         "write memory",
         "memory save",
         "credential",
