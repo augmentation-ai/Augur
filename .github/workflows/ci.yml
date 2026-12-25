@@ -88,6 +88,7 @@ jobs:
 
       - name: Cargo test --locked on self-contained Apache-2.0 crates
         run: |
+          umask 022
           for manifest in \
             augur-embodiment-sdk/Cargo.toml \
             augur-moe-mmap/Cargo.toml \
