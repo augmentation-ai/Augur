@@ -4,11 +4,9 @@
   ],
   "model_type": "augur_liquid_moe",
   "runtime": "augur",
-  "runtime_version": "0.2.1",
-  "bundled_model": "openai/gpt-oss-120b",
-  "bundle_path": "models/gpt-oss-120b-packed",
-  "license": "other",
-  "weights_license": "Apache-2.0",
+  "runtime_version": "0.5.0",
+  "license": "Apache-2.0",
+  "weights_distribution": "external-upstream",
   "homepage": "https://augmentationai.com",
   "repository": "https://github.com/augmentation-ai/Augur"
 }

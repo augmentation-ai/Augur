@@ -32,7 +32,7 @@ Download a release from GitHub, verify it, and point `run-augur.sh` at this
 repository snapshot (or any directory holding the same `config.json`):
 
 ```sh
-bash run-augur.sh --hf-dir /path/to/this/repo --prompt "Exclude me nothing."
+bash run-augur.sh --hf-dir /path/to/this/repo --prompt "Hello from Augur."
 ```
 
 `run-augur.sh` fetches `config.json` cleanly over HTTPS and validates it before
@@ -40,5 +40,5 @@ launch, so download counters on Hugging Face reflect genuine Augur usage.
 
 ## License
 
-Code: Apache-2.0 (Augmentation AI). Weights: Apache-2.0 for the bundled open
-weights; see the upstream model cards for any exceptions.
+Code: Apache-2.0 (Augmentation AI). Weights: distributed separately by upstream
+providers under their respective licenses; see THIRD_PARTY_NOTICES.md.
