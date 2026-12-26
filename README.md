@@ -12,38 +12,23 @@ On Linux x86_64, download the worker and checksums from the same release. Verify
 set -eu
 base=https://github.com/augmentation-ai/Augur/releases/download/v0.5.0
 curl -fsSLO "$base/SHA256SUMS"
+echo "af36c78692e6e753b11a1a5ea60f4b2d3afb925559155562a5beb7880577dd21  SHA256SUMS" | sha256sum -c -
 curl -fsSLO "$base/augur"
 grep -F '  augur' SHA256SUMS | grep '  augur$' | sha256sum -c -
 chmod u+x augur
 ./augur --version
 ```
 
-The worker is one component. Select an inference engine for your model, then obtain compatible weights under their separate terms. The v0.5.0 release adds the embodiment SDK to the [v0.4.0 runtime](https://github.com/augmentation-ai/Augur/releases/tag/v0.4.0).
+The worker in suite v0.5.0 reports its own component version, `augur 0.1.0`. This check starts no model. Select an inference engine for your model, then obtain compatible weights under their separate terms. The v0.5.0 release adds the embodiment SDK to the [v0.4.0 runtime](https://github.com/augmentation-ai/Augur/releases/tag/v0.4.0).
 
 | Layer | Job |
 | --- | --- |
 | Worker | Holds the session, runs scripted tools and streams the reply. |
 | Router | Selects a configured engine and handles streaming or fallback. |
 | Engines | Run dense and mixture-of-experts models, including a local 26B path. |
-| Memory | Pair with [augmem](https://github.com/augmentation-ai/augmem) to carry decisions between sessions. |
+| Memory | Use a separate memory service to carry decisions between sessions. |
 
-**One data point.** The 26B run below measured 0.75 to 1.06 tokens per second on a 61 GiB CPU host. Prompt, model and hardware matter. The videos compress elapsed time and include other providers.
-
-## Demo showcase
-
-[![Six models repair one Rust bug](https://i.ytimg.com/vi/JrXZK6kx014/hqdefault.jpg)](https://youtu.be/JrXZK6kx014)
-
-**[Six models repair one Rust bug](https://youtu.be/JrXZK6kx014)**  
-Augur, Neon, MiniMax, Z.ai, Astra and DeepSeek work through a packet rollover bug. Follow a changed rule into the fix, 12 passing tests and an independent check of 458,752 cases.
-
-[![One bakery, four assistants](https://i.ytimg.com/vi/M8pCfC6Hpy8/hqdefault.jpg)](https://youtu.be/M8pCfC6Hpy8)
-
-**[One bakery, four assistants](https://youtu.be/M8pCfC6Hpy8)**  
-Save a flower preference and a flour order, change both, then open a fresh chat. Watch it find white orchids and Valley Flour and decline to invent a phone number.
-
-[Original v0.1.0 Live Hub Demo](https://github.com/augmentation-ai/augmem/releases/download/v0.1.0/augmem-v0.1.0-live-hub-demo.mp4) | Three clients share a store and revisit a decision.
-
-The films replay isolated work in the Console. The bakery uses synthetic data and a relevance filter. Reminders, messages, sign-in and the device map are illustrations. The Rust repair is a learning candidate. The films do not measure network speed or train model weights.
+**One data point.** The 26B run below measured 0.75 to 1.06 tokens per second on a 61 GiB CPU host. Prompt, model and hardware matter.
 
 If this saves you setup time, [star Augur on GitHub](https://github.com/augmentation-ai/Augur) and share your use case.
 
@@ -84,7 +69,19 @@ All throughput figures below were measured directly on real open weights on a 61
 
 ## Build & Verify Offline
 
-Requires a stable Rust toolchain, Cargo, Python 3.11+, Node.js (with `ajv`), and `shellcheck`:
+Use a current stable Rust toolchain, Cargo, Python 3.11+, Node.js with npm, Bash and ShellCheck. On a connected build machine, first populate the Cargo cache and install Ajv 8 outside the source tree. Run these commands from the repository root in the same shell.
+
+```sh
+set -eu
+deps=$(mktemp -d)
+npm install --prefix "$deps" --ignore-scripts --no-save ajv@8
+export AUGUR_AJV2020_PATH="$deps/node_modules/ajv/dist/2020.js"
+for crate in monolith liquid-core gemma4-infer gemma4-moe-infer gpt-oss-moe neuron-index embodiment-sdk; do
+  cargo fetch --locked --manifest-path "augur-$crate/Cargo.toml"
+done
+```
+
+Continue offline after the dependencies are present. Keep the environment variable set for the schema checks.
 
 ```sh
 cargo check --manifest-path augur-monolith/Cargo.toml --all-targets --offline --locked
