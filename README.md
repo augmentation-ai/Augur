@@ -1,5 +1,8 @@
 # Augur
 
+[![Augur v0.5.0 Apache-2.0](https://img.shields.io/badge/Augur-v0.5.0%20Apache--2.0-1967ac.svg)](https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0)
+[![Verification Briefs](https://img.shields.io/badge/Verification-Briefs-1967ac.svg)](https://augmentationai.com/security/#verification)
+
 Run an agent on your CPU. Augur combines a Rust worker, a streaming router and local inference engines. A request can stay on the current machine or use a configured peer.
 
 [Get v0.5.0](https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0) | [Build and verify](#build--verify-offline) | [Read the license](https://github.com/augmentation-ai/Augur/blob/main/LICENSE)
@@ -118,3 +121,9 @@ bash run-augur.sh --help   # HF config fetch + launch helper
 ## License & Attribution
 
 Augur is licensed under the [Apache License, Version 2.0](LICENSE). Retain applicable attribution from [NOTICE](NOTICE) when redistributing under Section 4. Upstream model weights are obtained separately under their respective terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Community and related projects
+
+[Website](https://augmentationai.com/) | [Docs](https://augmentationai.com/docs/) | [Changelog](https://augmentationai.com/changelog/) | [X @Augmemory](https://x.com/Augmemory) | [YouTube @AugTeam-v5z](https://www.youtube.com/@AugTeam-v5z)
+
+[augmem](https://github.com/augmentation-ai/augmem) | [VPQN](https://github.com/augmentation-ai/VPQN) | [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.augmentation-ai%2Faugmem/versions/latest) | [GitHub MCP](https://github.com/mcp) | [PyPI client](https://pypi.org/project/augmem/)
