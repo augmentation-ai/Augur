@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-check:
+    name: Rust Check (${{ matrix.crate }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        crate:
+          - augur-embodiment-sdk
+          - augur-gemma4-infer
+          - augur-gemma4-moe-infer
+          - augur-gpt-oss-moe
+          - augur-liquid-core
+          - augur-memcodec
+          - augur-mesh-bus
+          - augur-moe-mmap
+          - augur-monolith
+          - augur-nemotron-moe
+          - augur-neuron-index
+          - augur-oracle
+          - augur-sleep-rsi
+    defaults:
+      run:
+        working-directory: ${{ matrix.crate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ matrix.crate }}
+      - run: cargo check --all-targets --locked
+
+  rust-unit-tests:
+    name: Rust Unit Tests (${{ matrix.crate }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        crate:
+          - augur-embodiment-sdk
+          - augur-mesh-bus
+          - augur-moe-mmap
+          - augur-neuron-index
+    defaults:
+      run:
+        working-directory: ${{ matrix.crate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ matrix.crate }}
+      - run: cargo test --locked
+
+  python-checks:
+    name: Stage-0 Unit Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -IB -m unittest discover -s stage0/tests -p 'test_*.py'
