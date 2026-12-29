@@ -7,6 +7,18 @@ Run an agent on your CPU. Augur combines a Rust worker, a streaming router and l
 
 [Get v0.5.0](https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0) | [Build and verify](#build--verify-offline) | [Read the license](https://github.com/augmentation-ai/Augur/blob/main/LICENSE)
 
+## Quick install
+
+**Available now on Linux x86_64.** Use the [verified first run](#first-run)
+below for [Augur v0.5.0](https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0).
+On Windows x64, use a Linux x64 distribution under WSL2.
+
+**Staged for release.** After publication, use `pip install augur-ai`,
+`uvx augur-ai --version` or `npx augur-ai --version`. The console command
+is `augur`. Avoid the unrelated `augur` registry package. See
+[INSTALL.md](INSTALL.md) for package status, shell and PowerShell installers,
+source builds, offline use, Docker and Homebrew.
+
 ## First run
 
 On Linux x86_64, download the worker and checksums from the same release. Verify the file before running it.

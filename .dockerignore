@@ -1,0 +1,6 @@
+**
+!scripts/
+scripts/*
+!scripts/install.sh
+!LICENSE
+!NOTICE

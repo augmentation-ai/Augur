@@ -1,0 +1,21 @@
+[build-system]
+requires = []
+build-backend = "build_backend"
+backend-path = ["."]
+
+[project]
+name = "augur-ai"
+version = "0.5.0"
+description = "Verified binary launcher for the Augur Rust worker and inference tools"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/augmentation-ai/Augur"
+Release = "https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0"
+
+[project.scripts]
+augur = "augur_ai.cli:main"
+augur-ai = "augur_ai.cli:main"
