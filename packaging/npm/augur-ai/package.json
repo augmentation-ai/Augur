@@ -1,0 +1,11 @@
+{
+  "name": "augur-ai",
+  "version": "0.5.0",
+  "description": "Verified Augur release launcher (Python 3.9+ required)",
+  "license": "Apache-2.0",
+  "repository": "https://github.com/augmentation-ai/Augur",
+  "homepage": "https://github.com/augmentation-ai/Augur",
+  "bin": {"augur-ai": "bin/augur.js", "augur": "bin/augur.js"},
+  "files": ["bin", "LICENSE", "NOTICE"],
+  "engines": {"node": ">=18"}
+}

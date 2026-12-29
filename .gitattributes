@@ -1,0 +1,4 @@
+# Release sources are also included in reproducible Python distributions.
+python/** text eol=lf
+packaging/npm/** text eol=lf
+scripts/*.sh text eol=lf
