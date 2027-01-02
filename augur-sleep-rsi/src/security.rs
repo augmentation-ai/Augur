@@ -14,11 +14,16 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "macos")]
+const O_NOFOLLOW_FLAG: i32 = 0x0100;
+#[cfg(all(not(target_os = "macos"), target_arch = "aarch64"))]
 const O_NOFOLLOW_FLAG: i32 = 0o100_000;
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "aarch64")))]
 const O_NOFOLLOW_FLAG: i32 = 0o400_000;
 
+#[cfg(target_os = "macos")]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(not(target_os = "macos"))]
 const O_NONBLOCK: i32 = 0o4000;
 const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
 

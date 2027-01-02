@@ -355,12 +355,15 @@ struct Limit {
     hard: u64,
 }
 unsafe extern "C" {
+    #[cfg(target_os = "linux")]
     fn syscall(n: i64, ...) -> i64;
+    #[cfg(target_os = "linux")]
     fn prctl(option: i32, ...) -> i32;
     fn close(fd: i32) -> i32;
     fn geteuid() -> u32;
     fn fchdir(fd: i32) -> i32;
     fn umask(mask: u32) -> u32;
+    #[cfg(target_os = "linux")]
     fn setrlimit(which: i32, limit: *const Limit) -> i32;
     fn killpg(group: i32, signal: i32) -> i32;
     fn fcntl(fd: i32, cmd: i32, ...) -> i32;
@@ -670,6 +673,15 @@ fn drain<R: Read>(source: &mut R, buf: &mut Vec<u8>, left: &mut usize) -> Result
 // Linux Landlock ABI 4. Allow ordinary temp files only in the new
 // working directory. Deny links, devices and TCP bind/connect everywhere.
 // Refuse kernels missing these rights.
+#[cfg(not(target_os = "linux"))]
+fn restrict_child(_work: i32) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Linux Landlock/prctl isolation unavailable on this OS",
+    ))
+}
+
+#[cfg(target_os = "linux")]
 fn restrict_child(work: i32) -> io::Result<()> {
     const WRITE_RIGHTS: u64 = ((1 << 15) - 1) & !(1 | 4 | 8);
     let attr = [WRITE_RIGHTS, 3u64];
@@ -754,6 +766,7 @@ impl Group {
                     if fchdir(fd) != 0 {
                         return Err(io::Error::last_os_error());
                     }
+                    #[cfg(target_os = "linux")]
                     for (resource, n) in [(0, 1), (1, 65536), (4, 0)] {
                         if setrlimit(resource, &Limit { soft: n, hard: n }) != 0 {
                             return Err(io::Error::last_os_error());

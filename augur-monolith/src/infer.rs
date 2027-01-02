@@ -32,7 +32,9 @@ const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
 
 #[cfg(target_os = "android")]
 const SC_PAGE_SIZE: i32 = 39;
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "macos")]
+const SC_PAGE_SIZE: i32 = 29;
+#[cfg(not(any(target_os = "android", target_os = "macos")))]
 const SC_PAGE_SIZE: i32 = 30;
 
 extern "C" {

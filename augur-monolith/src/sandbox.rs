@@ -45,11 +45,15 @@ pub const MAX_TOOL_OUTPUT_CHARS: usize = 4096;
 extern "C" {
     fn setpgid(pid: i32, pgid: i32) -> i32;
     fn killpg(pgrp: i32, sig: i32) -> i32;
+    #[cfg(target_os = "linux")]
     fn prctl(option: i32, ...) -> i32;
+    #[cfg(target_os = "linux")]
     fn getrlimit(resource: i32, rlim: *mut SandboxRlimit) -> i32;
+    #[cfg(target_os = "linux")]
     fn setrlimit(resource: i32, rlim: *const SandboxRlimit) -> i32;
 }
 
+#[cfg(target_os = "linux")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct SandboxRlimit {
@@ -57,6 +61,7 @@ struct SandboxRlimit {
     rlim_max: u64,
 }
 
+#[cfg(target_os = "linux")]
 const PR_SET_NO_NEW_PRIVS_VAL: i32 = 38;
 #[cfg(target_os = "linux")]
 const RLIMIT_CPU_VAL: i32 = 0;
@@ -1707,16 +1712,24 @@ pub fn sandbox_test(
             if setpgid(0, 0) != 0 {
                 return Err(io::Error::last_os_error());
             }
-            if prctl(PR_SET_NO_NEW_PRIVS_VAL, 1u64, 0u64, 0u64, 0u64) != 0 {
-                return Err(io::Error::last_os_error());
-            }
             #[cfg(target_os = "linux")]
             {
+                if prctl(PR_SET_NO_NEW_PRIVS_VAL, 1u64, 0u64, 0u64, 0u64) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
                 apply_rlimit_capped(RLIMIT_CORE_VAL, 0)?;
                 apply_rlimit_capped(RLIMIT_CPU_VAL, cpu_limit_s)?;
                 apply_rlimit_capped(RLIMIT_FSIZE_VAL, fsize_limit_bytes)?;
                 apply_rlimit_capped(RLIMIT_NOFILE_VAL, nofile_limit)?;
                 apply_rlimit_capped(RLIMIT_AS_VAL, as_limit_bytes)?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = (cpu_limit_s, fsize_limit_bytes, nofile_limit, as_limit_bytes);
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "Linux prctl/rlimit sandbox isolation unavailable on this OS",
+                ));
             }
             Ok(())
         });

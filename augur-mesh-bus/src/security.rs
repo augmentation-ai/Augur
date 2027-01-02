@@ -9,6 +9,9 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(target_os = "macos")]
+const O_NONBLOCK: i32 = 0x0004;
+#[cfg(not(target_os = "macos"))]
 const O_NONBLOCK: i32 = 0o4000;
 pub const READONLY_ENV: &str = "AUG_READONLY_GATE";
 pub const MAX_JSON_BYTES: usize = 8 * 1024 * 1024;
@@ -16,9 +19,11 @@ pub const MAX_BLOB_FILE_BYTES: usize = 256 * 1024 * 1024;
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "macos")]
+const O_NOFOLLOW_FLAG: i32 = 0x0100;
+#[cfg(all(not(target_os = "macos"), target_arch = "aarch64"))]
 const O_NOFOLLOW_FLAG: i32 = 0o100_000;
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "aarch64")))]
 const O_NOFOLLOW_FLAG: i32 = 0o400_000;
 
 pub fn is_readonly_gate() -> bool {

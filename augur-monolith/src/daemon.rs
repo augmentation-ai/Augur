@@ -250,7 +250,15 @@ fn verify_peer_cred_uid(stream: &UnixStream) -> Result<()> {
 /// Uses `/proc/self/fd/<dir_fd>/s` so long parent paths never exceed `SUN_LEN`.
 fn bind_unix_socket_0600(sock_path: &Path) -> Result<UnixListener> {
     use std::os::fd::AsRawFd;
+    #[cfg(target_os = "macos")]
+    const O_DIRECTORY_FLAG: i32 = 0x10_0000;
+    #[cfg(all(not(target_os = "macos"), target_arch = "aarch64"))]
+    const O_DIRECTORY_FLAG: i32 = 0o40_000;
+    #[cfg(all(not(target_os = "macos"), not(target_arch = "aarch64")))]
     const O_DIRECTORY_FLAG: i32 = 0o200_000;
+    #[cfg(target_os = "macos")]
+    const O_CLOEXEC_FLAG: i32 = 0x0100_0000;
+    #[cfg(not(target_os = "macos"))]
     const O_CLOEXEC_FLAG: i32 = 0o2_000_000;
     let parent = sock_path
         .parent()
