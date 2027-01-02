@@ -74,7 +74,7 @@ Alongside the released Rust v0.5.0 binaries above, the [`auglang/`](auglang/) di
 | **Deterministic Helper Suite** | Zero-libc `x64-elf` and Android 15+ `16 KiB` `arm64-elf` (`PT_LOAD p_align=0x4000`, `0 PT_INTERP`, `0 NEEDED`) ports for indexing, coherence firewall, DPO harvesting, skill export, and procedural-memory shrink guarding | [`auglang/helpers/`](auglang/helpers/) |
 | **Reflex Router Bridge** | `2.1 MB` RSS, `2.968 ms` latency (`0` model tokens) | [Overview & replay notes](auglang/README.md) |
 
-> **Release status:** The `auglang/` modules are published as source ahead of a tagged `v0.6.0` binary release. For prebuilt Linux x86_64 binaries today, use the verified [v0.5.0 release](#first-run) above.
+> **Release tracks:** [`v0.6.1`](https://github.com/augmentation-ai/Augur/releases/tag/v0.6.1) ships the 7 prebuilt Linux x86-64 Pure-AugLang helper, mesh, and coach binaries above (`544 KB` unpacked); [`v0.5.0`](#first-run) ships the prebuilt Linux x86-64 Rust worker and MoE inference binaries. Multi-file engine and trainer replay bundles in `auglang/` remain source-verified offline.
 
 If this saves you setup time, [star Augur on GitHub](https://github.com/augmentation-ai/Augur) and share your use case.
 
