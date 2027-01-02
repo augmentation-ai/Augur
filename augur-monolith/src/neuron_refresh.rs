@@ -48,10 +48,15 @@ const DECAY_DEN: u32 = 8;
 const HIT_BOOST_Q16: u16 = 8_192;
 const INITIAL_HIT_Q16: u16 = 32_768;
 
+#[cfg(target_os = "macos")]
+const O_NONBLOCK_FLAG: i32 = 0x0004;
+#[cfg(not(target_os = "macos"))]
 const O_NONBLOCK_FLAG: i32 = 0o4000;
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "macos")]
+const O_DIRECTORY_FLAG: i32 = 0x10_0000;
+#[cfg(all(not(target_os = "macos"), target_arch = "aarch64"))]
 const O_DIRECTORY_FLAG: i32 = 0o40_000;
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "aarch64")))]
 const O_DIRECTORY_FLAG: i32 = 0o200_000;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);

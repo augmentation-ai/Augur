@@ -26,9 +26,11 @@ pub const SC_PAGE_SIZE: i32 = 39; // Android Bionic _SC_PAGESIZE (0x0027)
 #[cfg(not(target_os = "android"))]
 pub const SC_PAGE_SIZE: i32 = 30; // GNU glibc _SC_PAGESIZE (0x001e)
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "macos")]
+const O_NOFOLLOW_FLAG: i32 = 0x0100;
+#[cfg(all(not(target_os = "macos"), target_arch = "aarch64"))]
 const O_NOFOLLOW_FLAG: i32 = 0o100_000;
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "aarch64")))]
 const O_NOFOLLOW_FLAG: i32 = 0o400_000;
 
 const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
