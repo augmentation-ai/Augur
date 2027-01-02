@@ -1,11 +1,11 @@
 # Augur
 
-[![Augur v0.5.0 Apache-2.0](https://img.shields.io/badge/Augur-v0.5.0%20Apache--2.0-1967ac.svg)](https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0)
+[![Augur v0.6.1 Apache-2.0](https://img.shields.io/badge/Augur-v0.6.1%20Apache--2.0-1967ac.svg)](https://github.com/augmentation-ai/Augur/releases/tag/v0.6.1)
 [![Verification Briefs](https://img.shields.io/badge/Verification-Briefs-1967ac.svg)](https://augmentationai.com/security/#verification)
 
 Run an agent on your CPU. Augur combines a Rust worker, a streaming router and local inference engines. A request can stay on the current machine or use a configured peer.
 
-[Get v0.5.0](https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0) | [Build and verify](#build--verify-offline) | [Read the license](https://github.com/augmentation-ai/Augur/blob/main/LICENSE)
+[Get v0.6.1 (Pure-AugLang)](https://github.com/augmentation-ai/Augur/releases/tag/v0.6.1) | [Get v0.5.0 (Rust)](https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0) | [Build and verify](#build--verify-offline) | [Read the license](https://github.com/augmentation-ai/Augur/blob/main/LICENSE)
 
 ## Quick install
 
@@ -45,7 +45,22 @@ The worker in suite v0.5.0 reports its own component version, `augur 0.1.0`. Thi
 
 **One data point.** The 26B run below measured 0.75 to 1.06 tokens per second on a 61 GiB CPU host. Prompt, model and hardware matter.
 
-## Pure-AugLang v3.0.0 Runtime Track (v0.6.0, Unreleased Source)
+## Pure-AugLang v3.0.0 Runtime Track (LIVE v0.6.1 -- Downloadable Binaries + Source)
+
+**Quick install (7 hardened Pure-AugLang Linux x86-64 binaries in `544 KB` total, `214 KB` gzipped):**
+
+```sh
+set -eu
+base=https://github.com/augmentation-ai/Augur/releases/download/v0.6.1
+curl -fsSLO "$base/augur-v0.6.1-pure-auglang-linux-x86_64.tar.gz"
+curl -fsSLO "$base/augur-v0.6.1-pure-auglang-linux-x86_64.tar.gz.sha256"
+sha256sum --strict -c augur-v0.6.1-pure-auglang-linux-x86_64.tar.gz.sha256
+tar -xzf augur-v0.6.1-pure-auglang-linux-x86_64.tar.gz
+sha256sum --strict -c SHA256SUMS
+```
+
+Or build directly from source using [AugLang v3.0.1](https://github.com/augmentation-ai/auglang/releases/tag/v3.0.1) (`auglang build auglang/mesh-autodiscover/augur_mesh_autodiscover.aug --backend c11 --opt 2 -o augur_mesh_autodiscover`).
+
 
 Alongside the released Rust v0.5.0 binaries above, the [`auglang/`](auglang/) directory brings Apache-2.0 clean-room runtime modules, kernels, and utility ports built with the standalone [AugLang v3.0.0 compiler](https://github.com/augmentation-ai/auglang/releases/tag/v3.0.0):
 
