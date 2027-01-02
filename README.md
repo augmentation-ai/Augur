@@ -1,6 +1,10 @@
 # Augur
 
 [![Augur v0.6.2 Apache-2.0](https://img.shields.io/badge/Augur-v0.6.2%20Apache--2.0-1967ac.svg)](https://github.com/augmentation-ai/Augur/releases/tag/v0.6.2)
+[![PyPI v0.6.2](https://img.shields.io/badge/PyPI-v0.6.2-1967ac.svg)](https://pypi.org/project/augur-ai/)
+[![Hugging Face](https://img.shields.io/badge/Hugging%20Face-AugmentationAI%2Faugur-ffcc4d.svg)](https://huggingface.co/AugmentationAI/augur)
+[![Freshcode](https://img.shields.io/badge/Freshcode-Listed-1967ac.svg)](https://freshcode.club/projects/augur)
+[![DevHunt](https://img.shields.io/badge/DevHunt-Listed-1967ac.svg)](https://devhunt.org/tool/augmem-auglang-augur)
 [![Verification Briefs](https://img.shields.io/badge/Verification-Briefs-1967ac.svg)](https://augmentationai.com/security/#verification)
 
 > **If you find local CPU inference useful, please leave a star!** A single star helps independent zero-bloat AI runtimes reach more builders.
@@ -17,7 +21,7 @@ Run an agent on your CPU. Augur combines a Rust worker, a streaming router and l
 below for [Augur v0.5.0](https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0).
 On Windows x64, use a Linux x64 distribution under WSL2.
 
-**Staged for release.** After publication, use `pip install augur-ai`,
+**Available on PyPI (`augur-ai 0.6.2`).** Install with `pip install augur-ai`,
 `uvx augur-ai --version` or `npx augur-ai --version`. The console command
 is `augur`. Avoid the unrelated `augur` registry package. See
 [INSTALL.md](INSTALL.md) for package status, shell and PowerShell installers,
