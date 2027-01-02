@@ -45,6 +45,22 @@ The worker in suite v0.5.0 reports its own component version, `augur 0.1.0`. Thi
 
 **One data point.** The 26B run below measured 0.75 to 1.06 tokens per second on a 61 GiB CPU host. Prompt, model and hardware matter.
 
+## Pure-AugLang v3.0.0 Runtime Track (v0.6.0, Unreleased Source)
+
+Alongside the released Rust v0.5.0 binaries above, the [`auglang/`](auglang/) directory brings Apache-2.0 clean-room runtime modules, kernels, and utility ports built with the standalone [AugLang v3.0.0 compiler](https://github.com/augmentation-ai/auglang/releases/tag/v3.0.0):
+
+| Capability | Offline-Measured Result | Source |
+| --- | --- | --- |
+| **AVX2 Local CPU Engine** | Single **`205 KB`** libc-only AVX2 ELF binary (`GLIBC <= 2.34`, SHA-256 prefix `567caeb4`, zero GPU, zero Python, zero C++) running `Nemotron-3.5-Bolt-E4B` (`5.8 GB`), `LFM2.5-8B-A1B` (`4.9 GB`), and `LFM2.5-24B-A2B` (`8.9 GB` MoE) on a 15 GB laptop CPU | [`auglang/engine-avx2/`](auglang/engine-avx2/) |
+| **2-Bit Walsh-Hadamard KV Compression** | Opt-in within 4,096 context: **`14.22x` smaller** (`600 MiB -> 42.19 MiB`, `0.955` logit cosine, `17.94 tok/s` speculative WH2 K4 on repetition with 24/24 accepted; serial WH2 `12.04 - 13.02 tok/s`; open prose K4 `12.59 - 12.60 tok/s`) | [`auglang/hadamard-kv/`](auglang/hadamard-kv/) |
+| **CPU LoRA Dream Trainer** | Offline rank-16 CPU LoRA (`320 KB` adapter, `83.192 s` verified promotion, poison/conflict rejection, `13/13` Merkle `A -> B -> A` rollback) | [`auglang/lora-dream-trainer/`](auglang/lora-dream-trainer/) |
+| **Zero-Config Dynamic Mesh** | RFC 6598 overlay allowlist, atomic `O_NOFOLLOW` writes, dual-BLAKE3 signed heartbeats, Merkle state root, fast `DEGRADED`/`OFFLINE` failover | [`auglang/mesh-autodiscover/`](auglang/mesh-autodiscover/) |
+| **Perpetual Coding Loop** | Yield-first safety gate, isolated `0700` 3-leg double-mutant reversal grading, persona-bleed refusal, monotonic dual-BLAKE3 receipt ratchet | [`auglang/forever-coach/`](auglang/forever-coach/) |
+| **Deterministic Helper Suite** | Zero-libc `x64-elf` and Android 15+ `16 KiB` `arm64-elf` (`PT_LOAD p_align=0x4000`, `0 PT_INTERP`, `0 NEEDED`) ports for indexing, coherence firewall, DPO harvesting, skill export, and procedural-memory shrink guarding | [`auglang/helpers/`](auglang/helpers/) |
+| **Reflex Router Bridge** | `2.1 MB` RSS, `2.968 ms` latency (`0` model tokens) | [Overview & replay notes](auglang/README.md) |
+
+> **Release status:** The `auglang/` modules are published as source ahead of a tagged `v0.6.0` binary release. For prebuilt Linux x86_64 binaries today, use the verified [v0.5.0 release](#first-run) above.
+
 If this saves you setup time, [star Augur on GitHub](https://github.com/augmentation-ai/Augur) and share your use case.
 
 ## Key Components (v0.5.0)
