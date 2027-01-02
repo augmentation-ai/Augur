@@ -1,11 +1,15 @@
 # Augur
 
-[![Augur v0.6.1 Apache-2.0](https://img.shields.io/badge/Augur-v0.6.1%20Apache--2.0-1967ac.svg)](https://github.com/augmentation-ai/Augur/releases/tag/v0.6.1)
+[![Augur v0.6.2 Apache-2.0](https://img.shields.io/badge/Augur-v0.6.2%20Apache--2.0-1967ac.svg)](https://github.com/augmentation-ai/Augur/releases/tag/v0.6.2)
 [![Verification Briefs](https://img.shields.io/badge/Verification-Briefs-1967ac.svg)](https://augmentationai.com/security/#verification)
 
-Run an agent on your CPU. Augur combines a Rust worker, a streaming router and local inference engines. A request can stay on the current machine or use a configured peer.
+> **If you find local CPU inference useful, please leave a star!** A single star helps independent zero-bloat AI runtimes reach more builders.
+>
+> **Explore the full open-source stack:** [AugLang](https://github.com/augmentation-ai/auglang) (zero-libc systems compiler) | [augmem](https://github.com/augmentation-ai/augmem) (`98.0%` zero-LLM persistent memory & MCP) | [VPQN](https://github.com/augmentation-ai/VPQN) (post-quantum device mesh) | [AugNet](https://github.com/augmentation-ai/augnet) (overlay preview) | [Live Demo MP4](https://github.com/augmentation-ai/augmem/releases/download/v0.1.0/augmem-v0.1.0-live-hub-demo.mp4) | [Release Dossier](https://augmentationai.com/news/auglang-v3-0-0-and-sovereign-stack/)
 
-[Get v0.6.1 (Pure-AugLang)](https://github.com/augmentation-ai/Augur/releases/tag/v0.6.1) | [Get v0.5.0 (Rust)](https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0) | [Build and verify](#build--verify-offline) | [Read the license](https://github.com/augmentation-ai/Augur/blob/main/LICENSE)
+Run an agent on your CPU. Augur combines a Rust worker, a streaming router and local inference engines alongside Pure-AugLang native runtime modules. A request can stay on the current machine or use a configured peer.
+
+[Get v0.6.2 (Pure-AugLang)](https://github.com/augmentation-ai/Augur/releases/tag/v0.6.2) | [Get v0.5.0 (Rust)](https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0) | [Build and verify](#build--verify-offline) | [Read the license](https://github.com/augmentation-ai/Augur/blob/main/LICENSE)
 
 ## Quick install
 
@@ -45,17 +49,17 @@ The worker in suite v0.5.0 reports its own component version, `augur 0.1.0`. Thi
 
 **One data point.** The 26B run below measured 0.75 to 1.06 tokens per second on a 61 GiB CPU host. Prompt, model and hardware matter.
 
-## Pure-AugLang v3.0.0 Runtime Track (LIVE v0.6.1 -- Downloadable Binaries + Source)
+## Pure-AugLang v3.0.0 Runtime Track (LIVE v0.6.2 -- Downloadable Binaries + Source)
 
 **Quick install (7 hardened Pure-AugLang Linux x86-64 binaries in `544 KB` total, `214 KB` gzipped):**
 
 ```sh
 set -eu
-base=https://github.com/augmentation-ai/Augur/releases/download/v0.6.1
-curl -fsSLO "$base/augur-v0.6.1-pure-auglang-linux-x86_64.tar.gz"
-curl -fsSLO "$base/augur-v0.6.1-pure-auglang-linux-x86_64.tar.gz.sha256"
-sha256sum --strict -c augur-v0.6.1-pure-auglang-linux-x86_64.tar.gz.sha256
-tar -xzf augur-v0.6.1-pure-auglang-linux-x86_64.tar.gz
+base=https://github.com/augmentation-ai/Augur/releases/download/v0.6.2
+curl -fsSLO "$base/augur-v0.6.2-pure-auglang-linux-x86_64.tar.gz"
+curl -fsSLO "$base/augur-v0.6.2-pure-auglang-linux-x86_64.tar.gz.sha256"
+sha256sum --strict -c augur-v0.6.2-pure-auglang-linux-x86_64.tar.gz.sha256
+tar -xzf augur-v0.6.2-pure-auglang-linux-x86_64.tar.gz
 sha256sum --strict -c SHA256SUMS
 ```
 
@@ -74,7 +78,7 @@ Alongside the released Rust v0.5.0 binaries above, the [`auglang/`](auglang/) di
 | **Deterministic Helper Suite** | Zero-libc `x64-elf` and Android 15+ `16 KiB` `arm64-elf` (`PT_LOAD p_align=0x4000`, `0 PT_INTERP`, `0 NEEDED`) ports for indexing, coherence firewall, DPO harvesting, skill export, and procedural-memory shrink guarding | [`auglang/helpers/`](auglang/helpers/) |
 | **Reflex Router Bridge** | `2.1 MB` RSS, `2.968 ms` latency (`0` model tokens) | [Overview & replay notes](auglang/README.md) |
 
-> **Release tracks:** [`v0.6.1`](https://github.com/augmentation-ai/Augur/releases/tag/v0.6.1) ships the 7 prebuilt Linux x86-64 Pure-AugLang helper, mesh, and coach binaries above (`544 KB` unpacked); [`v0.5.0`](#first-run) ships the prebuilt Linux x86-64 Rust worker and MoE inference binaries. Multi-file engine and trainer replay bundles in `auglang/` remain source-verified offline.
+> **Release tracks:** [`v0.6.2`](https://github.com/augmentation-ai/Augur/releases/tag/v0.6.2) ships the 7 prebuilt Linux x86-64 Pure-AugLang helper, mesh, and coach binaries above (`544 KB` unpacked); [`v0.5.0`](#first-run) ships the prebuilt Linux x86-64 Rust worker and MoE inference binaries. Multi-file engine and trainer replay bundles in `auglang/` remain source-verified offline.
 
 If this saves you setup time, [star Augur on GitHub](https://github.com/augmentation-ai/Augur) and share your use case.
 
@@ -167,6 +171,8 @@ Augur is licensed under the [Apache License, Version 2.0](LICENSE). Retain appli
 
 ## Community and related projects
 
-[Website](https://augmentationai.com/) | [Docs](https://augmentationai.com/docs/) | [Changelog](https://augmentationai.com/changelog/) | [X @Augmemory](https://x.com/Augmemory) | [YouTube @AugTeam-v5z](https://www.youtube.com/@AugTeam-v5z)
+**Enjoying Augur?** Please [**leave a star on GitHub**](https://github.com/augmentation-ai/Augur) and share your CPU inference benchmarks or feedback!
 
-[augmem](https://github.com/augmentation-ai/augmem) | [VPQN](https://github.com/augmentation-ai/VPQN) | [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.augmentation-ai%2Faugmem/versions/latest) | [GitHub MCP](https://github.com/mcp) | [PyPI client](https://pypi.org/project/augmem/)
+[Website](https://augmentationai.com/) | [Release Dossier](https://augmentationai.com/news/auglang-v3-0-0-and-sovereign-stack/) | [Docs](https://augmentationai.com/docs/) | [Changelog](https://augmentationai.com/changelog/) | [X @Augmemory](https://x.com/Augmemory) | [YouTube @AugTeam-v5z](https://www.youtube.com/@AugTeam-v5z)
+
+[AugLang](https://github.com/augmentation-ai/auglang) | [augmem](https://github.com/augmentation-ai/augmem) ([Live Demo MP4](https://github.com/augmentation-ai/augmem/releases/download/v0.1.0/augmem-v0.1.0-live-hub-demo.mp4)) | [VPQN](https://github.com/augmentation-ai/VPQN) | [AugNet](https://github.com/augmentation-ai/augnet) | [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.augmentation-ai%2Faugmem/versions/latest) | [GitHub MCP](https://github.com/mcp) | [PyPI client](https://pypi.org/project/augmem/)

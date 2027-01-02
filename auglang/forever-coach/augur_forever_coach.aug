@@ -303,14 +303,13 @@ fn contains_secret_material(s: Str) -> Bool effect[Pure]
   return false
 end
 
-# Enforces augur-coder-fallback-and-tool-execution-fix-01-20270102 (a310ea57...) &
-# augur-ram-aware-routing-and-persona-01-20270101 (90a9f4c2...): refuses canned fallback greetings
-# and unrelated game-world persona bleed inside engineering rep outputs!
+# Refuses canned fallback greetings and unrelated simulation-world persona
+# bleed inside engineering task outputs.
 fn has_persona_or_fallback_bleed(s: Str) -> Bool effect[Pure]
   if str_contains_ci(s, "I am Augur, created by Augmentation AI")
     return true
   end
-  if str_contains_ci(s, "Mos Eisley") || str_contains_ci(s, "player:augur") || str_contains_ci(s, "coder_backend_fallback_refused")
+  if str_contains_ci(s, "fictional-starport") || str_contains_ci(s, "player:augur") || str_contains_ci(s, "coder_backend_fallback_refused")
     return true
   end
   return false
@@ -1404,7 +1403,7 @@ fn run_self_test() -> Int effect[Io]
   end
 
   # 6. Persona & fallback greeting bleed detector & leg execution gate (kills M01)
-  if !has_persona_or_fallback_bleed("I am Augur, created by Augmentation AI") || !has_persona_or_fallback_bleed("live in Mos Eisley") || has_persona_or_fallback_bleed("PASS_L01_CLI_BOUNDS")
+  if !has_persona_or_fallback_bleed("I am Augur, created by Augmentation AI") || !has_persona_or_fallback_bleed("live in fictional-starport") || has_persona_or_fallback_bleed("PASS_L01_CLI_BOUNDS")
     eprint_line("SELF_TEST_FAIL:6_persona_fallback_bleed_guard")
     return 1
   end

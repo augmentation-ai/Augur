@@ -159,7 +159,7 @@ OUT/liquid-keys lists the 39 and 47 inventory names in source order. The project
 
 The two offline public checks use the native AugLang guard. With e set to this kit and t set to private scratch, run
 
-    g="$HOME/work/auglang-native-bundle-guard-05-20261229"
-    nice -n15 "$HOME/swk-devkit/bin/auglang" build "$g/src/aug_bundle_guard.aug" --backend c11 --fn main --opt 3 --extra-c "$g/src/os_shim.c" -o "$t/guard"
+    g="$HOME/work/bundle-guard"
+    nice -n15 "$HOME/auglang-3.0.0/bin/auglang" build "$g/src/aug_bundle_guard.aug" --backend c11 --fn main --opt 3 --extra-c "$g/src/os_shim.c" -o "$t/guard"
     "$t/guard" --bundle-dir "$e" --require-verdict PASS --public-lint --public-lint-all
     "$t/guard" --public --bundle "$e"
