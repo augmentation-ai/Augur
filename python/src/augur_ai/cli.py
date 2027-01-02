@@ -13,7 +13,7 @@ import tempfile
 import urllib.request
 import zipfile
 
-VERSION = "0.5.0"
+VERSION = "0.6.2"
 ROOT = "https://github.com/augmentation-ai/Augur/releases/download"
 PIN = "af36c78692e6e753b11a1a5ea60f4b2d3afb925559155562a5beb7880577dd21"
 TOOLS = ("augur", "augur-gemma4-infer", "augur-gemma4-moe-infer",

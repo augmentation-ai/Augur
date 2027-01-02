@@ -8,19 +8,19 @@ import tarfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-STEM = "augur_ai-0.5.0"
+STEM = "augur_ai-0.6.2"
 DIST = STEM + ".dist-info/"
 FILES = ("__init__.py", "__main__.py", "cli.py")
 METADATA = b"""Metadata-Version: 2.4
 Name: augur-ai
-Version: 0.5.0
+Version: 0.6.2
 Summary: Verified binary launcher for the Augur Rust worker and inference tools
 Requires-Python: >=3.9
 License-Expression: Apache-2.0
 License-File: LICENSE
 License-File: NOTICE
 Project-URL: Homepage, https://github.com/augmentation-ai/Augur
-Project-URL: Release, https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0
+Project-URL: Release, https://github.com/augmentation-ai/Augur/releases/tag/v0.6.2
 
 Launch the official Augur binaries. See INSTALL.md in the project repository.
 """

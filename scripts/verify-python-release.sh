@@ -11,13 +11,13 @@ cp -R OUT/dist "$tmp/first"
 diff -r "$tmp/first" OUT/dist
 for ext in py3-none-any.whl tar.gz; do
     case "$ext" in
-        tar.gz) file=augur_ai-0.5.0.tar.gz ;;
-        *) file=augur_ai-0.5.0-py3-none-any.whl ;;
+        tar.gz) file=augur_ai-0.6.2.tar.gz ;;
+        *) file=augur_ai-0.6.2-py3-none-any.whl ;;
     esac
     v="$tmp/$ext"
     "$py" -m venv "$v"
     "$v/bin/python" -m pip install --no-cache-dir --no-index --no-build-isolation --no-deps "OUT/dist/$file"
-    "$v/bin/python" -I -c 'from importlib.metadata import version; assert version("augur-ai")=="0.5.0"'
+    "$v/bin/python" -I -c 'from importlib.metadata import version; assert version("augur-ai")=="0.6.2"'
     for entry in augur augur-ai; do
         test "$(AUGUR_BIN=/bin/echo "$v/bin/$entry" 'a b' ok)" = 'a b ok'
     done

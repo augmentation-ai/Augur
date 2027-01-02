@@ -5,7 +5,7 @@ backend-path = ["."]
 
 [project]
 name = "augur-ai"
-version = "0.5.0"
+version = "0.6.2"
 description = "Verified binary launcher for the Augur Rust worker and inference tools"
 requires-python = ">=3.9"
 license = "Apache-2.0"
@@ -14,7 +14,7 @@ dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/augmentation-ai/Augur"
-Release = "https://github.com/augmentation-ai/Augur/releases/tag/v0.5.0"
+Release = "https://github.com/augmentation-ai/Augur/releases/tag/v0.6.2"
 
 [project.scripts]
 augur = "augur_ai.cli:main"
