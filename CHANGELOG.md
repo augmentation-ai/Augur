@@ -2,6 +2,19 @@
 
 All notable changes to Augur are documented in this file.
 
+## [Unreleased] - Pure-AugLang v3.0.0 Track (0.6.0)
+
+Adds clean-room Apache-2.0 Pure-AugLang v3.0.0 runtime modules and documentation alongside the released Rust v0.5.0 stack:
+
+### Added
+- **AVX2 Local CPU Engine (`auglang/engine-avx2/`)**: Single `205 KB` libc-only AVX2 ELF engine (`GLIBC <= 2.34`, SHA-256 prefix `567caeb4`, zero GPU, zero Python, zero C++) supporting `Nemotron-3.5-Bolt-E4B` (`5.8 GB`), `LFM2.5-8B-A1B` (`4.9 GB`), and `LFM2.5-24B-A2B` (`8.9 GB` MoE) on a 15 GB laptop CPU.
+- **2-Bit Walsh-Hadamard KV Compression (`auglang/hadamard-kv/`)**: Opt-in within 4,096 context (`14.22x` smaller: `600 MiB -> 42.19 MiB`, `0.955` logit cosine, `17.94 tok/s` speculative WH2 K4 on repetition with 24/24 accepted; serial WH2 `12.04 - 13.02 tok/s`; open prose K4 `12.59 - 12.60 tok/s`).
+- **Offline CPU LoRA Dream Trainer (`auglang/lora-dream-trainer/`)**: Rank-16 CPU LoRA (`320 KB` adapter, `83.192 s` verified promotion, conflict/poison rejection, `13/13` Merkle `A -> B -> A` rollback). Uses generic placeholders in the public replay source.
+- **Dynamic Mesh Registry (`auglang/mesh-autodiscover/`)**: Zero-config `augur-dynamic-mesh/1` CLI with RFC 6598 overlay allowlist, atomic `O_NOFOLLOW` writes, dual-BLAKE3 signed heartbeats, Merkle state root, and fast failover.
+- **Perpetual Coding Loop (`auglang/forever-coach/`)**: Yield-first self-paced coding, grading, 3-leg double-mutant reversal, persona-bleed refusal, and dual-BLAKE3 signed receipt ratchet.
+- **Zero-Libc Helper Ports (`auglang/helpers/`)**: Pure-AugLang v3.0.0 ports (`c11`, `x64-elf`, and Android 15+ `16 KiB` `arm64-elf` targets) for coding index, coherence firewall/ratchet, DPO harvesting, offline skill export, and procedural-memory shrink guarding.
+- **Docs**: Added `auglang/README.md` and highlighted the Pure-AugLang v3.0.0 track (including the `2.1 MB` RSS / `2.968 ms` reflex router bridge) in `README.md`, keeping v0.5.0 clearly distinguished as the latest tagged binary release.
+
 ## [0.5.0] - 2026-12-24
 
 Adds the open, game-agnostic embodiment layer while preserving the complete Wave B inference stack unchanged:
