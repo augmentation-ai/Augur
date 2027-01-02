@@ -331,6 +331,9 @@ def _scan_text_lines(rel: str, text: str, findings: list[dict[str, Any]]) -> Non
                 # The gate's own source must discuss banned names to define
                 # their match patterns; exempt only this category.
                 continue
+            if rel == "README.md" and rule_id == "forbidden_internal_augmem":
+                # Allow cross-links to the published sister repository in README.md.
+                continue
             if pat.search(line):
                 findings.append(
                     {"file": rel, "line": lineno, "category": category, "rule": rule_id}
